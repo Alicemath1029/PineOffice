@@ -1,0 +1,225 @@
+.yearbook {
+  overflow-wrap: anywhere;
+}
+.year-tabs,
+.year-progress,
+.year-filters,
+.year-medals,
+.year-medals span,
+.year-banner,
+.year-task {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.year-tabs {
+  flex-wrap: wrap;
+}
+.year-tabs button {
+  padding: 8px 14px;
+  min-height: 39px;
+  color: var(--muted);
+}
+.year-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  background: var(--light);
+}
+.year-tabs .icon {
+  margin-left: auto;
+  padding: 7px;
+}
+.year-tabs button svg {
+  font-size: 19px;
+}
+.year-banner,
+.year-progress,
+.year-task,
+.year-title {
+  justify-content: space-between;
+}
+.year-banner {
+  padding: 17px 19px;
+  gap: 16px;
+  border-radius: 15px;
+  background: #eef4ed;
+  color: var(--green);
+}
+.year-banner p {
+  font-size: 13px;
+  margin-top: 5px;
+  color: var(--muted);
+}
+.year-banner h2 {
+  font-size: 17px;
+}
+.year-columns,
+.year-grid,
+.year-gallery {
+  display: grid;
+  gap: 18px;
+  align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.year-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.year-columns section {
+  min-height: 124px;
+  padding: 8px 4px;
+}
+.year-columns h3 span {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 450;
+  margin-left: 9px;
+}
+.year-task,
+.year-title {
+  max-width: 100%;
+  text-align: left;
+  line-height: 1.6;
+}
+.year-task {
+  padding: 11px 0;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.year-task small {
+  margin-bottom: 4px;
+}
+.year-task svg,
+.year-title svg {
+  color: var(--green);
+  flex-shrink: 0;
+}
+button.year-task:hover,
+.year-title:hover {
+  color: var(--green);
+  text-decoration: underline;
+}
+.year-member,
+.year-work {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+  box-shadow: var(--lift);
+}
+.year-member strong {
+  margin-left: auto;
+  color: var(--green);
+  font-size: 12px;
+}
+.year-progress {
+  font-size: 13px;
+}
+.year-member progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--green);
+}
+.year-medals {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.year-medals:empty {
+  display: none;
+}
+.year-medals span {
+  color: #845821;
+  border-radius: 8px;
+  background: #fbf1d7;
+  font-size: 12px;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.yearbook details summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.year-filters select {
+  width: min(150px, 40%);
+}
+.year-picture {
+  min-height: 140px;
+  aspect-ratio: 1.6;
+  background: #f0f4ed;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--green);
+  font-size: 13px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.year-picture img {
+  display: block;
+  max-height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+.year-links {
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+}
+.year-title {
+  width: 100%;
+  padding: 4px 0;
+  font-size: 15px;
+}
+.year-work small.row {
+  gap: 4px;
+}
+.year-pages {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+@media (max-width: 850px) {
+  .year-columns,
+  .year-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .year-columns,
+  .year-gallery,
+  .year-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .year-columns section {
+    min-height: 0;
+  }
+  .year-banner {
+    flex-wrap: wrap;
+  }
+  .year-tabs {
+    gap: 4px;
+  }
+  .year-tabs button {
+    padding: 7px 8px;
+    font-size: 13px;
+  }
+  .year-tabs button:not(.icon) svg {
+    display: none;
+  }
+  .year-tabs .icon {
+    min-width: 26px;
+    width: 26px;
+    padding: 2px;
+  }
+}
+@media (max-width: 380px) {
+  .year-tabs button:not(.icon) {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .year-work,
+  .year-member {
+    padding: 12px;
+  }
+}

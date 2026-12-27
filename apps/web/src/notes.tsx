@@ -52,7 +52,11 @@ export function Notes({ s, close, selected }: { s: Snapshot; close: () => void; 
   const [deleting, remove] = useState(false)
   const { act, busy, error, clear } = useAction()
   const { lobby, network } = useStudio()
-  const editable = s.workspace.status !== 'archived' && !lobby?.readOnly && network === 'online'
+  const editable =
+    lobby?.account?.role !== 'viewer' &&
+    s.workspace.status !== 'archived' &&
+    !lobby?.readOnly &&
+    network === 'online'
   const edit = (n: Note | 'create' | null) => {
     setEditing(n)
     clear()
@@ -62,7 +66,7 @@ export function Notes({ s, close, selected }: { s: Snapshot; close: () => void; 
   }
   const save = () =>
     act(async () => {
-      if (!editing) return
+      if (!editable || !editing || (lobby?.account && editing !== 'create')) return
       if (editing === 'create')
         await client.command('/notes', { employeeId: owner || null, content: content.trim() })
       else
@@ -72,11 +76,12 @@ export function Notes({ s, close, selected }: { s: Snapshot; close: () => void; 
         })
       edit(null)
     })
-  const name = (id: string | null) => s.employees.find((p) => p.id === id)?.name ?? '全体成员'
+  const name = (id: string | null) =>
+    [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === id)?.name ?? '全体成员'
   return (
     <Modal close={close} title="项目记忆">
       <div className="pad stack">
-        {editing ? (
+        {editing && (!lobby?.account || (lobby.account.role === 'editor' && editing === 'create')) ? (
           <form
             className="stack"
             onSubmit={(e) => {
@@ -164,7 +169,7 @@ export function Notes({ s, close, selected }: { s: Snapshot; close: () => void; 
                 <div className="row">
                   <strong>{name(n.employeeId)}</strong>
                   <small className="grow">{new Date(n.updatedAt).toLocaleDateString('zh-CN')}</small>
-                  {editable && (
+                  {editable && !lobby?.account && (
                     <button className="link" onClick={() => edit(n)}>
                       <PencilSimpleIcon />
                       编辑

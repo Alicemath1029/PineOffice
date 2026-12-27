@@ -1,0 +1,81 @@
+.meeting-log {
+  display: grid;
+  gap: 12px;
+  max-height: 32dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  padding: 16px;
+  border-radius: 16px;
+}
+.meeting-log article {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.meeting-log article:last-child {
+  border: none;
+}
+.papers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 16px;
+}
+.papers > article {
+  background: #eef6f0 radial-gradient(#adc9bf80 1px, transparent 1px) 0 0/14px 14px;
+  border-radius: 14px;
+  padding: 15px;
+  overflow-wrap: anywhere;
+}
+.paper img {
+  display: block;
+  max-height: 220px;
+  max-width: 100%;
+  margin: 12px auto;
+}
+.paper .nodes {
+  display: grid;
+  gap: 26px;
+  margin: 15px 0;
+}
+.paper .nodes div {
+  position: relative;
+  text-align: center;
+  padding: 9px;
+  border: 1px solid #568578;
+  border-radius: 8px;
+  background: #fcfffe;
+  box-shadow: var(--lift);
+}
+.paper.architecture .nodes div + div:before {
+  content: '↓';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  font-size: 18px;
+  color: var(--green);
+}
+.paper.design .nodes {
+  gap: 6px;
+  background: white;
+  padding: 10px;
+  border-radius: 12px;
+}
+.paper.design .nodes div {
+  border: none;
+  background: #e4ede9;
+  box-shadow: none;
+}
+.paper.design .nodes div:first-child {
+  background: #2b5648;
+  color: white;
+}
+.paper.design .nodes div:nth-child(2) {
+  padding-block: 36px;
+}
+.paper.option p {
+  background: #fff9de;
+  border: 1px solid #e3d8a7;
+  margin-top: 10px;
+  box-shadow: var(--lift);
+  padding: 16px;
+}

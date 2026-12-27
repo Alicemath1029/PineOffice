@@ -43,13 +43,19 @@ class Session {
     this.data = { ...this.data, ...value }
     this.subscribers.forEach((fn) => fn())
   }
-  private async request<T>(url: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
+  private async request<T>(
+    url: string,
+    method = 'GET',
+    body?: object,
+    signal?: AbortSignal,
+    timeoutMs = 20_000,
+  ): Promise<T> {
     const headers: Record<string, string> = {}
     if (body) {
       headers['Content-Type'] = 'application/json'
       headers['X-Pine-Csrf'] = this.key
     }
-    const timeout = AbortSignal.timeout(20_000)
+    const timeout = AbortSignal.timeout(timeoutMs)
     let res: Response
     try {
       res = await fetch(url, {
@@ -108,6 +114,10 @@ class Session {
     } catch (e) {
       if (this.data.network !== 'locked') this.update({ error: err(e), network: 'offline' })
     }
+  }
+  async signOut() {
+    await this.request('/api/session/end', 'POST', {})
+    this.lock('已退出登录，请使用项目入口重新访问。')
   }
   async select(space: string) {
     this.stop()
@@ -200,13 +210,29 @@ class Session {
       }
     }
   }
-  async inspect(root: string) {
-    return this.request<{ base: string; dirty: boolean }>(
-      pathFor(this.data.space) + '/roots/' + root,
-      'GET',
-      undefined,
+  async get<T>(path: string) {
+    return this.request<T>(pathFor(this.data.space) + path, 'GET', undefined, this.controller.signal)
+  }
+  async post<T>(path: string, body: object, timeoutMs = 20_000) {
+    if (this.data.lobby?.readOnly) throw new Error('工作室当前只读。')
+    if (this.data.network !== 'online') throw new Error('请等待重新连接。')
+    const epoch = this.epoch
+    const output = await this.request<T>(
+      pathFor(this.data.space) + path,
+      'POST',
+      body,
       this.controller.signal,
+      timeoutMs,
     )
+    if (epoch !== this.epoch) throw new Error('已切换办公室，请在原办公室核对操作。')
+    return output
+  }
+  async inspect(root: string) {
+    return this.request<{
+      base: string
+      dirty: boolean
+      project?: import('../../../packages/shared/project.js').ProjectConfig
+    }>(pathFor(this.data.space) + '/roots/' + root, 'GET', undefined, this.controller.signal)
   }
   async command(path: string, body: object, method = 'POST', commandId = crypto.randomUUID()) {
     if (this.data.lobby?.readOnly) throw new Error('数据升级未完成，目前仅可查看。')
@@ -237,6 +263,12 @@ class Session {
   }
 }
 export const client = new Session()
+// A link pasted over an open workspace may be a same-document navigation.
+// Restart the UI so the previous identity's dialogs and selections are gone.
+if (typeof window !== 'undefined')
+  window.addEventListener('hashchange', () => {
+    if (new URLSearchParams(location.hash.slice(1)).has('entry')) location.reload()
+  })
 export function useStudio() {
   return useSyncExternalStore(client.subscribe, client.current)
 }

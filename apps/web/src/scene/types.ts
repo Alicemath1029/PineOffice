@@ -1,10 +1,14 @@
+import type { Room } from '../../../../packages/shared/room.js'
+import type { Appearance } from '../../../../packages/shared/staff.js'
 export interface ScenePerson {
   id: string
   name: string
   role: string
   seatKey: string
+  appearance?: Appearance
   status: 'idle' | 'running' | 'waiting' | 'review' | 'error' | 'queued'
   task: string
+  lines?: string[]
   bug: boolean
   defects?: readonly string[]
   /** Same-origin, authenticated preview URL. */
@@ -14,6 +18,8 @@ export interface ScenePerson {
 export type PickKind = 'person' | 'screen' | 'bug'
 export interface OfficeSceneProps {
   people: ScenePerson[]
+  room?: Room
+  meeting?: readonly string[]
   view: 'overview' | 'walk' | 'desk'
   selectedId: string | null
   onPick: (id: string, kind: PickKind, defectId?: string) => void

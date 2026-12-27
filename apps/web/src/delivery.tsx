@@ -1,3 +1,4 @@
+import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { useState } from 'react'
 import {
   CheckCircleIcon,
@@ -73,7 +74,9 @@ export function Delivery({
 }) {
   const revisions = s.revisions.filter((v) => v.taskId === t.id)
   const v = revisions.find((x) => x.id === (older || t.currentRevisionId)) ?? revisions[0]
-  const baseline = revisions.find((x) => !x.sourceRunId && x.baseCommit === v?.baseCommit)
+  const baseline = revisions.find(
+    (x) => !x.sourceRunId && x.baseCommit === v?.baseCommit && x.createdAt <= v.createdAt,
+  )
   const checks =
     evidence && evidence.revisionId === older
       ? s.checks.filter((c) => c.revisionId === older && c.runId === evidence.runId)
@@ -121,8 +124,14 @@ export function Delivery({
       )}
       {run && (
         <div className="sub">
-          {run.mode === 'sample' ? '本地演练' : 'Codex 修改'} · 基线 {v.baseCommit.slice(0, 9)} ·{' '}
-          {prettyTime(v.createdAt)}
+          {run.mode === 'sample'
+            ? '本地演练'
+            : (run.provider === 'claude'
+                ? 'Claude Code'
+                : run.provider === 'gemini'
+                  ? 'Gemini CLI'
+                  : 'Codex') + ' 修改'}{' '}
+          · 基线 {v.baseCommit.slice(0, 9)} · {prettyTime(v.createdAt)}
         </div>
       )}
       {checks.length > 0 && (
@@ -135,14 +144,14 @@ export function Delivery({
                 onClick={() => select(c.caseId)}
                 aria-pressed={current.caseId === c.caseId}
               >
-                {c.caseId === 'desktop' ? (
+                {c.caseId.endsWith('desktop') ? (
                   <DesktopIcon />
-                ) : c.caseId === 'mobile' ? (
+                ) : c.caseId.endsWith('mobile') ? (
                   <DeviceMobileIcon />
                 ) : (
                   <GitBranchIcon />
                 )}
-                {caseLabel[c.caseId]}
+                {caseLabel[c.caseId] ?? projectCaseLabel(c.caseId)}
                 {c.status === 'passed' ? <CheckCircleIcon weight="fill" /> : <XCircleIcon weight="fill" />}
               </button>
             ))}
@@ -154,7 +163,7 @@ export function Delivery({
         </div>
       )}
       {(before || after) && (
-        <div className={'compare ' + current.caseId}>
+        <div className={'compare ' + current.caseId.split('.').at(-1)}>
           {before && <Proof key={before.id} item={before} label="修改前" s={s} />}
           {after && (
             <Proof key={after.id} item={after} label={baseline === v ? '基线' : '本次结果'} s={s} />

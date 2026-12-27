@@ -1,6 +1,6 @@
 {
   "name": "pine-office",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",
@@ -21,6 +21,7 @@
     "test:scene": "node tests/scene/browser.mjs && node tests/scene/portraits.mjs",
     "test:performance": "node tests/scene/perf.mjs",
     "test:protocol": "node --import tsx tests/codex/compatibility.ts",
+    "desktop:mac": "pnpm run build && node scripts/package-mac.mjs && node scripts/desktop-mac.mjs",
     "package:mac": "node scripts/package-mac.mjs && node scripts/test-package.mjs",
     "check:format": "prettier --check 'apps/**/*.{ts,tsx,css}' 'packages/**/*.ts' 'tests/**/*.{ts,mjs}' 'scripts/*.mjs'"
   },

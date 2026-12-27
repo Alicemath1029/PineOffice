@@ -54,7 +54,10 @@ test('SSE 隔离两个空间，重连优先 Last-Event-ID，游标越界或落�
   const start = await c.snapshot(w),
     other = await c.snapshot(b)
   const store = c.app.offices.store
+  // The workspace reviewer remains subscribed for the full server lifetime.
+  const background = new Set(store.listeners)
   const feed = await Events.connect(c, w, start.cursor)
+  assert.equal(store.listeners.size, background.size + 1)
   const comment = (space: string, employeeId: string, title: string) =>
     c.json<{ id: string }>(c.write(scope(space) + '/tasks', { commandId: id(), title, employeeId }), 201)
   await comment(b, other.employees[0].id, '不应送到商城')
@@ -88,8 +91,8 @@ test('SSE 隔离两个空间，重连优先 Last-Event-ID，游标越界或落�
   const expired = await Events.connect(c, w, replayed!.seq)
   assert.equal(await expired.next(), null)
   await expired.close()
-  for (let i = 0; i < 20 && store.listeners.size; i++) await yieldLoop()
-  assert.equal(store.listeners.size, 0)
+  for (let i = 0; i < 20 && store.listeners.size > background.size; i++) await yieldLoop()
+  assert.deepEqual(store.listeners, background)
 })
 
 test('真实回环连接接收并重放 1,000 条已提交事件，核对顺序、重复、延迟与截断', async (t) => {

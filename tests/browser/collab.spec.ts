@@ -1,0 +1,53 @@
+import type { Page } from '@playwright/test'
+import { test, expect } from './fixtures.js'
+const btn = (p: Page, name: string) => p.getByRole('dialog').getByRole('button', { name, exact: true })
+async function open(page: Page) {
+  await page.getByRole('button', { name: '项目中心' }).click()
+  await btn(page, '团队协作').click()
+  await expect(page.getByLabel('第 1 项标题')).toBeVisible()
+}
+test('创建同基线方案，可逐项审批并核对证据', async ({ studio, page }) => {
+  await studio.open(page)
+  await open(page)
+  await btn(page, 'A/B 方案').click()
+  await page.getByLabel('第 1 项标题').fill('商品标题换行')
+  await page.getByLabel('第 2 项标题').fill('调整商品卡片')
+  await btn(page, '创建 2 张草稿').click()
+  await expect(btn(page, '审批派发')).toHaveCount(2)
+  await btn(page, '审批派发').first().click()
+  await expect(page.getByRole('dialog')).toContainText('本地演练不使用模型')
+  await btn(page, '批准并执行').click()
+  const first = page.locator('article.coop-part').first()
+  await expect(first).toContainText('静态检查通过', { timeout: 35000 })
+  await expect(btn(page, '审批派发')).toHaveCount(1)
+  await first.locator('summary').filter({ hasText: '变更与证据' }).click()
+  await expect(first.getByRole('link', { name: '补丁' })).toBeVisible()
+  await btn(page, '审批派发').click()
+  await btn(page, '批准并执行').click()
+  await expect(page.getByRole('combobox', { name: '优选方案' })).toBeVisible({ timeout: 35000 })
+  await page.getByRole('combobox', { name: '优选方案' }).selectOption({ label: '调整商品卡片' })
+  await page.getByLabel('选择理由').fill('更符合视觉规范')
+  await btn(page, '确认选优并验收').click()
+  await expect(page.getByRole('dialog')).toContainText('已选定 · 调整商品卡片')
+})
+
+test('手机按能力分配并保留讨论 @no-webgl', async ({ studio, page }) => {
+  await studio.open(page)
+  await open(page)
+  const fits = () => page.locator('dialog .sheet-content').evaluate((d) => d.scrollWidth <= d.clientWidth)
+  expect(await fits()).toBe(true)
+  await page.getByLabel('第 1 项标题').fill('补充手机端测试')
+  await page.getByLabel('第 2 项标题').fill('核对交付报告')
+  await btn(page, '按能力分配').click()
+  await expect(
+    page.getByRole('combobox', { name: '负责人' }).first().locator('option:checked'),
+  ).toContainText('测试工程师')
+  await btn(page, '创建 2 张草稿').click()
+  await expect(btn(page, '审批派发')).toHaveCount(2)
+  expect(await fits()).toBe(true)
+  await page.locator('.coop-tabs').getByRole('button', { name: '讨论与委派' }).click()
+  await page.getByLabel('讨论内容').fill('请说明验证范围')
+  await btn(page, '发布讨论').click()
+  await expect(page.locator('.coop-thread')).toContainText('请说明验证范围')
+  expect(await fits()).toBe(true)
+})

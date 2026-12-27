@@ -1,7 +1,10 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Center, isPanel, type Panel } from './center.js'
+import { Monitor, useMonitor } from './monitor.js'
 import { Notes } from './notes.js'
 import {
+  SquaresFourIcon,
   NotebookIcon,
   TreeEvergreenIcon,
   CaretDownIcon,
@@ -59,7 +62,8 @@ import './style.css'
 
 const OfficeScene = lazy(() => import('./scene/OfficeScene.js'))
 type View = OfficeSceneProps['view']
-type Layer = 'new' | 'help' | 'list' | 'manage' | 'hire' | 'task' | 'alerts' | 'notes' | null
+type Layer =
+  'monitor' | Panel | 'new' | 'help' | 'list' | 'manage' | 'hire' | 'task' | 'alerts' | 'notes' | null
 const staffLabels: Record<ScenePerson['status'], string> = {
   idle: '空闲',
   running: '工作中',
@@ -103,7 +107,8 @@ function TaskTime({ updated }: { updated: number }) {
   )
 }
 function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => void }) {
-  const employee = s.employees.find((p) => p.id === t.employeeId)!
+  const { lobby } = useStudio()
+  const employee = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === t.employeeId)!
   return (
     <button className="task-link" onClick={() => open(t.id)}>
       <span className="row">
@@ -119,7 +124,13 @@ function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => v
           {employee.name} · {employee.role}
         </span>
         <span className="next">
-          {t.status === 'draft' ? '去派发' : t.status === 'changes_requested' ? '去返工' : '查看'}
+          {lobby?.account
+            ? '查看'
+            : t.status === 'draft'
+              ? '去派发'
+              : t.status === 'changes_requested'
+                ? '去返工'
+                : '查看'}
           <ArrowRightIcon />
         </span>
       </span>
@@ -156,7 +167,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const people = useMemo(() => peopleFor(s), [s])
   const bugs = useMemo(() => unresolvedBugs(s), [s])
   const current = people.find((p) => p.id === selected)
-  const archived = w.status === 'archived' || lobby.readOnly
+  const owner = !lobby.account
+  const viewer = lobby.account?.role === 'viewer'
+  const archived = w.status === 'archived' || lobby.readOnly || viewer
   const task = s.tasks.find((x) => x.id === taskId)
   const active = s.tasks.filter((t) => !['accepted', 'answered', 'cancelled'].includes(t.status))
   const approvals = s.approvals.map((a) => s.runs.find((r) => r.id === a.runId)!).filter(Boolean)
@@ -166,14 +179,17 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       t.status === 'in_review' ||
       s.runs.some((r) => r.taskId === t.id && r.status === 'unknown'),
   )
-  const extraPending = lobby.workspaces.filter((o) => o.id !== w.id && o.pending > 0)
+  const extraPending = !owner ? [] : lobby.workspaces.filter((o) => o.id !== w.id && o.pending > 0)
   const inList = list || fallback
   const activeView = inList ? 'overview' : view
   const staffTask = (p: Employee) => {
     const job =
       s.runs.find((r) => r.employeeId === p.id && live(r) && r.status !== 'queued') ??
       s.runs.find((r) => r.employeeId === p.id && live(r))
-    const defect = p.seatKey === '02' ? bugs[0] : undefined
+    const defect =
+      (s.staff?.find((a) => a.id === p.id)?.duties.includes('test') ?? p.seatKey === '02')
+        ? bugs[0]
+        : undefined
     const record = s.runs.find((r) => r.employeeId === p.id)
     return (
       s.tasks.find((t) => t.id === job?.taskId) ??
@@ -181,6 +197,28 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       active.find((t) => t.employeeId === p.id) ??
       s.tasks.find((t) => t.id === record?.taskId)
     )
+  }
+  const deskJob =
+    activeView === 'desk'
+      ? s.runs.find((r) => r.employeeId === selected && live(r) && r.status !== 'queued')
+      : undefined
+  const frame = useMonitor(layer ? undefined : deskJob)
+  const display = useMemo(() => {
+    if (!deskJob) return people
+    const lines = (
+      frame?.code ||
+      frame?.terminal ||
+      s.events.find((e) => e.runId === deskJob.id)?.message ||
+      ''
+    )
+      .split('\n')
+      .filter(Boolean)
+      .slice(-7)
+    return people.map((p) => (p.id === selected ? { ...p, lines, image: undefined } : p))
+  }, [deskJob, frame, selected, people, s.events])
+  const monitor = (id: string) => {
+    selectTask(id)
+    show('monitor')
   }
   const close = () => show(null)
   const open = (id: string, defect?: SceneDefect) => {
@@ -208,7 +246,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       return
     }
     if (kind === 'screen' && t) {
-      open(t.id)
+      monitor(t.id)
       return
     }
     focus(id)
@@ -219,7 +257,8 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
     timer.current = setTimeout(() => notify(''), 2100)
   }
   const react = (kind: 'coffee' | 'net' | 'hammer') => {
-    const p = kind === 'net' && bugs.length ? people[1] : (current ?? people[0])
+    const p =
+      kind === 'net' && bugs.length ? (people.find((p) => p.bug) ?? people[0]) : (current ?? people[0])
     effect({ kind, id: p.id, nonce: performance.now() })
     hint(
       kind === 'coffee'
@@ -261,7 +300,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const common = { s, lobby, close }
   const group =
     filter === 'all' ? s.tasks : filter === 'open' ? active : s.tasks.filter((t) => !active.includes(t))
-  const create = () => show('new')
+  const create = () => {
+    if (!archived && online) show('new')
+  }
   return (
     <div
       className={'app ' + (reduced ? 'still ' : '') + (expanded ? 'expanded' : '')}
@@ -271,22 +312,41 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       <header className="top">
         <Logo />
         <i className="divider" />
-        <button className="switch" onClick={() => show('list')} title="切换办公室">
-          {s.roots.some((r) => r.sample) ? (
-            <StorefrontIcon weight="duotone" />
-          ) : (
+        {owner ? (
+          <button className="switch" onClick={() => show('list')} title="切换办公室">
+            {s.roots.some((r) => r.sample) ? (
+              <StorefrontIcon weight="duotone" />
+            ) : (
+              <BuildingsIcon weight="duotone" />
+            )}
+            <strong>{w.name}</strong>
+            <CaretDownIcon weight="bold" />
+          </button>
+        ) : (
+          <span className="row switch">
             <BuildingsIcon weight="duotone" />
-          )}
-          <strong>{w.name}</strong>
-          <CaretDownIcon weight="bold" />
-        </button>
-        {w.status !== 'active' && (
+            <strong>{w.name}</strong>
+          </span>
+        )}
+        {owner && w.status !== 'active' && (
           <button className="space-state" onClick={() => show('manage')}>
             <PauseIcon />
             {archived ? '已归档' : '暂停派单'}
           </button>
         )}
         <span className="grow" />
+        <button
+          className="project-link"
+          aria-label="项目中心"
+          title="项目中心"
+          onClick={() => {
+            selectTask('')
+            show('center')
+          }}
+        >
+          <SquaresFourIcon weight="duotone" />
+          <span>项目中心</span>
+        </button>
         <span className={'network ' + (online ? '' : 'down')} role="status">
           <i />
           {online ? '本地已连接' : '重连中'}
@@ -310,14 +370,23 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           <BellIcon />
           {alerts.length + extraPending.length + bugs.length > 0 && <i className="bell-dot" />}
         </button>
-        <button className="icon" title="办公室设置" aria-label="办公室设置" onClick={() => show('manage')}>
-          <GearSixIcon />
-        </button>
+        {owner && (
+          <button
+            className="icon"
+            title="办公室设置"
+            aria-label="办公室设置"
+            onClick={() => show('manage')}
+          >
+            <GearSixIcon />
+          </button>
+        )}
       </header>
       {lobby.readOnly && (
         <div className="offline" role="alert">
           <LockKeyIcon />
-          数据升级未完成，已回滚。当前仅可查看历史，派单和写操作已停用。
+          {lobby.account
+            ? lobby.account.name + ' · 项目访客，仅限查看。'
+            : '数据升级未完成，已回滚。当前仅可查看历史，派单和写操作已停用。'}
         </div>
       )}
       {!online && (
@@ -359,14 +428,16 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               }
             >
               <OfficeScene
-                people={people}
+                room={s.room}
+                meeting={s.meeting}
+                people={display}
                 view={view}
                 selectedId={selected}
                 reaction={reaction}
                 onPick={pick}
                 onExit={exit}
                 onFallback={() => fallbackToList(true)}
-                paused={!!layer}
+                paused={!!layer && layer !== 'meeting'}
                 reducedMotion={reduced}
                 muted={mute}
                 zoomControl={zoom}
@@ -492,7 +563,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 </button>
               ) : (
                 <>
-                  {current && (
+                  {current && (staffTask(current) || (!archived && online)) && (
                     <button
                       className="floating"
                       onClick={() => {
@@ -540,16 +611,18 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             <div className="aside-title">
               <h1>工作台</h1>
               <span className="grow" />
-              <button
-                className="primary"
-                onClick={create}
-                aria-keyshortcuts="N"
-                title="新建工单 (N)"
-                disabled={!online || archived}
-              >
-                <PlusIcon weight="bold" />
-                新建工单 <kbd aria-hidden="true">N</kbd>
-              </button>
+              {!viewer && (
+                <button
+                  className="primary"
+                  onClick={create}
+                  aria-keyshortcuts="N"
+                  title="新建工单 (N)"
+                  disabled={!online || archived}
+                >
+                  <PlusIcon weight="bold" />
+                  新建工单 <kbd aria-hidden="true">N</kbd>
+                </button>
+              )}
             </div>
             <div className="tabs">
               {tabs.map(({ id, label, Icon }) => (
@@ -568,7 +641,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                       项目成员 <small>{people.length}</small>
                     </h3>
                     <span className="grow" />
-                    {people.length < 6 && !archived && (
+                    {owner && people.length < 6 && !archived && (
                       <button
                         className="icon"
                         title="添加员工"
@@ -593,21 +666,32 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                             <strong>{p.name}</strong>
                             <small>{p.role}</small>
                           </span>
-                          <Status person={p} />
+                          {s.meeting?.includes(p.id) ? (
+                            <span className="sub">开会中</span>
+                          ) : (
+                            <Status person={p} />
+                          )}
                           <CaretRightIcon className="caret" />
                         </button>
-                        {current === p && (
+                        {current === p && (!viewer || staffTask(p)) && (
                           <div className="staff-menu">
+                            {staffTask(p) && (
+                              <button className="link" onClick={() => monitor(staffTask(p)!.id)}>
+                                工位屏幕
+                              </button>
+                            )}
                             {staffTask(p) && (
                               <button className="link" onClick={() => open(staffTask(p)!.id)}>
                                 <MonitorIcon />
                                 查看工单
                               </button>
                             )}
-                            <button className="link" disabled={archived || !online} onClick={create}>
-                              <PlusIcon />
-                              安排任务
-                            </button>
+                            {!viewer && (
+                              <button className="link" disabled={archived || !online} onClick={create}>
+                                <PlusIcon />
+                                安排任务
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -664,30 +748,54 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 </>
               )}
             </div>
-            <button className="aside-footer" onClick={() => show('manage')}>
-              <GitBranchIcon weight="duotone" />
-              <span>{s.roots.length === 1 ? s.roots[0].name : s.roots.length + ' 个仓库'}</span>
-              <span className="grow" />
-              <span className="repo-state">
-                {s.roots.length === 1
-                  ? !s.roots[0].available
-                    ? '未连接'
-                    : s.roots[0].sample
-                      ? '内置样例'
-                      : s.roots[0].accessMode === 'write'
-                        ? '可写副本'
-                        : '只读'
-                  : '管理仓库'}
-              </span>
-              <CaretRightIcon />
-            </button>
+            {owner && (
+              <button className="aside-footer" onClick={() => show('manage')}>
+                <GitBranchIcon weight="duotone" />
+                <span>{s.roots.length === 1 ? s.roots[0].name : s.roots.length + ' 个仓库'}</span>
+                <span className="grow" />
+                <span className="repo-state">
+                  {s.roots.length === 1
+                    ? !s.roots[0].available
+                      ? '未连接'
+                      : s.roots[0].sample
+                        ? '内置样例'
+                        : s.roots[0].accessMode === 'write'
+                          ? '可写副本'
+                          : '只读'
+                    : '管理仓库'}
+                </span>
+                <CaretRightIcon />
+              </button>
+            )}
           </aside>
         )}
       </main>
+      {isPanel(layer) && (
+        <Center
+          {...common}
+          panel={layer}
+          show={show}
+          initialId={taskId || undefined}
+          initialTaskId={taskId || undefined}
+          open={open}
+          create={create}
+        />
+      )}
       {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
-      {layer === 'new' && <NewTask {...common} employee={current?.id} open={open} />}
-      {layer === 'task' && task && <TaskDialog {...common} key={task.id} evidence={evidence} t={task} />}
-      {(layer === 'list' || layer === 'manage' || layer === 'hire') && (
+      {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
+      {layer === 'monitor' && task && <Monitor s={s} t={task} close={close} open={open} />}
+      {layer === 'task' && task && (
+        <TaskDialog
+          integrate={() => show('git')}
+          monitor={() => monitor(task.id)}
+          {...common}
+          manage={() => show('board')}
+          key={task.id}
+          evidence={evidence}
+          t={task}
+        />
+      )}
+      {owner && (layer === 'list' || layer === 'manage' || layer === 'hire') && (
         <OfficesDialog {...common} initial={layer} />
       )}
       {layer === 'alerts' && (
@@ -724,17 +832,30 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             <h3>巡视办公室</h3>
             <p>
               选择总览中的名字走近员工。巡视时拖动画面转头，用 WASD 或方向键移动，靠近后按 E 查看。按 Esc
-              返回，按 N 新建工单。
+              返回。{!viewer && '按 N 新建工单。'}
             </p>
-            <h3>第一次交付</h3>
-            <p>
-              打开商品页工单进行本地演练。预设补丁会在独立副本运行，阿青实测两个视口，小麦整理交付报告。选中不完整修复就能体验返工。
-            </p>
-            <h3>权限与用量</h3>
-            <p>
-              Codex
-              任务单独确认，会使用本机账号额度。点击道具只触发动画，不会发起任务。切换办公室不会停止已派发的工作。
-            </p>
+            {owner ? (
+              <>
+                <h3>第一次交付</h3>
+                <p>
+                  打开商品页工单进行本地演练。预设补丁会在独立副本运行，测试负责人检查两个视口，交付负责人整理报告。选中不完整修复就能体验返工。
+                </p>
+                <h3>权限与用量</h3>
+                <p>
+                  真实模型任务需要授权，会使用相应账号的额度。项目中心可以配置员工、仓库和用量预算。点击道具只触发动画，不会发起任务。切换办公室不会停止已派发的工作。
+                </p>
+              </>
+            ) : (
+              <>
+                <h3>项目权限</h3>
+                <p>
+                  {viewer
+                    ? '访客可以查看工单、讨论和交付记录。'
+                    : '协作者可以创建或编辑草稿、调整优先级、记录讨论、委派任务和添加项目记忆。'}{' '}
+                  在项目中心的「访问权限」中可以退出登录。
+                </p>
+              </>
+            )}
             <label className="check">
               <input type="checkbox" checked={reduced} onChange={toggleMotion} />
               减少动态效果
@@ -761,7 +882,7 @@ function App() {
           <Logo />
           {state.error ? (
             <>
-              <h1>{state.network === 'locked' ? '需要本机入口' : '连接未完成'}</h1>
+              <h1>{state.network === 'locked' ? '需要登录入口' : '连接未完成'}</h1>
               <Warning text={state.error} />
               <p>
                 在项目目录执行 <code>pnpm start --open</code>，或返回已连接的浏览器窗口。

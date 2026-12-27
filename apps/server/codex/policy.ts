@@ -56,7 +56,7 @@ export function environment() {
   return env
 }
 
-export function argumentsFor(cwd: string, mcp: string[]) {
+export function argumentsFor(cwd: string, mcp: string[], shell = true) {
   // -c uses dotted keys. An inline TOML map preserves periods in directory
   // names and stops thread/start from persisting a project trust decision.
   const untrusted: string[] = []
@@ -65,6 +65,7 @@ export function argumentsFor(cwd: string, mcp: string[]) {
   }
   const config = [
     'projects={' + untrusted.join(',') + '}',
+    ...(!shell ? ['features.shell_tool=false', 'features.unified_exec=false'] : []),
     ...disabledFeatures.map((feature) => 'features.' + feature + '=false'),
     'notify=[]',
     'web_search="disabled"',
@@ -85,7 +86,7 @@ export function argumentsFor(cwd: string, mcp: string[]) {
 
 const unsafe = () => new CodexError('本机 Codex 配置超出任务权限，已停止派单。请检查工具、钩子与执行配置。')
 
-export function checkConfig(response: Row, cwd: string) {
+export function checkConfig(response: Row, cwd: string, shellAllowed = true) {
   const config = response.config
   if (
     !record(config) ||
@@ -102,6 +103,7 @@ export function checkConfig(response: Row, cwd: string) {
   )
     throw unsafe()
   const features = config.features
+  if (!shellAllowed && (features.shell_tool !== false || features.unified_exec !== false)) throw unsafe()
   if (disabledFeatures.some((key) => features[key] !== false)) throw unsafe()
   const shell = config.shell_environment_policy
   if (

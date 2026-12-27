@@ -1,0 +1,129 @@
+name: Mac desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'fixtures/**'
+      - 'tests/**'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - 'tsconfig*.json'
+      - 'scripts/**'
+      - '启动松屿工作室.command'
+      - 'desktop/**'
+      - '.github/workflows/desktop.yml'
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'push' || vars.PINE_RELEASE == 'enabled'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      SIGNED: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.PINE_RELEASE == 'enabled' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --only-shell chromium
+          if [[ "$(uname -m)" == arm64 ]]; then
+            pnpm run verify
+          else
+            pnpm run build
+            pnpm test
+          fi
+          node scripts/package-mac.mjs
+          node scripts/test-package.mjs
+      - name: Verify local build
+        if: env.SIGNED != 'true'
+        run: node scripts/desktop-mac.mjs
+      - name: Sign, notarize and verify release
+        if: env.SIGNED == 'true'
+        env:
+          APPLE_P12: ${{ secrets.APPLE_P12 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          PINE_RELEASE_BUILD: '1'
+          PINE_RELEASE_PRIVATE_KEY: ${{ secrets.PINE_RELEASE_PRIVATE_KEY }}
+          PINE_SIGN_IDENTITY: ${{ secrets.PINE_SIGN_IDENTITY }}
+          PINE_RELEASE_REPOSITORY: ${{ github.repository }}
+          PINE_NOTARY_PROFILE: PineOfficeCI
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          umask 077
+          keychain="$RUNNER_TEMP/pine.keychain-db"
+          cert="$RUNNER_TEMP/pine.p12"
+          previous=$(security default-keychain -d user | tr -d ' "')
+          cleanup() {
+            security default-keychain -d user -s "$previous" || true
+            security delete-keychain "$keychain" || true
+            rm -f "$cert"
+          }
+          trap cleanup EXIT
+          password=$(openssl rand -hex 32)
+          printf '%s' "$APPLE_P12" | base64 -D > "$cert"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 5400 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$cert" -P "$APPLE_P12_PASSWORD" -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$previous"
+          security default-keychain -d user -s "$keychain"
+          xcrun notarytool store-credentials "$PINE_NOTARY_PROFILE" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+          unset APPLE_P12 APPLE_P12_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_PASSWORD
+          node scripts/desktop-mac.mjs
+      - uses: actions/upload-artifact@v4
+        if: env.SIGNED == 'true'
+        with:
+          name: release-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            output/PineOffice-*.dmg
+            output/PineOffice-*.json
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.PINE_RELEASE == 'enabled'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: signed
+      - name: Publish both installers together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for arch in arm64 x64; do
+            test -s "signed/PineOffice-$version-$arch.dmg"
+            test -s "signed/PineOffice-$arch.json"
+          done
+          gh release create "$GITHUB_REF_NAME" signed/*.dmg signed/*.json --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

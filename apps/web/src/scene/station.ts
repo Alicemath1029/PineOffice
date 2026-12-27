@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { ScenePerson } from './types.js'
 import type { Seat } from './layout.js'
 import { employee } from './people.js'
 import { screen } from './screen.js'
@@ -12,11 +13,17 @@ const birch = 0xf0c18c,
   cream = 0xffefd2,
   graphite = 0x27373b
 
-export function station(scene: T.Scene, seat: Seat, index: number, invalidate: () => void) {
+export function station(
+  scene: T.Scene,
+  seat: Seat,
+  index: number,
+  invalidate: () => void,
+  profile?: ScenePerson,
+) {
   const group = groupAt(scene, seat.x, 0.025, seat.z)
   group.rotation.y = seat.yaw
-  const person = employee(index)
-  group.add(person.group)
+  const person = employee((Number(profile?.seatKey) || index + 1) - 1, false, profile?.appearance)
+  group.add(person.chair, person.group)
   const frame = shapes(group, (s) => {
     const { box, rod, oval } = s
     box(birch, 0, 0.718, -0.717, 2.176, 0.084, 0.944, 0.032)

@@ -12,11 +12,21 @@ import {
 } from './transport.js'
 
 export interface CodexOptions extends ApprovalHooks {
+  provider?: 'claude' | 'gemini' | 'codex'
+  resume?: { threadId: string; input: number; output: number; cached: number }
+  model?: string
+  tools?: ('read' | 'write' | 'shell')[]
+  /** Called after local preparation, immediately before submitting a model request. */
+  onDispatch?(): void
+  /** Server-only delivery to the isolated proposal validator. Never a display string. */
+  onProposal?(raw: string): void
+  onUsage?: (usage: { input: number; output: number; cached: number; costUsd?: number }) => void
   cwd: string
   prompt: string
   write: boolean
   onIdentity(threadId: string, turnId?: string): void
   onMessage(message: string): void
+  onScreen?(frame: Partial<import('../../../packages/shared/index.js').ScreenFrame>): void
 }
 
 export interface CodexResult {
@@ -43,18 +53,25 @@ const unknown = (): CodexResult => ({
 })
 const interrupted = (): CodexResult => ({ status: 'interrupted', text: '本次执行已停止。' })
 
-function modelText(item: unknown, cwd: string) {
+function modelText(item: unknown, cwd: string, proposal?: CodexOptions['onProposal']) {
   if (
     record(item) &&
     item.type === 'agentMessage' &&
     typeof item.text === 'string' &&
     (item.phase === 'final_answer' || item.phase == null)
-  )
+  ) {
+    if (proposal) {
+      // Do not run code through display redaction or truncation before validation.
+      // Overlong responses invalidate any previously received proposal.
+      proposal(Buffer.byteLength(item.text) <= 1024 * 1024 ? item.text : '')
+      return '已收到待核验的隔离方案。'
+    }
     return answer(item.text, cwd)
+  }
   return ''
 }
 
-function terminal(turn: Row, cwd: string, last = ''): CodexResult {
+function terminal(turn: Row, cwd: string, last = '', proposal?: CodexOptions['onProposal']): CodexResult {
   if (turn.status === 'interrupted') return interrupted()
   if (turn.status === 'failed') {
     const reason =
@@ -70,7 +87,8 @@ function terminal(turn: Row, cwd: string, last = ''): CodexResult {
     return { status: 'failed', text }
   }
   if (turn.status !== 'completed' || turn.error != null) return unknown()
-  if (Array.isArray(turn.items)) for (const item of turn.items) last = modelText(item, cwd) || last
+  if (Array.isArray(turn.items))
+    for (const item of turn.items) last = modelText(item, cwd, proposal) || last
   return { status: 'completed', text: last || '本轮执行已结束，未收到可显示的最终回复。' }
 }
 
@@ -123,15 +141,33 @@ class Run implements CodexRun {
     const { prompt, write } = this.options
     const task = input(prompt)
     if (typeof write !== 'boolean') throw unavailable()
+    if (
+      this.options.onProposal &&
+      (write || this.options.resume || this.options.tools?.length !== 1 || this.options.tools[0] !== 'read')
+    )
+      throw unavailable()
     this.cwd = canonical(this.options.cwd)
-    const rpc = (this.rpc = await this.session.connect(this.cwd))
+    const rpc = (this.rpc = await this.session.connect(
+      this.cwd,
+      this.options.tools?.includes('shell') ?? true,
+    ))
     this.approvals = new Approvals(rpc, this.options, this.cwd, write, this.runtime.approvalTimeout)
-    this.threadId = await this.session.newThread(rpc, this.cwd, write)
+    const previous = this.options.resume
+    this.threadId = await this.session.newThread(
+      rpc,
+      this.cwd,
+      write,
+      !!this.options.onProposal,
+      this.options.model,
+      previous?.threadId,
+    )
+    if (previous) this.options.onMessage('已重新连接此工单的 Codex 对话。')
     if (this.done) return
     this.options.onIdentity(this.threadId)
     if (this.session.selectedDefault)
       this.options.onMessage('本机预设模型暂不可用，已选用当前账号的默认模型。')
     if (this.done) return
+    this.options.onDispatch?.()
     // A transport failure from this point onward cannot establish whether the
     // provider started executing. Never replay this request.
     this.dispatched = true
@@ -147,7 +183,8 @@ class Run implements CodexRun {
     this.turnId = turn.id
     this.options.onIdentity(this.threadId, this.turnId)
     for (const frame of this.requests.splice(0)) this.receive(frame)
-    if (!this.done && turn.status !== 'inProgress') this.finish(terminal(turn, this.cwd, this.lastAnswer))
+    if (!this.done && turn.status !== 'inProgress')
+      this.finish(terminal(turn, this.cwd, this.lastAnswer, this.options.onProposal))
   }
 
   private receive(frame: Frame) {
@@ -164,17 +201,60 @@ class Run implements CodexRun {
     const matches = matchesThread && !!this.turnId && params.turnId === this.turnId
     if (id !== undefined) return this.approvals.handle(id, method, params, matches && !this.stopping)
     if (!matchesThread || !this.turnId) return
+    if (
+      matches &&
+      method === 'thread/tokenUsage/updated' &&
+      record(params.tokenUsage) &&
+      record(params.tokenUsage.total)
+    ) {
+      const u = params.tokenUsage.total
+      const valid = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+      const cache = u.cachedInputTokens === undefined ? 0 : u.cachedInputTokens
+      if (!valid(u.inputTokens) || !valid(u.outputTokens) || !valid(cache)) return
+      const input = u.inputTokens - (this.options.resume?.input ?? 0)
+      const output = u.outputTokens - (this.options.resume?.output ?? 0)
+      const cached = cache - (this.options.resume?.cached ?? 0)
+      if (
+        valid(input) &&
+        valid(output) &&
+        valid(cached) &&
+        cached <= input &&
+        input + output > 0 &&
+        valid(input + output)
+      )
+        this.options.onUsage?.({ input, output, cached })
+      return
+    }
+    if (matches && method === 'turn/diff/updated' && typeof params.diff === 'string') {
+      this.options.onScreen?.({ code: params.diff })
+      return
+    }
     if (method === 'serverRequest/resolved') return this.approvals.resolved(params.requestId)
     if (method === 'turn/completed' && record(params.turn) && params.turn.id === this.turnId) {
-      this.finish(terminal(params.turn, this.cwd, this.lastAnswer))
+      this.finish(terminal(params.turn, this.cwd, this.lastAnswer, this.options.onProposal))
       return
     }
     if (!matches || !record(params.item) || (method !== 'item/started' && method !== 'item/completed'))
       return
     const item = params.item
     this.approvals.track(method, item)
+    if (item.type === 'commandExecution') {
+      const name =
+        typeof item.command === 'string' &&
+        item.command.match(
+          /(?:^|[ '"\/])(git|ls|cat|rg|grep|pnpm|npm|npx|node|tsc|cargo|python3|go|make)(?=\s|$|['"])/,
+        )?.[1]
+      this.options.onScreen?.({
+        terminal:
+          method === 'item/started'
+            ? '$ ' + (name || '本机命令') + ' …'
+            : typeof item.exitCode === 'number'
+              ? '进程退出 · ' + item.exitCode
+              : '命令已结束',
+      })
+    }
     if (method === 'item/completed') {
-      this.lastAnswer = modelText(item, this.cwd) || this.lastAnswer
+      this.lastAnswer = modelText(item, this.cwd, this.options.onProposal) || this.lastAnswer
     } else {
       const message =
         item.type === 'commandExecution'

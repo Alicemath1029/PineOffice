@@ -1,3 +1,9 @@
+import { startIsolated, getIsolation } from './isolation.js'
+import { startProvider } from '../providers/cli.js'
+import { prepareCall } from './meter.js'
+import type { StaffProfile } from '../../../packages/shared/staff.js'
+import { providerLabel } from '../../../packages/shared/staff.js'
+import { Monitors } from './monitor.js'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import { type decide, type resolveUnknown } from '../../../packages/shared/index.js'
@@ -9,6 +15,7 @@ type Approval = Parameters<Parameters<typeof startCodex>[0]['onApproval']>[0]
 type Response = Awaited<Handle['result']>
 export const workDir = (s: Store, r: DbRun) => join(s.data, 'copies', r.workspaceId, r.id)
 export class Control {
+  readonly monitors = new Monitors()
   onFault: (err: unknown) => void = () => this.close()
   readonly handles = new Map<string, Handle>()
   private pending = new Map<
@@ -17,7 +24,8 @@ export class Control {
   >()
   constructor(
     readonly s: Store,
-    readonly start: typeof startCodex = startCodex,
+    readonly start: typeof startCodex = (o) =>
+      o.provider && o.provider !== 'codex' ? startProvider(o) : startCodex(o),
   ) {}
   private request(r: DbRun, request: Approval) {
     const { id, connectionEpoch, requestId, kind, summary, expiresAt } = request
@@ -107,34 +115,91 @@ export class Control {
     if (!result.replay) this.finish(id, body.decision === 'approve')
     return result.data
   }
-  async execute(r: DbRun, prompt: string): Promise<Response> {
+  async execute(r: DbRun, prompt: string, staff: StaffProfile): Promise<Response> {
     const s = this.s,
       w = r.workspaceId
-    const handle = this.start({
+    const policy = getIsolation(s, w)
+    const resuming = s.one('SELECT 1 FROM model_runs WHERE run_id=? AND resume=1', r.id)
+    let resume: Parameters<typeof startCodex>[0]['resume']
+    if (resuming) {
+      ensure(
+        staff.provider === 'codex' && policy.ai === 'local',
+        '容器隔离或当前执行器不支持恢复原生对话。',
+      )
+      const last = s.one<{ threadId: string }>(
+        `SELECT p.provider_thread_id thread_id FROM runs p JOIN model_runs m ON p.id=m.run_id
+          WHERE p.workspace_id=? AND p.task_id=? AND p.employee_id=? AND p.mode=? AND p.base=? AND coalesce(p.root_id,p.read_root_id)=? AND p.status='completed'
+            AND m.provider='codex' AND m.profile_version=? AND m.model=? AND p.provider_thread_id IS NOT NULL ORDER BY p.rowid DESC LIMIT 1`,
+        w,
+        r.taskId,
+        r.employeeId,
+        r.mode,
+        r.base,
+        r.rootId ?? r.readRootId,
+        staff.version,
+        staff.model,
+      )
+      ensure(last, '没有同一员工、权限、模型和基线的 Codex 会话，请关闭恢复原生对话后重试。')
+      const sums = s.need<{ input: number; output: number; cached: number }>(
+        `SELECT sum(m.input) input,sum(m.output) output,sum(m.cached) cached FROM runs p JOIN model_runs m ON p.id=m.run_id WHERE p.workspace_id=? AND p.provider_thread_id=?`,
+        w,
+        last.threadId,
+      )
+      resume = { ...last, ...sums }
+    }
+    const meter = prepareCall(s, r, staff)
+    let requested = false
+    const options: Parameters<typeof startCodex>[0] = {
+      resume,
+      provider: staff.provider,
+      model: staff.model,
+      tools: staff.tools,
+      onDispatch: meter.start,
+      onUsage: (usage) => {
+        if (meter.record(usage) && !requested) {
+          requested = true
+          queueMicrotask(() => {
+            const run = this.handles.get(r.id)
+            if (!run) return
+            s.transaction(() => s.event(w, 'budget.stop', '已达到用量阈值，正在请求停止。', r.taskId, r.id))
+            void run.interrupt().catch(() => {})
+          })
+        }
+      },
       cwd: workDir(s, r),
       prompt,
       write: r.mode === 'write',
+      onScreen: (frame) => this.monitors.push(r.id, frame),
       onIdentity: (thread, turn) => {
+        // Injected adapters can report a confirmed turn without an earlier dispatch hook.
+        if (turn) meter.start()
         s.transaction(() => {
-          s.run(
-            'UPDATE runs SET provider_thread_id=?,provider_turn_id=coalesce(?,provider_turn_id) WHERE id=?',
-            thread,
-            turn ?? null,
-            r.id,
-          )
+          // Isolated Codex sessions are ephemeral and must never be resumed as local sessions.
+          if (policy.ai !== 'container')
+            s.run(
+              'UPDATE runs SET provider_thread_id=?,provider_turn_id=coalesce(?,provider_turn_id) WHERE id=?',
+              thread,
+              turn ?? null,
+              r.id,
+            )
           s.event(
             w,
             turn ? 'model.started' : 'model.connected',
-            turn ? 'Codex 开始处理请求。' : '已连接独立会话。',
+            turn ? providerLabel[staff.provider] + ' 开始处理请求。' : '已连接独立会话。',
             r.taskId,
             r.id,
           )
         })
       },
       onMessage: (message) => s.transaction(() => s.event(w, 'model.message', message, r.taskId, r.id)),
-      onApproval: (request) => this.request(r, request),
+      onApproval: (request) =>
+        request.kind === 'command' && !staff.tools.includes('shell')
+          ? Promise.resolve(false)
+          : this.request(r, request),
       onApprovalClosed: (id) => this.expire(r, id),
-    })
+    }
+    const handle =
+      policy.ai === 'container' ? startIsolated(options, policy, this.start) : this.start(options)
     this.handles.set(r.id, handle)
     try {
       return await handle.result

@@ -35,6 +35,14 @@ function paint(source: HTMLCanvasElement, person: ScenePerson, preview?: HTMLIma
   g.textAlign = 'right'
   g.fillText(label, 765, 47)
   g.textAlign = 'left'
+  if (person.lines?.length) {
+    g.font = 'bold 27px ui-monospace, monospace'
+    person.lines.slice(-7).forEach((line, i) => {
+      g.fillStyle = line.startsWith('+') ? '#98f8b6' : line.startsWith('-') ? '#f9b9a3' : '#e1f5ec'
+      fitText(g, Array.from(line).slice(0, 56).join(''), 30, 115 + 43 * i, 742)
+    })
+    return
+  }
   if (preview) {
     const w = preview.naturalWidth,
       h = preview.naturalHeight
@@ -105,6 +113,7 @@ export function screen(group: T.Group, refresh: () => void) {
       person.task,
       person.status,
       person.image,
+      person.lines,
     ])
     if (content === next) return
     dispose()

@@ -38,9 +38,9 @@ export class Session {
     private readonly onLoss: (reason: CodexError) => void,
   ) {}
 
-  private open(cwd: string, disabled: string[]) {
+  private open(cwd: string, disabled: string[], shell: boolean) {
     if (this.stopped) throw unavailable()
-    const child = this.runtime.launch(cwd, argumentsFor(cwd, disabled), environment())
+    const child = this.runtime.launch(cwd, argumentsFor(cwd, disabled, shell), environment())
     const peer = new Rpc(
       child,
       (source, method, params, id) => {
@@ -55,19 +55,19 @@ export class Session {
     return peer
   }
 
-  async connect(cwd: string) {
+  async connect(cwd: string, shell = true) {
     // Empty TOML tables are merged with user settings by the CLI. Discover
     // names via config/read before creating any thread, then explicitly disable
     // those servers at launch and verify the effective config again.
     for (let pass = 0; pass < 2; pass++) {
-      const rpc = this.open(cwd, this.disabled)
+      const rpc = this.open(cwd, this.disabled, shell)
       await rpc.request('initialize', {
         clientInfo: { name: 'pine_office', title: 'Pine Office', version: '1.0.0' },
         capabilities: { experimentalApi: false, requestAttestation: false },
       })
       rpc.notify('initialized')
       const config = await rpc.request('config/read', { cwd, includeLayers: false })
-      const effective = checkConfig(config, cwd)
+      const effective = checkConfig(config, cwd, shell)
       const preferences = config.config as Row
       if (!preferences.model_provider || preferences.model_provider === 'openai') {
         this.model = typeof preferences.model === 'string' ? preferences.model : undefined
@@ -79,11 +79,18 @@ export class Session {
     throw new CodexError('本机扩展工具未能安全关闭，已取消派单。')
   }
 
-  async newThread(rpc: Rpc, cwd: string, write: boolean, ephemeral = false) {
+  async newThread(
+    rpc: Rpc,
+    cwd: string,
+    write: boolean,
+    ephemeral = false,
+    model?: string,
+    resume?: string,
+  ) {
     // An older explicit OpenAI model may no longer be offered to this login.
     // Resolve that before dispatch. Never retry turn/start on a model error.
-    let selected: string | undefined
-    if (this.model) {
+    let selected = model || undefined
+    if (this.model && !selected) {
       const { data, nextCursor } = await rpc.request('model/list', { includeHidden: false, limit: 100 })
       if (
         Array.isArray(data) &&
@@ -101,10 +108,10 @@ export class Session {
         }
       }
     }
-    const response = await rpc.request('thread/start', {
+    const response = await rpc.request(resume ? 'thread/resume' : 'thread/start', {
       model: selected,
       cwd,
-      ephemeral,
+      ...(resume ? { threadId: resume } : { ephemeral }),
       ...guardrails(write),
       sandbox: write ? 'workspace-write' : 'read-only',
       developerInstructions:
@@ -112,6 +119,7 @@ export class Session {
         (write ? '只修改任务要求的文件。' : '只读检查，不要更改任何文件。'),
     })
     const id = checkThread(response, cwd, write)
+    if (resume && id !== resume) throw unavailable()
     checkTools(await rpc.request('mcpServerStatus/list', { threadId: id, limit: 256 }), this.disabled)
     return id
   }

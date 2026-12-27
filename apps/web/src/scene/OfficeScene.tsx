@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { engine } from './engine.js'
 import type { OfficeSceneProps } from './types.js'
 import './scene.css'
+import { period } from './weather.js'
 
 export type { ScenePerson, OfficeSceneProps, PickKind } from './types.js'
 
@@ -10,7 +11,23 @@ export default function OfficeScene(props: OfficeSceneProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const stick = useRef<HTMLDivElement>(null)
   const world = useRef<ReturnType<typeof engine> | null>(null)
-  const roster = JSON.stringify(props.people.map((person) => [person.id, person.seatKey]))
+  const [hour, setHour] = useState(() => new Date().getHours())
+  useLayoutEffect(() => {
+    if (props.room?.time !== 'local') return
+    const sync = () => setHour(new Date().getHours())
+    sync()
+    const timer = window.setInterval(sync, 60000)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [props.room?.time])
+  const roster = JSON.stringify([
+    props.people.map((p) => [p.id, p.seatKey, p.appearance]),
+    props.room,
+    props.room && period(props.room, hour),
+  ])
   const latest = useRef(props)
   useLayoutEffect(() => {
     latest.current = props

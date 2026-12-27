@@ -1,4 +1,33 @@
-# 松屿工作室 1.1.0 交付核对
+# 松屿工作室 2.0.0 交付核对
+
+2026 年 12 月 28 日 · Apple M4 · [使用指南](../README.md) · [26 项开发清单与正式环境待验项](roadmap.md) · [桌面发行流程](../desktop/README.md) · [自托管](../deploy/README.md)
+
+[全景](../output/preview/v2/office.png) · [项目中心](../output/preview/v2/center.png) · [工单看板](../output/preview/v2/board.png) · [团队协作](../output/preview/v2/collab.png) · [员工档案](../output/preview/v2/staff.png) · [装修](../output/preview/v2/decor.png) · [用量与预算](../output/preview/v2/cost.png) · [手机](../output/preview/v2/mobile.png) · [手机项目中心](../output/preview/v2/mobile-center.png)
+
+### 开发与验证范围
+
+| 检查 | 本机记录 |
+| --- | --- |
+| 格式、类型和构建 | `pnpm verify` 已通过，Node.js 26.15.1、pnpm 11.25.0、Playwright 1.60.0 |
+| 自动化测试 | 149 项通过、0 跳过。含历史数据库升级与回退、重启恢复、Git 多仓、离线 npm、三种执行器、审核与预算 |
+| 浏览器工作流程 | 29 项通过，覆盖桌面与无 WebGL 手机视口、权限隔离、方案比选、交付后提交与合并、预算、会议、装修与恢复 |
+| 三维与性能 | 交互、键盘、触摸、减少动画、列表回退和六个角色头像通过。`node tests/scene/perf.mjs --studio` 在 1440 × 900 视口巡视 60 秒，3 人场景渲染 4089 帧，平均 68.1 FPS，帧间隔 P95 为 27.1 毫秒，目标上限 40 毫秒 |
+| 执行器 | `pnpm test:protocol` 验证本机 Codex CLI 0.144.6 握手及两种权限的临时线程。新版本任务流程使用受控进程，未发送真实模型任务 |
+| 远程部署 | `node deploy/smoke.mjs` 构建 Linux arm64 镜像，临时 Caddy HTTPS、一次性登录、跨站拒绝、只读仓库双端截图、演练交付和重启持久化通过。只监听回环地址 |
+| 桌面与终端 | 终端包解压、登录、失败返工、双端截图和重启恢复。Apple 芯片磁盘映像使用本机临时签名，测试挂载、复制安装、签名校验、内置 Node 与 Chromium 和隐藏窗口登录 |
+
+### 复查与修复
+
+- 数据库版本升级至 10。解除原有全局单写限制，对每个仓库单独限制写任务，保留待审批、取消中和结果未知时的写入锁。计划任务遇到授权或基线变化会停止。
+- 手动预览及自动验收默认关闭脚本。开启本地页面脚本需要重新确认。测试覆盖延迟载入的模块、禁止网络访问以及运行异常。npm 缓存授权与原始提交中的锁文件绑定，检查每个依赖的完整性。
+- 访客和协作者按角色显示操作。服务端独立校验每次请求。浏览器验证了同标签页重新登录、切换身份保护、跨项目拒绝和在线撤销访问。
+- 修复第一次启动 Chromium 写入依赖检查标记导致应用签名失效的问题。现在先预检浏览器再签名，并在磁盘映像挂载、复制和运行后再次核对。
+- `.github/workflows/desktop.yml` 定义桌面验证和双架构签名发行。`.github/workflows/deployment.yml` 验证 Linux 部署。实际发布须配置外部账号、Apple 证书、公证凭据和更新密钥。本机没有执行线上 Actions、发布 GitHub Release 或推送 PR。
+- 桌面安装包与终端包不包含本机账号、工作室记录或用户项目。SHA-256 见 [校验文件](../output/SHA256SUMS.txt)，在交付目录中执行 `shasum -a 256 -c SHA256SUMS.txt` 核对。校验文件单独分发，源码归档不包含自身校验值。
+
+---
+
+## 松屿工作室 1.1.0 交付核对（历史版本）
 
 2026 年 12 月 28 日，Mac 本机单人版。完成[方案 B](workspace-research.md)与[开发清单](backlog.md)的 M0–M5。使用方式、数据目录、备份和恢复步骤见[运行指南](../README.md)。
 

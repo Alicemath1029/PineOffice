@@ -1,0 +1,10 @@
+services:
+  studio:
+    command: ["node","dist/apps/server/main.js","--offline","--data","/var/lib/pine","--repo","/workspace/project"]
+    volumes:
+      - type: bind
+        source: ${PINE_REPO:?Set the absolute path to a dedicated read-only Git repository}
+        target: /workspace/project
+        read_only: true
+        bind:
+          create_host_path: false

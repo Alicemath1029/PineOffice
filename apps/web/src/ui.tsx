@@ -1,3 +1,6 @@
+import { Portrait } from './portrait.js'
+import { useStudio } from './client.js'
+import { defaultAppearance } from '../../../packages/shared/staff.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   XIcon,
@@ -43,7 +46,8 @@ export function peopleFor(s: Snapshot): ScenePerson[] {
     const r =
       s.runs.find((r) => r.employeeId === p.id && live(r) && r.status !== 'queued') ??
       s.runs.find((r) => r.employeeId === p.id && live(r))
-    const defect = p.seatKey === '02' ? bug : undefined
+    const defect =
+      (s.staff?.find((a) => a.id === p.id)?.duties.includes('test') ?? p.seatKey === '02') ? bug : undefined
     const task = r
       ? s.tasks.find((t) => t.id === r.taskId)
       : (defect ??
@@ -70,8 +74,11 @@ export function peopleFor(s: Snapshot): ScenePerson[] {
             a.kind === 'screenshot.desktop',
         )
       : null
+    const look = s.staff?.find((a) => p.id === a.id)?.appearance
     return {
       ...p,
+      appearance:
+        look && JSON.stringify(look) !== JSON.stringify(defaultAppearance(p.seatKey)) ? look : undefined,
       status,
       task: task?.title ?? '',
       bug: !!defect,
@@ -81,9 +88,15 @@ export function peopleFor(s: Snapshot): ScenePerson[] {
   })
 }
 export function Avatar({ p, size = 46 }: { p: Employee; size?: number }) {
+  const avatar = useStudio().office?.staff?.find((m) => m.id === p.id)?.appearance
+  const customized = avatar && JSON.stringify(avatar) !== JSON.stringify(defaultAppearance(p.seatKey))
   return (
     <span className={'avatar a' + p.seatKey} style={{ width: size, height: size }}>
-      <img width={size} height={size} src={'/portraits/' + p.seatKey + '.png'} alt="" />
+      {customized ? (
+        <Portrait seat={p.seatKey} appearance={avatar} />
+      ) : (
+        <img width={size} height={size} src={'/portraits/' + p.seatKey + '.png'} alt="" />
+      )}
     </span>
   )
 }

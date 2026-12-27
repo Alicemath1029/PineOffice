@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { canvas, contacts, groupAt, shapes, texture, v, type Shapes, type Paint } from './shapes.js'
-import type { Plan } from './layout.js'
+import { cornerPoint, type Plan } from './layout.js'
+import { defaultRoom, type Room, type Furniture } from '../../../../packages/shared/room.js'
+import { sky } from './weather.js'
 
 const wood = 0x9c6649,
   birch = 0xecbb84,
@@ -60,7 +62,7 @@ function gradient(g: CanvasRenderingContext2D, top: number, bottom: number, ...c
 
 // A single illustrated panorama. Render the reflected shore and the small wavelets
 // into the texture once, so even close to the glass there is no extra render pass.
-function landscape() {
+function landscape(decor: Room) {
   return canvas(1920, 560, (g, w, h) => {
     const rand = generator(619)
     const boatX = 722,
@@ -249,6 +251,7 @@ function landscape() {
         pine(x, y, 110 + rand() * 77, ['#509887', '#377765', '#235e52'][i])
       }
     }
+    sky(g, w, h, decor, rand)
   })
 }
 
@@ -336,10 +339,15 @@ function boards(parent: T.Object3D, w: number, d: number, z: number) {
   })
 }
 
-function rug(parent: T.Object3D, w: number, d: number, z: number) {
+function rug(parent: T.Object3D, w: number, d: number, z: number, theme: Room['rug']) {
+  const palette = {
+    sage: ['#70a18f', '#6d9e8c', '#639482', '#457866', '#5d907d', '#365b4e'],
+    clay: ['#c5866c', '#b9785c', '#ac6e55', '#8f503c', '#ad674d', '#794330'],
+    sky: ['#80a3bb', '#7199ad', '#648aa5', '#466987', '#6288a1', '#324d68'],
+  }[theme]
   floorSurface(parent, w, d, 0.019, z, (g, width, height) => {
     const rand = generator(643)
-    g.fillStyle = gradient(g, 0, height, '#70a18f', '#6d9e8c', '#639482')
+    g.fillStyle = gradient(g, 0, height, ...palette.slice(0, 3))
     g.fillRect(0, 0, width, height)
     const threads = canvas(192, 192, (tile, width, height) => {
       for (let x = 0; x < width; x += 8) {
@@ -364,9 +372,9 @@ function rug(parent: T.Object3D, w: number, d: number, z: number) {
       g.strokeStyle = color
       g.strokeRect(inset, inset, span - 2 * inset, depth - 2 * inset)
     }
-    band(27, 54, '#457866')
-    band(31, 29, '#5d907d')
-    band(2, 4, '#365b4e')
+    band(27, 54, palette[3])
+    band(31, 29, palette[4])
+    band(2, 4, palette[5])
     band(15, 4, '#d8c69c')
     band(47, 3, '#d8c69c')
     g.setLineDash([5, 4])
@@ -397,7 +405,60 @@ function rug(parent: T.Object3D, w: number, d: number, z: number) {
   })
 }
 
-export function scenery(scene: T.Scene, plan: Plan) {
+function furnish(s: Shapes, kind: Furniture, x: number, z: number, scale = 1.19, pot: Paint = ivory) {
+  const { rod, box, oval, ring } = s
+  if (kind === 'plant') plant(s, x, 0, z, scale, pot)
+  if (kind === 'lamp') {
+    rod(iron, v(x, 0.025, z), v(x, 0.077, z), 0.216, 0.195, 20)
+    rod(0xd8a854, v(x, 0.071, z), v(x, 1.58, z), 0.022)
+    rod(0xf4bd76, v(x, 1.28, z), v(x, 1.62, z), 0.25, 0.154, 24)
+    ring(ivory, x, 1.286, z, 0.247, 0.014, 1, 1, Math.PI / 2)
+    oval(0xffefbd, x, 1.28, z, 0.103, 0.073, 0.103)
+  }
+  if (kind === 'shelf') {
+    box(wood, x, 0.625, z - 0.17, 0.739, 1.25, 0.056, 0.014)
+    for (const sign of [-1, 1]) box(wood, x + sign * 0.35, 0.624, z, 0.052, 1.244, 0.41, 0.015)
+    for (let i = 0; i < 4; i++) {
+      const y = 0.093 + i * 0.38
+      box(birch, x, y, z, 0.733, 0.057, 0.406, 0.013)
+      if (i === 3) break
+      for (let j = 0; j < 7; j++) {
+        const h = 0.204 + 0.024 * ((j + 2 * i) % 5)
+        box(
+          bookColors[(j + i) % 5],
+          x + (j - 3) * 0.086,
+          y + 0.029 + h * 0.5,
+          z + 0.024,
+          0.076,
+          h,
+          0.285,
+          0.004,
+        )
+        box(ivory, x + (j - 3) * 0.086, y + 0.089, z + 0.167, 0.067, 0.018, 0.006)
+      }
+    }
+    plant(s, x - 0.1, 1.262, z, 0.51)
+  }
+  if (kind === 'coffee') {
+    box(wood, x, 0.387, z, 0.706, 0.761, 0.48, 0.028)
+    box(birch, x, 0.795, z, 0.76, 0.064, 0.54, 0.014)
+    for (const side of [-1, 1]) {
+      box(green, x + side * 0.167, 0.435, z + 0.249, 0.306, 0.575, 0.032, 0.016)
+      oval(0xf6ba65, x + side * 0.055, 0.541, z + 0.27, 0.022, 0.023, 0.023)
+    }
+    box(iron, x - 0.093, 1.069, z - 0.048, 0.4, 0.466, 0.306, 0.042)
+    box(0xd96840, x - 0.093, 1.24, z + 0.061, 0.41, 0.136, 0.273, 0.035)
+    box(iron, x - 0.093, 0.85, z + 0.116, 0.413, 0.052, 0.248, 0.018)
+    for (let j = 0; j < 3; j++)
+      oval(j === 2 ? 0x9eddd3 : ivory, x - 0.204 + 0.109 * j, 1.237, z + 0.196, 0.024, 0.024, 0.012)
+    rod(ivory, v(x - 0.094, 0.876, z + 0.156), v(x - 0.094, 1.018, z + 0.156), 0.059, 0.076, 20)
+    ring(ivory, x - 0.02, 0.951, z + 0.155, 0.038, 0.011)
+    rod(0xb38158, v(x + 0.214, 0.831, z), v(x + 0.214, 1.094, z), 0.088)
+    rod(ivory, v(x + 0.214, 1.094, z), v(x + 0.214, 1.118, z), 0.094)
+  }
+}
+
+export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom()) {
   const { halfWidth: x, back: b, front: f, rows, columns } = plan
   const centre = (f + b) / 2
   const rand = generator(704)
@@ -408,7 +469,7 @@ export function scenery(scene: T.Scene, plan: Plan) {
   const carpetDepth = 3.35 * (rows - 1) + (rows === 1 ? 4.55 : 3.74)
   const carpetZ = 1.675 * (rows - 1)
   boards(room, 2 * x, f - b, centre)
-  rug(room, carpetWidth, carpetDepth, carpetZ)
+  rug(room, carpetWidth, carpetDepth, carpetZ, decor.rug)
   // A separate shell leaves the dollhouse open in overview mode.
   shapes(
     roof,
@@ -456,7 +517,7 @@ export function scenery(scene: T.Scene, plan: Plan) {
     false,
   )
   // Crop both ends equally in narrow rooms so the sun, boat and cabins retain their proportions.
-  const { map } = texture(room, landscape(), 0, 2.414, b - 0.117, 2 * x, 3.445).material
+  const { map } = texture(room, landscape(decor), 0, 2.414, b - 0.117, 2 * x, 3.445).material
   if (map) {
     map.repeat.x = Math.min(1, x / 4.72)
     map.offset.x = (1 - map.repeat.x) / 2
@@ -517,8 +578,18 @@ export function scenery(scene: T.Scene, plan: Plan) {
         }
       }
     }
-    plant(s, x - 0.68, 0, b + 0.67, 1.68, 0xd5a065)
-    plant(s, -x + 0.45, 0, b + 0.67, 1.8, ivory)
+    for (const corner of ['rightWindow', 'leftWindow', 'leftSofa', 'rightSofa'] as const) {
+      const { x, z } = cornerPoint(plan, corner)
+      furnish(
+        s,
+        decor.furniture[corner],
+        x,
+        z,
+        corner === 'rightWindow' ? 1.68 : corner === 'leftWindow' ? 1.8 : 1.41,
+        corner === 'leftSofa' ? 0xdb9668 : corner === 'rightWindow' ? 0xd5a065 : ivory,
+      )
+    }
+    for (const item of plan.furniture) furnish(s, item.kind, item.x, item.z)
     plant(s, x - 0.45, 0, 1.58, 1.52, 0xe58d5a)
     // Alder shelves along the side wall.
     for (let i = 0; i < 6; i++) {
@@ -565,7 +636,7 @@ export function scenery(scene: T.Scene, plan: Plan) {
         0.12 * side,
         -0.282 * side,
       )
-      plant(s, side * (x - 0.59), 0, f - 0.676, 1.41, side < 0 ? 0xdb9668 : ivory)
+
       for (const edge of [-1, 1])
         rod(
           wood,
@@ -601,10 +672,14 @@ export function scenery(scene: T.Scene, plan: Plan) {
     for (const side of [-1, 1]) {
       spot(side * (x - 1.4), 0.831, b + 0.2, 0.49, 0.385, 0.39)
       spot(side * (x - 1.86), 0.831, b + 0.221, 0.63, 0.4, 0.38)
-      spot(side * (x - 0.55), 0.021, b + 0.68, 1.9, 1.26, 0.34)
-      spot(side * (x - 0.59), 0.021, f - 0.68, 1.83, 1.51, 0.34)
+      if (decor.furniture[side < 0 ? 'leftWindow' : 'rightWindow'] !== 'empty')
+        spot(side * (x - 0.55), 0.021, b + 0.68, 1.9, 1.26, 0.34)
+      if (decor.furniture[side < 0 ? 'leftSofa' : 'rightSofa'] !== 'empty')
+        spot(side * (x - 0.59), 0.021, f - 0.68, 1.83, 1.51, 0.34)
       spot(side * (x - 0.051), 0.002, centre, 0.712, (f - b) * 2, 0.31)
     }
+    for (const item of plan.furniture)
+      spot(item.x, 0.021, item.z, item.width * 1.64, item.depth * 1.58, 0.36)
     if (columns > 1) spot(x - 1.545, 0.002, f - 0.625, 0.9, 0.74, 0.48)
     spot(0, 0.002, b, 2 * x * 2, 0.729, 0.36)
     spot(0, 0.003, f - 0.379, 5, 2.45, 0.48)

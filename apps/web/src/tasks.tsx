@@ -1,3 +1,5 @@
+import { Speak } from './voice.js'
+import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { useEffect, useState } from 'react'
 import { ArrowRightIcon, ArrowClockwiseIcon, CheckIcon, PauseCircleIcon } from '@phosphor-icons/react'
 import { caseLabel, runLabel } from '../../../packages/shared/index.js'
@@ -7,7 +9,9 @@ import { Avatar, Warning, Badge, Modal, prettyTime, Timeline, forTask, latestChe
 import { Dispatch, type TaskProps } from './dispatch.js'
 import { Running } from './running.js'
 import { Delivery } from './delivery.js'
-export function TaskDialog(props: TaskProps) {
+export function TaskDialog(
+  props: TaskProps & { monitor: () => void; manage: () => void; integrate?: () => void },
+) {
   const { s, t, close } = props
   const [older, setOlder] = useState(props.evidence?.revisionId ?? '')
   const runs = forTask(s, t),
@@ -35,12 +39,16 @@ export function TaskDialog(props: TaskProps) {
     t.requirements.length > 0 &&
     t.requirements.every((name) => checks.some((c) => c.caseId === name && c.status === 'passed'))
   const waiting = t.status === 'in_review'
-  const archived = s.workspace.status === 'archived' || !!props.lobby.readOnly || network !== 'online'
+  const archived =
+    !!props.lobby.account ||
+    s.workspace.status === 'archived' ||
+    !!props.lobby.readOnly ||
+    network !== 'online'
   const actions = ['draft', 'cancelled', 'changes_requested', 'answered'].includes(t.status)
   const delivery = s.revisions.some((v) => v.taskId === t.id)
   const showDispatch = dispatch && actions && !archived
   const latest = runs[0]
-  const reporter = latest && s.employees.find((p) => p.id === latest.employeeId)
+  const reporter = latest && [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === latest.employeeId)
   const report =
     latest?.mode === 'report' &&
     latest.status === 'completed' &&
@@ -65,7 +73,8 @@ export function TaskDialog(props: TaskProps) {
           <div className="row task-meta">
             <Badge s={s} task={t} />
             <span className="sub">
-              {s.workspace.name} · {s.employees.find((p) => p.id === t.employeeId)?.name}
+              {s.workspace.name} ·{' '}
+              {[...s.employees, ...(s.alumni ?? [])].find((p) => p.id === t.employeeId)?.name}
             </span>
             {showDispatch && (
               <button type="button" className="link" onClick={() => setDispatch(false)}>
@@ -74,6 +83,23 @@ export function TaskDialog(props: TaskProps) {
             )}
           </div>
           <h2>{t.title}</h2>
+          <div className="repo-tools">
+            {props.lobby.account?.role !== 'viewer' && (
+              <button className="link" onClick={props.manage}>
+                管理工单
+              </button>
+            )}
+            {runs.length > 0 && (
+              <button className="link" onClick={props.monitor}>
+                工位屏幕
+              </button>
+            )}
+            {!props.lobby.account && t.status === 'accepted' && props.integrate && (
+              <button className="link" onClick={props.integrate}>
+                Git 交付
+              </button>
+            )}
+          </div>
           {t.details && <p className="description">{t.details}</p>}
           {t.feedback && <div className="hint">退回意见　{t.feedback}</div>}
           {network !== 'online' && <Warning text="连接中断，等待重新同步后再操作。" />}
@@ -90,7 +116,11 @@ export function TaskDialog(props: TaskProps) {
             <>
               {running ? (
                 archived ? (
-                  <p>运行状态待同步</p>
+                  <p>
+                    {props.lobby.account && network === 'online'
+                      ? runLabel[running.status]
+                      : '运行状态待同步'}
+                  </p>
                 ) : (
                   <Running key={running.id} s={s} r={running} />
                 )
@@ -104,7 +134,7 @@ export function TaskDialog(props: TaskProps) {
                   {checks.map((c) => (
                     <div className="report-item" key={c.caseId}>
                       <div className="row">
-                        <strong>{caseLabel[c.caseId] ?? c.caseId}</strong>
+                        <strong>{caseLabel[c.caseId] ?? projectCaseLabel(c.caseId)}</strong>
                         <span className={c.status === 'passed' ? 'success' : 'issue-text'}>
                           {{ passed: '通过', failed: '未通过', error: '环境异常' }[c.status]}
                         </span>
@@ -118,6 +148,7 @@ export function TaskDialog(props: TaskProps) {
                   <div className="result">
                     <strong>{latest.mode === 'read' ? '只读分析' : runLabel[latest.status]}</strong>
                     <p>{latest.result}</p>
+                    {reporter && latest.result && <Speak seat={reporter.seatKey} text={latest.result} />}
                   </div>
                 )
               )}
@@ -190,7 +221,8 @@ export function TaskDialog(props: TaskProps) {
                   {runs.map((r) => (
                     <div key={r.id} className="run-item">
                       <strong>
-                        {prettyTime(r.createdAt)} · {s.employees.find((p) => p.id === r.employeeId)?.name} ·{' '}
+                        {prettyTime(r.createdAt)} ·{' '}
+                        {[...s.employees, ...(s.alumni ?? [])].find((p) => p.id === r.employeeId)?.name} ·{' '}
                         {runLabel[r.status]}
                       </strong>
                       {r.instruction && <p>{r.instruction}</p>}

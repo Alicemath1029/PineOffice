@@ -23,6 +23,18 @@ export const createOffice = z.strictObject({
 })
 export const updateOffice = z.strictObject({ ...guarded, status: spaceStatus })
 export const mountRoot = z.strictObject({ ...guarded, rootId: identifier })
+export const rootAction = z.strictObject({
+  ...guarded,
+  rootId: identifier,
+  action: z.enum(['primary', 'detach', 'read', 'restore']),
+})
+export const selectRoot = z.strictObject({
+  ...guarded,
+  write: z.boolean(),
+  mode: z.enum(['register', 'prepare']),
+  rootId: identifier.optional(),
+})
+export const renameOffice = z.strictObject({ ...guarded, name: text(32) })
 export const hire = z.strictObject({ ...guarded, name: text(12), role: text(18) })
 export const newTask = z.strictObject({
   ...command,
@@ -39,6 +51,11 @@ export const dispatch = z.strictObject({
     .array(z.strictObject({ id: identifier, version }))
     .max(8)
     .optional(),
+  profileVersion: version.optional(),
+  inherit: z.boolean().optional(),
+  resume: z.boolean().optional(),
+  recall: z.boolean().optional(),
+  projectVersion: z.int().positive().optional(),
   expectedBase: z.string().regex(/^[0-9a-f]{40,64}$/),
   instruction: text(6000).optional(),
   confirmWrite: z.boolean().default(false),
@@ -90,9 +107,13 @@ export interface Directory {
   isPrimary: boolean
 }
 export interface Lobby {
+  account?: import('./access.js').Access
+  remote?: boolean
   readOnly?: boolean
+  picker?: boolean
   workspaces: (Office & { open: number; pending: number })[]
   available: Directory[]
+  providers?: import('./staff.js').StaffSettings['provider'][]
   codex: boolean
 }
 export interface Employee {
@@ -135,7 +156,12 @@ export const unfinished: readonly RunStatus[] = [
   'cancelling',
   'unknown',
 ]
+export interface ScreenFrame {
+  code: string
+  terminal: string
+}
 export interface Run {
+  provider?: import('./staff.js').StaffSettings['provider'] | null
   id: string
   taskId: string
   employeeId: string
@@ -184,7 +210,12 @@ export interface Snapshot {
   workspace: Office
   cursor: number
   employees: Employee[]
+  alumni?: Employee[]
+  meeting?: string[]
+  room?: import('./room.js').Room
+  staff?: import('./staff.js').StaffProfile[]
   roots: Directory[]
+  detached?: Directory[]
   tasks: Task[]
   runs: Run[]
   revisions: Revision[]

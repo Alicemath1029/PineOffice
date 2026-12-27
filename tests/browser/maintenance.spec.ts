@@ -1,0 +1,26 @@
+import { test, expect } from './fixtures.js'
+test('数据管理 · 创建、校验、恢复确认与撤销', async ({ page, studio }) => {
+  await studio.open(page)
+  const panel = page.getByRole('dialog')
+  const button = (name: string) => panel.getByRole('button', { name, exact: true })
+  await page.getByRole('button', { name: '项目中心', exact: true }).click()
+  await button('数据管理').click()
+  await button('创建快照').click()
+  await button('确认创建快照').click()
+  await expect(panel.getByRole('status')).toContainText('已保存')
+  await button('校验').click()
+  await expect(panel.getByRole('status')).toContainText('内容完整')
+  await page.setViewportSize({ width: 360, height: 800 })
+  await button('恢复').click()
+  await expect(button('安排恢复')).toBeDisabled()
+  await panel.getByRole('textbox').fill('恢复全部办公室')
+  await button('安排恢复').click()
+  await expect(panel.getByRole('status')).toContainText('下次启动')
+  await button('取消恢复').click()
+  await button('确认取消恢复').click()
+  await expect(panel.getByRole('status')).toContainText('已取消')
+  await expect(button('创建快照')).toBeEnabled()
+  expect(await panel.locator('.sheet-content').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  )
+})

@@ -1,3 +1,5 @@
+import { roomSchema, defaultRoom, canArrange, type Room } from '../../../packages/shared/room.js'
+import { profiles } from './staff.js'
 import { basename, join, resolve, sep } from 'node:path'
 import { realpathSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,6 +21,7 @@ import {
 } from '../../../packages/shared/index.js'
 import {
   Store,
+  Problem,
   ensure,
   uid,
   sha,
@@ -47,10 +50,16 @@ interface Root {
 const overlaps = (a: string, b: string) => a === b || a.startsWith(b + sep) || b.startsWith(a + sep)
 export class Offices {
   private granted = new Map<string, Root>()
+  get busy() {
+    return this.heldRoots.size > 0 || this.choosing
+  }
+  private readonly heldRoots = new Map<string, string>()
   readonly memory: Memory
   constructor(
     readonly store: Store,
     readonly codex: boolean,
+    readonly picker?: (write: boolean) => Promise<string | null>,
+    readonly providers: ('codex' | 'claude' | 'gemini')[] = codex ? ['codex'] : [],
   ) {
     this.memory = new Memory(store)
   }
@@ -58,44 +67,18 @@ export class Offices {
     const s = this.store,
       samplePath = join(s.data, 'storefront')
     await createSample(samplePath)
-    for (const item of [{ path: samplePath, write: true }, ...grants]) {
-      const path = resolve(item.path)
-      ensure(!lstatSync(path).isSymbolicLink(), '请指定原始 Git 目录。')
-      const root = realpathSync(path),
-        sample = item.path === samplePath && this.granted.size === 0
-      ensure(
-        sample || (root !== '/' && root !== homedir() && !overlaps(root, s.data)),
-        '请为项目选择独立的非主目录 Git 仓库。',
-      )
-      const { identity } = await inspectRepo(root)
-      const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE root_path=?', root)
-      ensure(!registered || registered.identity === identity, '登记的仓库身份已改变，请检查项目目录。')
-      for (const other of [
-        ...this.granted.values(),
-        ...s.all<Root>('SELECT * FROM workspace_roots WHERE root_path!=?', root),
-      ]) {
-        ensure(
-          other.identity !== identity && !overlaps(other.rootPath, root),
-          '禁止重复、嵌套或共享底层仓库的目录。',
-        )
-      }
-      const id = registered?.id ?? 'root_' + sha(identity).slice(0, 24)
-      this.granted.set(id, {
-        id,
-        identity,
-        label: sample ? '松林商品页' : basename(root),
-        rootPath: root,
-        accessMode: item.write ? 'write' : 'read',
-        sample: Number(sample),
-        isPrimary: 0,
-        workspaceId: '',
-      })
-      if (
-        registered &&
-        registered.accessMode !== (item.write ? 'write' : 'read') &&
-        !s.one('SELECT 1 FROM runs WHERE root_id=? AND status IN ' + activeSql, id)
-      ) {
-        s.run('UPDATE workspace_roots SET access_mode=? WHERE id=?', item.write ? 'write' : 'read', id)
+    for (const [index, item] of [{ path: samplePath, write: true }, ...grants].entries()) {
+      const grant = await this.prepare(item, index === 0)
+      this.granted.set(grant.id, grant)
+      if (!s.readOnly) {
+        const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE id=?', grant.id)
+        if (
+          registered &&
+          registered.accessMode !== grant.accessMode &&
+          !s.one('SELECT 1 FROM runs WHERE root_id=? AND status IN ' + activeSql, grant.id)
+        ) {
+          s.run('UPDATE workspace_roots SET access_mode=? WHERE id=?', grant.accessMode, grant.id)
+        }
       }
     }
     if (!s.one('SELECT 1 FROM workspaces')) {
@@ -106,9 +89,184 @@ export class Offices {
       })
     }
   }
+  private async prepare(item: Grant, sample = false, reselect = false): Promise<Root> {
+    const s = this.store
+    const path = resolve(item.path)
+    ensure(!lstatSync(path).isSymbolicLink(), '请指定原始 Git 目录。')
+    const root = realpathSync(path)
+    ensure(
+      sample || (root !== sep && root !== realpathSync(homedir()) && !overlaps(root, s.data)),
+      '请为项目选择独立的非主目录 Git 仓库。',
+    )
+    const { identity } = await inspectRepo(root)
+    ensure(sample || !overlaps(identity, s.data), 'Git 元数据与工作室重叠。')
+    const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE root_path=?', root)
+    ensure(!registered || registered.identity === identity, '登记的仓库身份已改变，请检查项目目录。')
+    for (const other of [
+      ...this.granted.values(),
+      ...s.all<Root>('SELECT * FROM workspace_roots WHERE root_path!=?', root),
+    ]) {
+      if (reselect && other.rootPath === root && other.identity === identity) continue
+      ensure(
+        other.identity !== identity && !overlaps(other.rootPath, root),
+        '禁止重复、嵌套或共享底层仓库的目录。',
+      )
+    }
+    return {
+      id: registered?.id ?? 'root_' + sha(identity).slice(0, 24),
+      identity,
+      label: sample ? '松林商品页' : basename(root),
+      rootPath: root,
+      accessMode: item.write ? 'write' : 'read',
+      sample: Number(sample),
+      isPrimary: 0,
+      workspaceId: '',
+    }
+  }
+  assertFree(id: string) {
+    ensure(!this.heldRoots.has(id), '此仓库正在进行 Git 或预览操作，请完成后再试。')
+  }
+  private idle(w: string, id: string) {
+    this.assertFree(id)
+    ensure(
+      !this.store.one(
+        `SELECT 1 FROM runs r WHERE r.workspace_id=? AND (r.status IN ${activeSql} OR r.followup IS NOT NULL)
+      AND (r.root_id=? OR r.read_root_id=? OR EXISTS (SELECT 1 FROM runs impl WHERE impl.task_id=r.task_id AND impl.root_id=?))`,
+        w,
+        id,
+        id,
+        id,
+      ),
+      '请等待相关运行及交接结束，先核对结果未知的任务。',
+    )
+  }
+  async withRoots<T>(w: string, ids: string[], op: () => Promise<T>) {
+    this.editable(w)
+    for (const id of ids) {
+      this.root(w, id)
+      this.idle(w, id)
+    }
+    for (const id of ids) this.heldRoots.set(id, w)
+    try {
+      return await op()
+    } finally {
+      for (const id of ids) this.heldRoots.delete(id)
+    }
+  }
+  private choosing = false
+  async pick(
+    w: string,
+    input: {
+      mode: 'register' | 'prepare'
+      expectedVersion: number
+      write: boolean
+      commandId: string
+      rootId?: string
+    },
+  ) {
+    const s = this.store
+    const prior = s.replay<{ id: string }>(w, 'pick', input)
+    if (prior) return prior
+    ensure(this.picker, '本机未启用系统文件夹选择器。')
+    ensure(!this.choosing, '已有选择窗口，请先完成或取消。')
+    const register = input.mode === 'register'
+    if (register) this.editable(w, input.expectedVersion)
+    else s.office(w)
+    this.choosing = true
+    try {
+      const path = await this.picker(input.write)
+      if (!path) return { id: '' }
+      const grant = await this.prepare({ path, write: input.write }, false, true).catch((e) => {
+        if (e instanceof Problem) throw e
+        throw new Problem('请选择已提交过的本地 Git 仓库根目录，检查目录权限及仓库大小。')
+      })
+      const id = grant.id
+      ensure(!input.rootId || input.rootId === id, '选中的仓库和要重新连接的仓库不同。')
+      const result = s.command(w, 'pick', input, () => {
+        const existing = s.one<Root>('SELECT * FROM workspace_roots WHERE id=?', id)
+        ensure(
+          !existing || (register && existing.workspaceId === w),
+          '已登记的仓库请在所属办公室中重新连接。',
+        )
+        if (register) {
+          this.editable(w, input.expectedVersion)
+          this.idle(w, id)
+          if (existing) {
+            ensure(!existing.sample, '内置样例无需重新选择。')
+            s.run('UPDATE workspace_roots SET access_mode=? WHERE id=?', grant.accessMode, id)
+            this.reactivate(w, id)
+          } else this.attach(w, grant)
+          this.rootChanged(w, '已连接 ' + grant.label + ' · ' + (input.write ? '允许修改副本' : '只读'))
+        }
+        return { id }
+      })
+      this.granted.set(id, grant)
+      return result.data
+    } finally {
+      this.choosing = false
+    }
+  }
+  private rootChanged(w: string, message: string) {
+    this.store.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
+    this.store.event(w, 'root.updated', message)
+  }
+  private reactivate(w: string, id: string) {
+    const s = this.store
+    s.run('DELETE FROM detached_roots WHERE workspace_id=? AND root_id=?', w, id)
+    if (!s.one('SELECT 1 FROM workspace_roots WHERE workspace_id=? AND is_primary=1', w)) {
+      s.run('UPDATE workspace_roots SET is_primary=1 WHERE workspace_id=? AND id=?', w, id)
+    }
+  }
+  changeRoot(
+    w: string,
+    input: { rootId: string; action: 'primary' | 'detach' | 'read' | 'restore'; expectedVersion: number },
+  ) {
+    const s = this.store,
+      id = input.rootId
+    this.editable(w, input.expectedVersion)
+    const entry = s.need<Root>('SELECT * FROM workspace_roots WHERE workspace_id=? AND id=?', w, id)
+    const removed = s.one('SELECT 1 FROM detached_roots WHERE workspace_id=? AND root_id=?', w, id)
+    ensure(!!removed === (input.action === 'restore'), '仓库状态已改变。')
+    this.assertFree(id)
+    if (input.action === 'primary') {
+      ensure(!entry.isPrimary, '已经是主仓库。')
+      s.run('UPDATE workspace_roots SET is_primary=0 WHERE workspace_id=?', w)
+      s.run('UPDATE workspace_roots SET is_primary=1 WHERE id=?', id)
+      this.rootChanged(w, '已设为主仓库 · ' + entry.label)
+    } else if (input.action === 'restore') {
+      ensure(this.granted.has(id), '请先在本机重新授权。')
+      this.reactivate(w, id)
+      this.rootChanged(w, '已恢复连接 · ' + entry.label)
+    } else {
+      this.idle(w, id)
+      ensure(!entry.sample, '请保留内置演练仓库。')
+      if (input.action === 'read') {
+        s.run("UPDATE workspace_roots SET access_mode='read' WHERE id=?", id)
+        this.rootChanged(w, '已改为只读 · ' + entry.label)
+      } else {
+        s.run("UPDATE workspace_roots SET is_primary=0,access_mode='read' WHERE id=?", id)
+        s.run('INSERT INTO detached_roots(workspace_id,root_id) VALUES(?,?)', w, id)
+        if (entry.isPrimary)
+          s.run(
+            `UPDATE workspace_roots SET is_primary=1 WHERE id=(SELECT id FROM workspace_roots WHERE workspace_id=? AND id NOT IN(SELECT root_id FROM detached_roots) ORDER BY rowid LIMIT 1)`,
+            w,
+          )
+        this.rootChanged(w, '已移除 ' + entry.label + '，保留历史记录。')
+      }
+    }
+    return { id }
+  }
+  rename(w: string, name: string, version: number) {
+    this.editable(w, version)
+    const s = this.store
+    ensure(!s.one('SELECT 1 FROM workspaces WHERE name=?', name), '该名称已使用。')
+    s.run('UPDATE workspaces SET name=?,version=version+1 WHERE id=?', name, w)
+    s.event(w, 'workspace.updated', '已更名为 ' + name)
+    return { id: w }
+  }
   team(w: string) {
     return this.store.all<Employee>(
-      'SELECT id,name,role,seat_key FROM employees WHERE workspace_id=? ORDER BY seat_key',
+      "SELECT id,name,role,seat_key FROM employees WHERE workspace_id=? AND seat_key NOT LIKE 'left-%' ORDER BY seat_key",
       w,
     )
   }
@@ -125,6 +283,12 @@ export class Offices {
   }
   root(w: string, id: string, write = false) {
     const root = this.store.need<Root>('SELECT * FROM workspace_roots WHERE workspace_id=? AND id=?', w, id)
+    if (this.store.version >= 4)
+      ensure(
+        !this.store.one('SELECT 1 FROM detached_roots WHERE root_id=?', id),
+        '仓库已移除，请重新连接。',
+        403,
+      )
     const item = this.directory(root)
     ensure(
       item.available && (!write || item.accessMode === 'write'),
@@ -148,10 +312,12 @@ export class Offices {
     FROM workspaces w ORDER BY w.created_at,w.rowid`)
     return {
       readOnly: this.store.readOnly,
+      picker: !!this.picker,
       workspaces,
       available: [...this.granted.values()]
         .filter((r) => !s.one('SELECT 1 FROM workspace_roots WHERE id=?', r.id))
         .map((r) => this.directory(r)),
+      providers: this.providers,
       codex: this.codex,
     }
   }
@@ -182,7 +348,8 @@ export class Offices {
       office.status !== status && !(office.status === 'archived' && status !== 'paused'),
       '归档后须先恢复到暂停状态。',
     )
-    if (status === 'archived')
+    if (status === 'archived') {
+      ensure(![...this.heldRoots.values()].includes(w), '请等待仓库操作完成。')
       ensure(
         !s.one(
           'SELECT 1 FROM runs WHERE workspace_id=? AND (followup IS NOT NULL OR status IN ' +
@@ -192,6 +359,7 @@ export class Offices {
         ),
         '请恢复并处理待交接步骤，停止队列并核对全部未结束的运行。',
       )
+    }
     s.run('UPDATE workspaces SET status=?,version=version+1 WHERE id=?', status, w)
     s.event(
       w,
@@ -213,6 +381,13 @@ export class Offices {
       grant && !s.one('SELECT 1 FROM workspace_roots WHERE id=?', id),
       '目录未授权或已经归属其他办公室。',
     )
+    this.attach(w, grant)
+    this.rootChanged(w, '已登记 ' + grant.label)
+    return { id }
+  }
+  private attach(w: string, grant: Root) {
+    const s = this.store,
+      id = grant.id
     s.run(
       `INSERT INTO workspace_roots (id,label,workspace_id,identity,sample,root_path,is_primary,access_mode)
    VALUES (?,?,?,?,?,?,NOT EXISTS(SELECT 1 FROM workspace_roots WHERE workspace_id=?),?)`,
@@ -225,9 +400,6 @@ export class Offices {
       w,
       grant.accessMode,
     )
-    s.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
-    s.event(w, 'root.attached', '已登记 ' + grant.label)
-    return { id }
   }
   hire(w: string, name: string, role: string, version: number) {
     this.editable(w, version)
@@ -240,7 +412,7 @@ export class Offices {
       'INSERT INTO employees VALUES (?,?,?,?,?)',
       id,
       w,
-      String(team.length + 1).padStart(2, '0'),
+      ['01', '02', '03', '04', '05', '06'].find((key) => !team.some((p) => p.seatKey === key))!,
       name,
       role,
     )
@@ -267,34 +439,84 @@ export class Offices {
     s.event(w, 'task.created', '创建了工单「' + body.title + '」', id)
     return { id }
   }
+  room(w: string) {
+    const row =
+      this.store.version >= 7 &&
+      this.store.one<{ room: string }>('SELECT room FROM decor WHERE workspace_id=?', w)
+    return row ? roomSchema.parse(JSON.parse(row.room)) : defaultRoom()
+  }
+  decorate(w: string, room: Room) {
+    this.editable(w)
+    ensure(this.room(w).version === room.version, '办公室布置已变更，请刷新后重试。')
+    ensure(canArrange(room, this.team(w).length), '家具位置冲突或挡住通道，请调整后重试。')
+    this.store.run(
+      'INSERT INTO decor VALUES (?,?) ON CONFLICT(workspace_id) DO UPDATE SET room=excluded.room',
+      w,
+      JSON.stringify({ ...room, version: room.version + 1 }),
+    )
+    this.store.event(w, 'room.updated', '办公室布置已更新。')
+    return { id: w }
+  }
   snapshot(w: string): Snapshot {
     const s = this.store,
       workspace = s.office(w)
     const events = s.all<OfficeEvent>(eventSql + ' WHERE workspace_id=? ORDER BY seq DESC LIMIT 120', w)
     const tasks = s
-      .all<DbTask>('SELECT * FROM tasks WHERE workspace_id=? ORDER BY updated_at DESC,rowid DESC', w)
+      .all<DbTask>(
+        'SELECT * FROM tasks WHERE workspace_id=?' +
+          s.visibleTasks +
+          ' ORDER BY updated_at DESC,rowid DESC',
+        w,
+      )
       .map(({ acceptanceJson, workspaceId, ...task }): Task => ({
         ...task,
         requirements: JSON.parse(acceptanceJson),
       }))
+    const ids = new Set(tasks.map((t) => t.id))
+    for (const item of events) if (item.taskId && !ids.has(item.taskId)) item.taskId = null
     const approvals = s.all<Approval>(
       `SELECT a.id,a.run_id,a.expires_at,json_extract(a.scope_json,'$.kind') kind,json_extract(a.scope_json,'$.summary') summary
     FROM approvals a JOIN runs r ON a.run_id=r.id WHERE r.workspace_id=? AND a.status='pending'`,
       w,
     )
+    const roots = s.all<Root>(
+      'SELECT * FROM workspace_roots WHERE workspace_id=? ORDER BY is_primary DESC,rowid',
+      w,
+    )
+    const staff = profiles(this, w)
+    const detached = new Set(
+      s.version >= 4
+        ? s
+            .all<{ rootId: string }>('SELECT root_id FROM detached_roots WHERE workspace_id=?', w)
+            .map((row) => row.rootId)
+        : [],
+    )
     return {
       workspace,
+      meeting:
+        s.version >= 7
+          ? JSON.parse(
+              s.one<{ members: string }>(
+                'SELECT members FROM meetings WHERE workspace_id=? AND ended_at IS NULL',
+                w,
+              )?.members ?? '[]',
+            )
+          : [],
+      room: this.room(w),
       notes: this.memory.list(w),
       employees: this.team(w),
+      staff: staff.filter((p) => p.retiredAt === null),
+      alumni: staff
+        .filter((p) => p.retiredAt !== null)
+        .map(({ id, name, role, seatKey }) => ({ id, name, role, seatKey })),
       cursor: events[0]?.seq ?? 0,
       events,
       approvals,
       tasks,
-      roots: s
-        .all<Root>('SELECT * FROM workspace_roots WHERE workspace_id=? ORDER BY is_primary DESC,rowid', w)
-        .map((r) => this.directory(r)),
+      roots: roots.filter((r) => !detached.has(r.id)).map((r) => this.directory(r)),
+      detached: roots.filter((r) => detached.has(r.id)).map((r) => this.directory(r)),
       runs: s.all<Run>(
-        `SELECT id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,result,instruction FROM runs WHERE workspace_id=? ORDER BY rowid DESC`,
+        `SELECT ${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,result,instruction FROM runs WHERE workspace_id=? ORDER BY rowid DESC`,
         w,
       ),
       revisions: s

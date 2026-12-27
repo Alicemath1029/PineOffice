@@ -46,9 +46,10 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
   const { act, busy, error } = useAction(),
     path = '/runs/' + r.id
   const { lobby } = useStudio()
-  const employee = s.employees.find((p) => p.id === r.employeeId)!
+  const employee = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === r.employeeId)!
   const actions = s.approvals.filter((a) => a.runId === r.id)
-  const steerable = r.status === 'running' && ['read', 'write'].includes(r.mode)
+  const codex = !r.provider || r.provider === 'codex'
+  const steerable = codex && !lobby?.account && r.status === 'running' && ['read', 'write'].includes(r.mode)
   return (
     <div className="stack">
       <div className="row">
@@ -56,7 +57,7 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
         <strong className="grow">
           {employee.name} · {runLabel[r.status]}
         </strong>
-        {r.status !== 'unknown' && (
+        {!lobby?.account && r.status !== 'unknown' && (
           <button
             className="secondary"
             disabled={busy || r.status === 'cancelling'}
@@ -67,14 +68,15 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
           </button>
         )}
       </div>
-      {r.status === 'queued' && !lobby?.codex && ['read', 'write'].includes(r.mode) && (
-        <p className="hint">本次启动未启用 Codex，任务保留在队列。你可以停止任务或启用 Codex 后继续。</p>
-      )}
-      {r.status === 'unknown' && (
+      {r.status === 'queued' &&
+        !lobby?.providers?.includes(r.provider ?? 'codex') &&
+        ['read', 'write'].includes(r.mode) && (
+          <p className="hint">当前执行器未启用。任务已保留在队列，启用后可以继续。</p>
+        )}
+      {!lobby?.account && r.status === 'unknown' && (
         <>
           <p className="hint">
-            当前工位保持占用，不会重新派单。可从 Codex
-            查询最终状态。若无法核对，请在本机确认执行已经结束，再手动释放工位。
+            当前工位保持占用，不会重新派单。若无法核对，请在本机确认执行已经结束，再手动释放工位。
           </p>
           <label className="check">
             <input type="checkbox" checked={confirmed} onChange={(e) => set(e.target.checked)} />
@@ -88,19 +90,19 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
             >
               释放工位
             </button>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => act(() => client.command(path + '/resolve', { action: 'check' }))}
-            >
-              查询执行结果
-            </button>
+            {codex && (
+              <button
+                className="primary"
+                disabled={busy}
+                onClick={() => act(() => client.command(path + '/resolve', { action: 'check' }))}
+              >
+                查询执行结果
+              </button>
+            )}
           </div>
         </>
       )}
-      {actions.map((item) => (
-        <Approve item={item} key={item.id} />
-      ))}
+      {!lobby?.account && actions.map((item) => <Approve item={item} key={item.id} />)}
       {steerable && (
         <form
           className="row"

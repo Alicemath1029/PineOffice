@@ -1,3 +1,15 @@
+import { timeSql } from './time-schema.js'
+import { executionSql } from './execution-schema.js'
+import { isolationSql } from './isolation-schema.js'
+import { collabSql } from './collab-schema.js'
+import { accessSql } from './access-schema.js'
+import { growthSql } from './growth-schema.js'
+import { meetingSql } from './meeting-schema.js'
+import { roomSql } from './room-schema.js'
+import { staffSql } from './staff-schema.js'
+import { integrationSql } from './git-schema.js'
+import { projectSql } from './project-schema.js'
+import { boardSql } from './board-schema.js'
 // Append only. All pending schema and data migrations share one transaction.
 export const migrations = [
   `
@@ -288,4 +300,31 @@ BEGIN SELECT RAISE(ABORT,'note scope or version mismatch'); END;
 CREATE TRIGGER run_note_stays BEFORE UPDATE ON run_notes
 BEGIN SELECT RAISE(ABORT,'run note references are immutable'); END;
 `,
+  boardSql +
+    integrationSql +
+    projectSql +
+    `
+  CREATE TABLE run_project (
+    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+    root_id TEXT NOT NULL REFERENCES workspace_roots(id),
+    config_json TEXT NOT NULL CHECK(json_valid(config_json))
+  ) STRICT;
+
+CREATE TABLE detached_roots(
+  workspace_id TEXT NOT NULL,
+  root_id TEXT PRIMARY KEY,
+  FOREIGN KEY(workspace_id,root_id) REFERENCES workspace_roots(workspace_id,id) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER reject_detached BEFORE INSERT ON runs
+WHEN EXISTS(SELECT 1 FROM detached_roots WHERE root_id IN (NEW.root_id,NEW.read_root_id))
+BEGIN SELECT RAISE(ABORT, 'root detached'); END;
+`,
+  staffSql + executionSql + timeSql,
+  collabSql + isolationSql,
+  roomSql + meetingSql,
+  growthSql,
+  accessSql,
+  `DROP INDEX single_writer;
+   CREATE UNIQUE INDEX one_writer_per_root ON runs(root_id) WHERE kind='implementation'
+    AND status IN ('starting','running','waiting_approval','cancelling','unknown');`,
 ]

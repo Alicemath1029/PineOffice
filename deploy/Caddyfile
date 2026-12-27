@@ -1,0 +1,14 @@
+{
+	admin off
+	skip_install_trust
+}
+
+https://{$PINE_HOST} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy studio:4173 {
+		flush_interval -1
+	}
+}

@@ -91,6 +91,54 @@ function setup(t: TestContext, scenario: string) {
   }
 }
 
+test('隔离交付的原文只供服务端校验，超过展示长度仍保留完整内容，禁用执行工具和原生恢复', async (t) => {
+  const f = setup(t, 'proposal')
+  let raw = ''
+  const onProposal = (text: string) => {
+    raw = text
+  }
+  const blocked = await f.run(true, { onProposal, tools: ['read', 'write'] }).result
+  assert.equal(blocked.status, 'failed')
+  assert.equal(f.launches.length, 0)
+  const result = await f.run(false, { onProposal, tools: ['read'] }).result
+  assert.equal(result.status, 'completed')
+  assert.equal(f.trace().find((x) => x.method === 'thread/start').params.ephemeral, true)
+  assert.equal(f.launches[0].args.includes('features.shell_tool=false'), true)
+  assert.doesNotMatch(result.text, /style\.css|green/)
+  assert.equal(JSON.parse(raw).files[0].content, 'h1 { color: green; }\n'.repeat(800))
+})
+
+test('握手失败不发模型请求，计量拒绝时不能提交，异常用量不会伪报为零', async (t) => {
+  let submits = 0
+  const onDispatch = () => {
+    submits++
+  }
+  const blocked = setup(t, 'external')
+  assert.equal((await blocked.run(false, { onDispatch }).result).status, 'failed')
+  assert.equal(submits, 0)
+  const denied = setup(t, 'normal')
+  assert.equal(
+    (
+      await denied.run(false, {
+        onDispatch() {
+          throw new Error('拒绝提交')
+        },
+      }).result
+    ).status,
+    'failed',
+  )
+  assert.equal(
+    denied.trace().some((x) => x.method === 'turn/start'),
+    false,
+  )
+  const malformed = setup(t, 'invalid-usage')
+  const usage: unknown[] = []
+  const result = await malformed.run(false, { onDispatch, onUsage: (value) => usage.push(value) }).result
+  assert.equal(result.status, 'completed')
+  assert.equal(submits, 1)
+  assert.deepEqual(usage, [])
+})
+
 test('握手后才开始线程。分片 UTF-8、其它轮次和内部消息均不会污染本轮回复', async (t) => {
   const f = setup(t, 'normal')
   const run = f.run()
@@ -322,4 +370,24 @@ test('预设模型失效时在启动前核对账号默认模型，执行时被�
   assert.match(result.text, /不支持所选模型/)
   assert.doesNotMatch(result.text, /raw-secret/)
   assert.equal(rejected.trace().filter((e) => e.method === 'turn/start').length, 1)
+})
+
+test('原生对话续接须核对线程、权限与目录，只计新增用量', async (t) => {
+  const f = setup(t, 'resume')
+  const usage: unknown[] = []
+  const handle = f.run(false, {
+    resume: { threadId: 'thread_A', input: 60, output: 100, cached: 12 },
+    onUsage: (x) => usage.push(x),
+  })
+  assert.equal((await handle.result).status, 'completed')
+  assert.deepEqual(usage, [{ input: 100, output: 10, cached: 18 }])
+  assert.equal(f.trace().filter((x) => x.method === 'thread/resume').length, 1)
+  assert.equal(f.trace().filter((x) => x.method === 'thread/start').length, 0)
+  const other = setup(t, 'normal')
+  assert.equal(
+    (await other.run(false, { resume: { threadId: 'other', input: 0, output: 0, cached: 0 } }).result)
+      .status,
+    'failed',
+  )
+  assert.ok(!other.trace().some((x) => x.method === 'turn/start'))
 })

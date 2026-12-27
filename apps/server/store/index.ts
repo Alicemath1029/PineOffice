@@ -104,8 +104,13 @@ export class Store {
   office(w: string) {
     return this.need<Office>('SELECT * FROM workspaces WHERE id=?', w)
   }
+  get visibleTasks() {
+    return this.version >= 4
+      ? ' AND NOT EXISTS (SELECT 1 FROM task_board b WHERE b.task_id=tasks.id AND b.deleted_at IS NOT NULL)'
+      : ''
+  }
   task(w: string, t: string) {
-    return this.need<DbTask>('SELECT * FROM tasks WHERE workspace_id=? AND id=?', w, t)
+    return this.need<DbTask>('SELECT * FROM tasks WHERE workspace_id=? AND id=?' + this.visibleTasks, w, t)
   }
   job(w: string, id: string) {
     return this.need<DbRun>('SELECT * FROM runs WHERE workspace_id=? AND id=?', w, id)
@@ -142,7 +147,13 @@ export class Store {
   }
   event(w: string, type: string, message: string, taskId?: string, runId?: string) {
     ensure(this.pending, '事件需要在事务中写入。')
-    const t = taskId ? this.task(w, taskId) : null
+    const t = taskId
+      ? this.need<{ id: string; version: number }>(
+          'SELECT id,version FROM tasks WHERE workspace_id=? AND id=?',
+          w,
+          taskId,
+        )
+      : null
     const seq = this.run(
       'INSERT INTO events (workspace_id,type,task_id,run_id,version,payload_json) VALUES (?,?,?,?,?,?)',
       w,

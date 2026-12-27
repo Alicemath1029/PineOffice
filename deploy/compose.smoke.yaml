@@ -1,0 +1,32 @@
+# Only used by smoke.mjs. Use a dedicated random Compose project and ephemeral loopback port.
+services:
+  studio:
+    restart: "no"
+    command: ["node","dist/apps/server/main.js","--offline","--data","/var/lib/pine","--repo","/workspace/project"]
+    volumes:
+      - fixture:/workspace/project:ro
+  seed:
+    image: ${COMPOSE_PROJECT_NAME}-studio
+    pull_policy: never
+    profiles: [smoke]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - fixture:/var/lib/pine
+    working_dir: /var/lib/pine
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        git init --quiet --template= --initial-branch=main
+        printf '%s\n' '<!doctype html><meta charset=utf-8><h1>Read only</h1>' > index.html
+        git add index.html
+        git -c user.email=fixture@pine.invalid -c user.name=Smoke commit -qm fixture
+  proxy:
+    restart: "no"
+    ports: !override
+      - "127.0.0.1::443"
+volumes:
+  fixture: {}

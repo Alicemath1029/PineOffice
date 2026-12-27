@@ -1,0 +1,61 @@
+.decor-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 26px;
+}
+.decor-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 12px;
+}
+.decor-tools {
+  justify-content: space-between;
+}
+.decor-stage {
+  position: relative;
+  height: clamp(260px, 44vh, 450px);
+  border-radius: 15px;
+  overflow: hidden;
+  background: #f1f4ed;
+}
+.decor-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.decor-map [data-item] {
+  cursor: grab;
+}
+.decor-palette {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.decor-palette button {
+  background: #f1f4ed;
+  font-size: 13px;
+  flex: 1;
+  min-width: fit-content;
+  padding: 8px 11px;
+}
+.decor-palette button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.decor-items select {
+  min-width: 0;
+  flex: 1;
+}
+@media (max-width: 740px) {
+  .decor-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .decor-stage {
+    height: clamp(240px, 37dvh, 380px);
+  }
+}

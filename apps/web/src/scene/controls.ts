@@ -17,6 +17,7 @@ export function picking(stations: Station[], walls: T.Group[]) {
   stations.forEach((s, index) => {
     for (const [o, kind] of [
       [s.person.group, 'person'],
+      [s.person.chair, 'person'],
       [s.frame, 'person'],
       [s.display.panel, 'screen'],
     ] as const) {
@@ -24,6 +25,10 @@ export function picking(stations: Station[], walls: T.Group[]) {
       o.traverse((child) => parts.set(child, { kind, index }))
     }
   })
+  function visiblePart(hit: T.Intersection) {
+    for (let p: T.Object3D | null = hit.object; p; p = p.parent) if (!p.visible) return false
+    return true
+  }
   function unobstructed(distance: number) {
     caster.far = distance - 0.012
     const blocking = caster.intersectObjects(
@@ -36,7 +41,7 @@ export function picking(stations: Station[], walls: T.Group[]) {
   return (camera: T.Camera, view: OfficeSceneProps['view'], x: number, y: number, keyboard = false) => {
     caster.far = view === 'walk' ? 2.61 : 65
     caster.setFromCamera(new T.Vector2(x, y), camera)
-    const hit = caster.intersectObjects(furniture, true)[0]
+    const hit = caster.intersectObjects(furniture, true).find(visiblePart)
     let distance = hit?.distance ?? caster.far
     let picked = hit && parts.get(hit.object)
     for (let index = 0; index < stations.length; index++) {
@@ -64,7 +69,7 @@ export function picking(stations: Station[], walls: T.Group[]) {
       if (range >= nearest || face.dot(line) < 0.715) continue
       caster.set(camera.position, line)
       caster.far = range
-      const front = caster.intersectObjects(furniture, true)[0]
+      const front = caster.intersectObjects(furniture, true).find(visiblePart)
       if (front && parts.get(front.object)?.index === i && unobstructed(front.distance)) {
         nearest = range
         match = i

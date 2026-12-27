@@ -1,0 +1,30 @@
+name: Self-hosted smoke test
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - 'fixtures/**'
+      - 'deploy/**'
+      - '.github/workflows/deployment.yml'
+      - 'package.json'
+      - 'pnpm-*.yaml'
+      - 'tsconfig*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+      - name: Check HTTPS, isolated repositories, previews and recovery on loopback
+        run: node deploy/smoke.mjs

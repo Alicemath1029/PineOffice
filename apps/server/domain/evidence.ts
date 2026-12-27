@@ -1,3 +1,5 @@
+import { remember } from './context.js'
+import { projectCaseLabel } from '../../../packages/shared/project.js'
 import {
   openSync,
   constants,
@@ -87,9 +89,9 @@ export class Vault {
       bytes = this.read(w, file, row.kind)
     } catch {
       throw new Problem(
-        (row.kind === 'screenshot.mobile'
+        (row.kind.endsWith('.mobile')
           ? '手机截图'
-          : row.kind === 'screenshot.desktop'
+          : row.kind.endsWith('.desktop')
             ? '桌面截图'
             : row.kind === 'patch'
               ? '补丁'
@@ -147,7 +149,7 @@ export class Vault {
       passed ? '验收项目已通过，请复核补丁。' : '验收项目未通过，请查看证据后返工。',
       ...checks.map(
         (c) =>
-          (caseLabel[c.caseId] ?? c.caseId) +
+          (caseLabel[c.caseId] ?? projectCaseLabel(c.caseId)) +
           ' · ' +
           { passed: '通过', failed: '未通过', error: '环境异常' }[c.status] +
           '　' +
@@ -213,9 +215,9 @@ export class Vault {
       for (const name of required) {
         ensure(
           checks.some((c) => c.caseId === name && c.status === 'passed'),
-          '尚未通过 ' + (caseLabel[name] ?? name),
+          '尚未通过 ' + (caseLabel[name] ?? projectCaseLabel(name)),
         )
-        if (name === 'desktop' || name === 'mobile') proof('screenshot.' + name, suite.id)
+        if (/(^|\.)(desktop|mobile)$/.test(name)) proof('screenshot.' + name, suite.id)
       }
     }
     s.run(
@@ -226,6 +228,13 @@ export class Vault {
       body.comment ?? '',
       id,
     )
+    if (accept && t.currentRevisionId) {
+      const sourceId = s.revision(t.id, t.currentRevisionId).sourceRunId
+      if (sourceId) {
+        const run = s.job(w, sourceId)
+        remember(s, run, run.result)
+      }
+    }
     s.event(
       w,
       accept ? 'task.accepted' : 'task.returned',

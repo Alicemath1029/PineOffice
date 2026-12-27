@@ -4,6 +4,10 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { pickOnMac } from './http/picker.js'
+import { providerAvailable } from './providers/cli.js'
+import { applyRestore } from './store/maintenance.js'
+import { preflight } from './store-path.js'
 import { createApp } from './http/app.js'
 import { ensure, redact } from './store/index.js'
 
@@ -39,15 +43,42 @@ async function main() {
   ]
   const codex =
     !values.offline && spawnSync('codex', ['--version'], { timeout: 4000, stdio: 'ignore' }).status === 0
-  const { api, ticket, offices } = await createApp({ data, grants, codex, web })
+  preflight(data, grants)
+  await applyRestore(data)
+  const publicOrigin = process.env.PINE_PUBLIC_ORIGIN
+  const { api, ticket, offices } = await createApp({
+    data,
+    publicOrigin,
+    grants,
+    codex,
+    providers: values.offline ? [] : (['claude', 'gemini'] as const).filter(providerAvailable),
+    web,
+    picker: process.platform === 'darwin' ? pickOnMac : undefined,
+  })
+  if (process.env.PINE_DESKTOP === '1')
+    offices.store.listeners.add((e) => {
+      if (
+        [
+          'task.ready',
+          'task.defect',
+          'approval.pending',
+          'task.accepted',
+          'run.failed',
+          'schedule.failed',
+          'meeting.ended',
+        ].includes(e.type)
+      )
+        console.log('PINE_EVENT ' + e.type)
+    })
   try {
-    const address = await api.listen({ host: '127.0.0.1', port })
-    const url = address + '/#entry=' + ticket
+    const host = publicOrigin && process.env.PINE_CONTAINER === '1' ? '0.0.0.0' : '127.0.0.1'
+    const address = await api.listen({ host, port })
+    const url = (publicOrigin || address) + '/#entry=' + ticket
     console.log(
       '\n松屿工作室 · ' +
         (offices.store.readOnly
           ? '数据库已回滚，当前仅可查看历史。'
-          : codex
+          : offices.providers.length
             ? '本地服务已启动，模型按次确认'
             : '本地演练已启动，模型调用已关闭'),
     )

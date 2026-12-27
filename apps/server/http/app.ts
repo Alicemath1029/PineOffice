@@ -1,5 +1,24 @@
 import fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 import { preflight } from '../store-path.js'
+import { usageReport, setBudget } from '../domain/meter.js'
+import { experiences } from '../domain/context.js'
+import { budgetChange, forget } from '../../../packages/shared/execution.js'
+import { registerAccess, authorize, issueLink } from './access.js'
+import type { Access } from '../../../packages/shared/access.js'
+import { registerMaintenance } from './maintenance.js'
+import { registerIsolation } from './isolation.js'
+import { registerGrowth } from './growth.js'
+import { registerMeetings } from './meeting.js'
+import { analyst } from '../domain/reason.js'
+import { registerCollab } from './collab.js'
+import { Timekeeper } from '../domain/timekeeper.js'
+import { addSchedule, cancelSchedule } from '../../../packages/shared/schedule.js'
+import { roomSchema } from '../../../packages/shared/room.js'
+import { registerStaff } from './staff.js'
+import { registerIntegration } from './integration.js'
+import { registerProject } from './project.js'
+import { projectConfig } from '../checkout/project.js'
+import { registerBoard } from './board.js'
 import { registerWeb } from './web.js'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -9,6 +28,7 @@ import * as contract from '../../../packages/shared/index.js'
 import { Store, Problem, ensure, eventSql } from '../store/index.js'
 import { Offices, type Grant } from '../domain/offices.js'
 import { Scheduler } from '../domain/scheduler.js'
+import { excerpt } from '../domain/monitor.js'
 import { Control } from '../domain/control.js'
 import type { startCodex } from '../codex/index.js'
 
@@ -23,22 +43,40 @@ const headers = {
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Cross-Origin-Opener-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
   'Content-Security-Policy':
     "default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:",
 }
 interface Config {
+  publicOrigin?: string
   data: string
   web?: string
   grants?: Grant[]
+  providers?: ('gemini' | 'claude')[]
   codex?: boolean
+  picker?: (write: boolean) => Promise<string | null>
   start?: typeof startCodex
 }
 export async function createApp(config: Config) {
+  const remote = config.publicOrigin ? new URL(config.publicOrigin) : undefined
+  if (remote)
+    ensure(
+      remote.protocol === 'https:' &&
+        remote.origin === config.publicOrigin &&
+        remote.username === '' &&
+        remote.password === '',
+      '远程入口必须使用完整 HTTPS 源地址。',
+    )
   preflight(config.data, config.grants ?? [])
   const db = new Store(config.data)
-  const offices = new Offices(db, !!config.codex && !db.readOnly)
+  const offices = new Offices(
+    db,
+    !!config.codex && !db.readOnly,
+    db.readOnly || remote ? undefined : config.picker,
+    db.readOnly ? [] : [...(config.codex ? (['codex'] as const) : []), ...(config.providers ?? [])],
+  )
   const queue = new Scheduler(offices, new Control(db, config.start))
+  const timers = new Timekeeper(queue)
   const api = fastify({
     bodyLimit: 48 * 1024,
     requestTimeout: 20_000,
@@ -49,15 +87,19 @@ export async function createApp(config: Config) {
   })
   let ticket = secret()
   const expires = Date.now() + 10 * 60 * 1000
-  const sessions = new Map<string, { csrf: string; expires: number }>()
-  const streams = new Set<() => void>()
+  const sessions = new Map<string, { csrf: string; expires: number; account?: Access; key: string }>()
+  const actions = new WeakMap<FastifyRequest, Access>()
+  const streams = new Map<() => void, string | undefined>()
   const cookieName = 'pine_' + secret().slice(0, 12)
-  const session = (q: FastifyRequest) => {
+  const currentSession = (q: FastifyRequest) => {
     const raw = q.headers.cookie
       ?.split(/;\s*/)
       .find((i) => i.startsWith(cookieName + '='))
       ?.slice(cookieName.length + 1)
-    const value = raw ? sessions.get(raw) : undefined
+    return raw ? sessions.get(raw) : undefined
+  }
+  const session = (q: FastifyRequest) => {
+    const value = currentSession(q)
     ensure(value && value.expires > Date.now(), '请使用启动终端给出的本机入口重新连接。', 401)
     return value
   }
@@ -73,10 +115,11 @@ export async function createApp(config: Config) {
   api.setNotFoundHandler((_q, res) => res.code(404).send({ message: '未找到该资源。' }))
   api.addHook('onRequest', async (q, res) => {
     res.headers(headers).header('Cache-Control', 'no-store')
-    const host = '127.0.0.1:' + q.raw.socket.localPort
+    const host = remote?.host ?? '127.0.0.1:' + q.raw.socket.localPort
+    const origin = remote?.origin ?? 'http://' + host
     ensure(q.headers.host === host, '仅限本机访问。', 403)
     const mutating = q.method !== 'GET' && q.method !== 'HEAD'
-    ensure((!mutating && !q.headers.origin) || q.headers.origin === 'http://' + host, '访问来源无效。', 403)
+    ensure((!mutating && !q.headers.origin) || q.headers.origin === origin, '访问来源无效。', 403)
     ensure(
       !q.headers['sec-fetch-site'] || ['same-origin', 'none'].includes(q.headers['sec-fetch-site']),
       '拒绝跨站访问。',
@@ -88,33 +131,157 @@ export async function createApp(config: Config) {
       ensure(q.headers['content-type']?.split(';')[0] === 'application/json', '请使用 JSON。', 415)
     if (path === '/api/session' && q.method === 'POST') return
     const auth = session(q)
+    if (remote) ensure(!path.includes('/maintenance'), '数据管理仅支持本机操作。', 403)
+    if (auth.account) {
+      if (mutating) actions.set(q, auth.account)
+      authorize(q, path, auth.account, mutating)
+    }
     ensure(!mutating || !db.readOnly, '数据库升级未完成。当前仅可查看记录。', 503)
     ensure(!mutating || q.headers['x-pine-csrf'] === auth.csrf, '请求凭据已失效。', 403)
   })
-  api.post('/api/session', async (q, res) => {
-    const value = z.strictObject({ ticket: z.string().min(24) }).parse(q.body)
-    ensure(
-      ticket && value.ticket === ticket && Date.now() < expires,
-      '本机入口已使用或已过期，请重新启动服务。',
-      401,
-    )
-    ticket = ''
-    const key = secret(),
-      csrf = secret()
-    sessions.set(key, { csrf, expires: Date.now() + sessionAge })
+  api.addHook('preHandler', async (q) => {
+    const account = actions.get(q)
+    if (!account) return
+    ensure(session(q).account?.id === account.id, '账号已变更。', 401)
+    const route = q.routeOptions.url ?? ''
+    if (route.includes('/board/') || route.endsWith('/delegate')) {
+      const { id } = params(q)
+      const draft = (taskId: string) =>
+        ensure(db.task(account.workspaceId, taskId).status === 'draft', '协作者只能调整草稿。', 403)
+      draft(id!)
+      const parent = z.object({ parent: z.object({ id: contract.identifier }) }).safeParse(q.body)
+      if (parent.success) draft(parent.data.parent.id)
+      const current = db.one<{ parentId: string | null }>(
+        'SELECT parent_id FROM task_board WHERE workspace_id=? AND task_id=?',
+        account.workspaceId,
+        id!,
+      )
+      if (current?.parentId) draft(current.parentId)
+    }
+  })
+  api.addHook('onResponse', async (q, res) => {
+    const actor = actions.get(q)
+    if (actor && !db.readOnly)
+      db.run(
+        'INSERT INTO account_actions(account_id,route,at,status) VALUES(?,?,?,?)',
+        actor.id,
+        q.routeOptions.url ?? '',
+        Date.now(),
+        res.statusCode,
+      )
+  })
+  registerAccess(api, db, (id) => {
+    for (const [key, a] of sessions)
+      if (a.account?.id === id) {
+        a.expires = 0
+        sessions.delete(key)
+      }
+  })
+  api.post('/api/session/end', async (q, res) => {
+    const auth = session(q)
+    auth.expires = 0
+    sessions.delete(auth.key)
     res.header(
       'Set-Cookie',
-      cookieName + '=' + key + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + sessionAge / 1000,
+      cookieName + '=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0' + (remote ? '; Secure' : ''),
+    )
+    return { id: 'ok' }
+  })
+  api.post('/api/session', async (q, res) => {
+    const value = z.strictObject({ ticket: z.string().min(24) }).parse(q.body)
+    const account = issueLink(db, value.ticket)
+    ensure(
+      account || (ticket && value.ticket === ticket && Date.now() < expires),
+      value.ticket.startsWith('pine_')
+        ? '项目访问链接已无效、过期或撤销，请联系项目所有者。'
+        : '本机入口已使用或已过期，请重新启动服务。',
+      401,
+    )
+    for (const [key, a] of sessions) if (a.expires <= Date.now()) sessions.delete(key)
+    // Each browser profile shares its cookie across tabs. Do not overwrite a
+    // different identity and leave other tabs showing stale privileges.
+    const current = currentSession(q)
+    if (current) {
+      ensure(
+        account && current.account?.id === account.id,
+        '此浏览器已登录其他账号。请在独立的浏览器个人资料或无痕窗口中打开新链接。重新连接将返回原账号。',
+        409,
+      )
+      return { csrf: current.csrf }
+    }
+    if (account) {
+      const logins = [...sessions.values()].filter((a) => a.account?.id === account.id)
+      ensure(logins.length < 8 && sessions.size < 240, '此账号已经登录多个窗口，请先退出不用的会话。', 429)
+    } else ticket = ''
+    const key = secret(),
+      csrf = secret()
+    sessions.set(key, {
+      key,
+      csrf,
+      account,
+      expires: Math.min(account?.expiresAt ?? Infinity, Date.now() + sessionAge),
+    })
+    res.header(
+      'Set-Cookie',
+      cookieName +
+        '=' +
+        key +
+        '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' +
+        sessionAge / 1000 +
+        (remote ? '; Secure' : ''),
     )
     return { csrf }
   })
+  const lifetime = new AbortController()
+  const reason = analyst(offices, queue, lifetime.signal)
+  registerCollab(api, offices, queue, reason)
+  registerMeetings(api, offices, reason)
+  registerGrowth(api, offices)
+  registerIsolation(api, offices)
+  registerMaintenance(api, offices, queue)
+  registerBoard(api, offices)
+  registerStaff(api, offices)
+  registerProject(api, offices)
+  registerIntegration(api, offices)
+  api.get(space + '/runs/:id/monitor', async (q) => {
+    const { workspaceId: w, id } = params(q),
+      r = db.job(w, id!)
+    const frame = queue.control.monitors.get(r.id)
+    if (!r.revisionId || r.kind !== 'implementation') return frame
+    const revision = db.revision(r.taskId, r.revisionId)
+    if (!revision.patchRef) return frame
+    return {
+      ...frame,
+      code: excerpt(queue.vault.get(w, revision.patchRef).bytes.subarray(0, 64_000).toString('utf8')),
+    }
+  })
+  api.post(space + '/roots/pick', async (q) => {
+    q.raw.socket.setTimeout(130_000)
+    return offices.pick(params(q).workspaceId, contract.selectRoot.parse(q.body))
+  })
   api.get('/api/session', async (q) => ({ csrf: session(q).csrf }))
-  api.get('/api/workspaces', async () => offices.lobby())
+  api.get('/api/workspaces', async (q) => {
+    const { account } = session(q),
+      lobby = offices.lobby()
+    if (!account) return remote ? { ...lobby, remote: true } : lobby
+    return {
+      ...lobby,
+      account,
+      remote: !!remote,
+      workspaces: lobby.workspaces.filter((w) => w.id === account.workspaceId),
+      available: [],
+      picker: false,
+      codex: false,
+      providers: [],
+      readOnly: lobby.readOnly || account.role === 'viewer',
+    }
+  })
   api.get(space + '/state', async (q) => offices.snapshot(params(q).workspaceId))
   api.get(space + '/roots/:id', async (q) => {
     const { workspaceId: w, id } = params(q)
     const { info } = await offices.inspect(w, id!, false)
-    return { base: info.base, dirty: info.dirty }
+    const config = projectConfig(db, w, id!)
+    return { base: info.base, dirty: info.dirty, ...(config.enabled ? { project: config } : {}) }
   })
   api.post('/api/workspaces', async (q) => {
     const body = contract.createOffice.parse(q.body)
@@ -140,7 +307,36 @@ export async function createApp(config: Config) {
       },
     })
   }
+  api.get(space + '/usage', async (q) => usageReport(db, params(q).workspaceId))
+  api.get(space + '/experience/:id', async (q) => {
+    const { workspaceId: w, id } = params(q)
+    const { text } = z.object({ text: z.string().max(200).default('') }).parse(q.query)
+    return experiences(db, w, id!, text)
+  })
+  command('POST', '/budget', budgetChange, (w, _, b) => setBudget(db, w, b.budget))
+  command('POST', '/experience/:id/forget', forget, (w, id) => {
+    ensure(db.office(w).status !== 'archived', '办公室已归档。')
+    ensure(
+      db.run('DELETE FROM experiences WHERE workspace_id=? AND id=?', w, id).changes === 1,
+      '经验不存在。',
+      404,
+    )
+    db.event(w, 'experience.removed', '已移除一条经验。')
+    return { id }
+  })
   command('PATCH', '', contract.updateOffice, (w, _, b) => offices.manage(w, b.expectedVersion, b.status))
+  api.get(space + '/schedules', async (q) => timers.list(params(q).workspaceId))
+  command('POST', '/schedules', addSchedule, (w, _, b) => timers.add(w, b.job))
+  command('POST', '/schedules/:id/cancel', cancelSchedule, (w, id, b) =>
+    timers.cancel(w, id, b.expectedVersion),
+  )
+  command('POST', '/room', z.strictObject({ ...contract.command, room: roomSchema }), (w, _, b) =>
+    offices.decorate(w, b.room),
+  )
+  command('POST', '/roots/manage', contract.rootAction, (w, _, b) => offices.changeRoot(w, b))
+  command('POST', '/rename', contract.renameOffice, (w, _, b) =>
+    offices.rename(w, b.name, b.expectedVersion),
+  )
   command('POST', '/roots', contract.mountRoot, (w, _, b) => offices.mount(w, b.rootId, b.expectedVersion))
   command('POST', '/employees', contract.hire, (w, _, b) =>
     offices.hire(w, b.name, b.role, b.expectedVersion),
@@ -181,6 +377,12 @@ export async function createApp(config: Config) {
     const w = params(q).workspaceId
     db.office(w)
     const auth = session(q)
+    if (auth.account)
+      ensure(
+        streams.size < 28 && [...streams.values()].filter((id) => id === auth.account?.id).length < 6,
+        '项目连接过多，请关闭部分窗口。',
+        429,
+      )
     ensure(streams.size < 32, '本机窗口过多，请关闭部分页面。', 429)
     const after = z.coerce
       .number()
@@ -226,7 +428,7 @@ export async function createApp(config: Config) {
     }
     const timer = setInterval(() => push(': ping\n\n'), 12_000)
     out.once('close', done)
-    streams.add(done)
+    streams.set(done, auth.account?.id)
     db.listeners.add(send)
     push('retry: 1500\n\n')
     if (recent.length > 2000 || after > latest) push('event: reset\ndata: {}\n\n')
@@ -234,7 +436,9 @@ export async function createApp(config: Config) {
   }
   api.get(space + '/events', events)
   api.addHook('preClose', async () => {
-    for (const close of streams) close()
+    for (const close of streams.keys()) close()
+    lifetime.abort()
+    await timers.close()
   })
   api.addHook('onClose', async () => {
     await queue.close()
@@ -248,7 +452,8 @@ export async function createApp(config: Config) {
     if (!db.readOnly) await offices.init(config.grants ?? [])
     await api.ready()
     if (!db.readOnly) queue.recover()
-    return { api, ticket, offices, queue }
+    timers.start()
+    return { api, ticket, offices, queue, timers }
   } catch (err) {
     await api.close()
     throw err

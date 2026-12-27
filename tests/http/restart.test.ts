@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  rename,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test, type TestContext } from 'node:test'
@@ -283,11 +294,26 @@ test(
     // Recreate the previous release's database and text format without keeping
     // its service code in the runtime. This fixture includes real browser checks.
     await writeFile(file, oldText)
-    const db = new DatabaseSync(join(config.data, 'studio.sqlite'))
+    const path = join(config.data, 'studio.sqlite')
+    await rename(path, path + '.current')
+    const db = new DatabaseSync(path)
     try {
-      db.exec(
-        'DROP TABLE run_notes; DROP TABLE notes; DROP TABLE reports; ALTER TABLE checks DROP COLUMN metrics_json; PRAGMA user_version=1',
-      )
+      db.exec(migrations[0])
+      db.exec('PRAGMA foreign_keys=OFF')
+      db.prepare('ATTACH DATABASE ? AS modern').run(path + '.current')
+      for (const { name } of db
+        .prepare("SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'")
+        .all()) {
+        const columns = db
+          .prepare('PRAGMA main.table_info("' + name + '")')
+          .all()
+          .map((c) => '"' + c.name + '"')
+          .join(',')
+        db.exec(
+          `INSERT INTO main."${name}" (${columns}) SELECT ${columns} FROM modern."${name}" ORDER BY rowid`,
+        )
+      }
+      db.exec('PRAGMA user_version=1')
       db.prepare('UPDATE artifacts SET digest=? WHERE id=?').run(sha(oldText), report.id)
     } finally {
       db.close()

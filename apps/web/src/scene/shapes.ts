@@ -222,7 +222,7 @@ export function contacts(
 
 export function disposeTree(root: T.Object3D) {
   root.traverse((o) => {
-    if (o instanceof T.Mesh) {
+    if (o instanceof T.Mesh || o instanceof T.LineSegments || o instanceof T.Points) {
       o.geometry.dispose()
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         m.map?.dispose()

@@ -11,7 +11,12 @@ import { createApp } from '../../apps/server/http/app.js'
 
 export type Server = Awaited<ReturnType<typeof createApp>>
 type Grant = { path: string; write: boolean }
-type Options = { data: string; web: string; grants: Grant[] }
+type Options = {
+  data: string
+  web: string
+  grants: Grant[]
+  picker?: (write: boolean) => Promise<string | null>
+}
 
 export async function setup(t: TestContext, access: boolean[] = []) {
   const base = await mkdtemp(join(tmpdir(), 'pine-api-'))

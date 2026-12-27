@@ -1,0 +1,36 @@
+.usage-totals,
+.usage-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.usage-totals .box {
+  background: #eef4ea;
+  border-color: #dbeadc;
+}
+.usage-totals h2 {
+  margin: 5px 0 0;
+  color: #195341;
+  font-variant-numeric: tabular-nums;
+}
+.usage-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.usage-fields input {
+  min-width: 0;
+}
+@media (max-width: 530px) {
+  .usage-totals {
+    gap: 6px;
+  }
+  .usage-totals .box {
+    padding: 9px;
+  }
+  .usage-totals h2 {
+    font-size: 16px;
+  }
+  .usage-totals .sub {
+    font-size: 11px;
+  }
+}

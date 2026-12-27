@@ -1,3 +1,10 @@
+import { Dictate } from './voice.js'
+import {
+  projectRequirements,
+  projectCaseLabel,
+  type ProjectConfig,
+} from '../../../packages/shared/project.js'
+import { providerLabel, skillLabel, mcpLabel } from '../../../packages/shared/staff.js'
 import { useEffect, useState } from 'react'
 import { ArrowRightIcon, PaperPlaneTiltIcon, GitBranchIcon, BugBeetleIcon } from '@phosphor-icons/react'
 import {
@@ -83,6 +90,7 @@ export function NewTask({
             placeholder="描述预期效果、涉及的文件和验收条件。"
           />
         </label>
+        <Dictate append={(text) => setDetails((v) => (v + text).slice(0, 6000))} />
         {s.roots.some((d) => d.sample) && (
           <button
             type="button"
@@ -107,12 +115,13 @@ export function NewTask({
     </Modal>
   )
 }
-type Target = { id: string; base: string; dirty: boolean; message?: string }
+type Target = { project?: ProjectConfig; id: string; base: string; dirty: boolean; message?: string }
 export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }) {
   const prev = s.revisions.find((v) => v.id === t.currentRevisionId)
   const source = s.runs.find((r) => r.id === prev?.sourceRunId)
   const practice = t.title === sampleTitle || source?.mode === 'sample'
   const chosen =
+    s.roots.find((d) => !source && !practice && d.available && d.isPrimary) ??
     s.roots.find((d) =>
       source ? d.id === source.rootId : d.available && (practice ? d.sample : !d.sample),
     ) ??
@@ -127,6 +136,13 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
   const [instruction, setInstruction] = useState('')
   const [fix, setFix] = useState(true)
   const [refs, selectRefs] = useState<Reference[]>([])
+  const profile = s.staff?.find((p) => p.id === person)
+  const provider = profile?.provider ?? 'codex',
+    label = providerLabel[provider]
+  const canModel = lobby.providers?.includes(provider) ?? (provider === 'codex' && lobby.codex)
+  const [resume, restore] = useState(false)
+  const [inherit, carry] = useState(true),
+    [recall, remember] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const { act, error, busy } = useAction()
   const root = s.roots.find((d) => d.id === rootId)
@@ -148,6 +164,11 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
       cancelled = true
     }
   }, [root?.id, root?.available])
+  useEffect(() => {
+    setConfirmed(false)
+    remember(false)
+    restore(false)
+  }, [person, profile?.version, mode, rootId])
   const refsValid = refs.every((r) => s.notes.some((n) => n.id === r.id && n.version === r.version))
   const ready =
     (mode === 'sample' || refsValid) &&
@@ -155,7 +176,8 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
     target?.id === rootId &&
     !!target?.base &&
     (!prev || prev.baseCommit === target.base) &&
-    (mode === 'sample' || (lobby.codex && confirmed)) &&
+    (mode === 'sample' ||
+      (canModel && confirmed && (!writing || profile?.tools.includes('write') !== false))) &&
     (!writing || root.accessMode === 'write')
   return (
     <form
@@ -169,7 +191,11 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
             employeeId: person,
             rootId,
             expectedBase: target!.base,
+            projectVersion: writing ? target!.project?.version : undefined,
             mode,
+            ...(mode === 'sample'
+              ? {}
+              : { inherit: inherit && !resume, resume, recall, profileVersion: profile?.version }),
             notes: mode === 'sample' ? undefined : refs,
             confirmModel: mode !== 'sample' && confirmed,
             confirmWrite: writing,
@@ -243,7 +269,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                     setConfirmed(false)
                   }}
                 >
-                  Codex 只读
+                  {label} 只读
                 </button>
               )}
               {root?.accessMode === 'write' && (
@@ -255,7 +281,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                     setConfirmed(false)
                   }}
                 >
-                  Codex 修改
+                  {label} 修改
                 </button>
               )}
             </div>
@@ -303,8 +329,82 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                   placeholder="需要员工特别注意的事项（可选）"
                 />
               </label>
-              {!lobby.codex ? (
-                <Warning text="当前未启用 Codex。请完成本机登录后重新启动工作室。" />
+              <div className="box stack tight">
+                <strong>
+                  {label} · {profile?.model || '默认模型'}
+                </strong>
+                {profile && profile.skills.length > 0 && (
+                  <span className="sub">技能　{profile.skills.map((x) => skillLabel[x]).join('、')}</span>
+                )}
+                {profile && profile.mcp.length > 0 && (
+                  <span className="sub">
+                    附带只读 MCP 数据　{profile.mcp.map((x) => mcpLabel[x]).join('、')}
+                  </span>
+                )}
+                {provider === 'codex' &&
+                  s.runs.some(
+                    (r) =>
+                      r.taskId === t.id &&
+                      r.rootId === rootId &&
+                      r.employeeId === person &&
+                      r.mode === mode &&
+                      r.status === 'completed',
+                  ) && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={resume}
+                        onChange={(e) => {
+                          restore(e.target.checked)
+                          setConfirmed(false)
+                        }}
+                      />
+                      恢复原生 Codex 对话，包含原会话中的上下文和记忆（仅限本机同一基线）
+                    </label>
+                  )}
+                {!resume &&
+                  s.runs.some(
+                    (r) => r.taskId === t.id && r.employeeId === person && r.status === 'completed',
+                  ) && (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={inherit}
+                        onChange={(e) => {
+                          carry(e.target.checked)
+                          setConfirmed(false)
+                        }}
+                      />
+                      沿用本人在这张工单中的最近 6 轮对话
+                    </label>
+                  )}
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={recall}
+                    onChange={(e) => {
+                      remember(e.target.checked)
+                      setConfirmed(false)
+                    }}
+                  />
+                  检索并附带本人相关经验，最多 3 条
+                </label>
+                {writing && profile && !profile.tools.includes('write') && (
+                  <Warning text="这位员工没有修改副本的权限。" />
+                )}
+              </div>
+              {!canModel ? (
+                <Warning
+                  text={
+                    provider === 'codex'
+                      ? '当前未启用 Codex。请完成本机登录后重新启动工作室。'
+                      : '请安装 ' +
+                        label +
+                        ' 并配置 ' +
+                        (provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY') +
+                        ' 后重新启动。'
+                  }
+                />
               ) : (
                 <>
                   <p className="hint">
@@ -312,7 +412,13 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                       ? '仅允许修改所选仓库的独立副本。验收后可导出补丁。' +
                         (root?.sample
                           ? '包含两种宽度的浏览器检查。'
-                          : '仅自动验证补丁重建，功能需人工检查。')
+                          : target?.project
+                            ? '会先验证原始基线，再对重建副本执行以下检查。' +
+                              projectRequirements(target.project).map(projectCaseLabel).join('、') +
+                              '。' +
+                              (target.project.renderScripts ? '浏览器会运行本地页面脚本。' : '') +
+                              (target.project.npmLockDigest ? '容器会使用锁定的 npm 缓存依赖。' : '')
+                            : '仅自动验证补丁重建，功能需人工检查。')
                       : '只读分析选定提交的副本，不交付代码。'}{' '}
                     请求会将任务和相关代码发送给模型。限已信任的项目，工具仍可能读取本机其他文件。
                   </p>
@@ -322,7 +428,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
-                    允许一次 Codex 任务，使用本机账号额度，不自动重试
+                    允许一次 {label} 任务，使用本机账号额度，不自动重试
                   </label>
                 </>
               )}

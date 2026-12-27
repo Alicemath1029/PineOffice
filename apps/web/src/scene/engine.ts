@@ -7,8 +7,11 @@ import { disposeTree } from './shapes.js'
 import { scenery } from './scenery.js'
 import { station } from './station.js'
 import { Effects } from './props.js'
+import { defaultRoom, type Room } from '../../../../packages/shared/room.js'
+import { motion } from './motion.js'
+import { weather, period } from './weather.js'
 
-function daylight(scene: T.Scene, depth: number) {
+function daylight(scene: T.Scene, depth: number, decor: Room) {
   scene.background = new T.Color(0xd2e1d6)
   scene.fog = new T.Fog(0xf4efdb, 20, 44)
   const hemi = new T.HemisphereLight(0xfff8ef, 0xffe5d1, 1.88)
@@ -31,6 +34,32 @@ function daylight(scene: T.Scene, depth: number) {
   sun.shadow.radius = 3
   const fill = new T.DirectionalLight(0xe0f5ff, 1.21)
   fill.position.set(2.5, 4.5, 6)
+  const time = period(decor)
+  if (time === 'night') {
+    hemi.color.set(0xaec3ff)
+    hemi.groundColor.set(0xfead80)
+    hemi.intensity = 1.22
+    sun.position.set(-4, 6.7, -3.5)
+    sun.color.set(0xa6bcff)
+    sun.intensity = 0.8
+    fill.color.set(0xffcf94)
+    fill.intensity = 1.48
+    const ambient = new T.PointLight(0xffbd76, 9, 9, 1.42)
+    ambient.position.set(0.45, 3.13, depth * 0.5 + 0.31)
+    scene.add(ambient)
+  } else if (time === 'sunset') {
+    hemi.color.set(0xf9d2ae)
+    hemi.intensity = 1.57
+    sun.color.set(0xffb875)
+    sun.intensity = 2.57
+    sun.position.y = 3.85
+    fill.color.set(0xffdfd2)
+  }
+  if (decor.weather !== 'clear') {
+    sun.intensity *= decor.weather === 'rain' ? 0.39 : 0.65
+    hemi.color.lerp(new T.Color(0xcde4ff), 0.38)
+    fill.intensity *= 1.11
+  }
   scene.add(hemi, sun, sun.target, fill)
 }
 
@@ -82,7 +111,9 @@ export function engine(
 ) {
   let settings = initial
   const host = canvas.parentElement!
-  const plan = layout(initial.people.length, portrait)
+  const decor = initial.room ?? defaultRoom()
+  const plan = layout(initial.people.length, portrait, decor)
+  const agents = motion(plan)
   const lens = new Lens(plan)
   const context = canvas.getContext('webgl2', {
     antialias: true,
@@ -103,11 +134,12 @@ export function engine(
   renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.needsUpdate = true
   const scene = new T.Scene()
-  daylight(scene, 3.35 * (plan.rows - 1))
-  const { room, nearWall, roof } = scenery(scene, plan)
+  daylight(scene, 3.35 * (plan.rows - 1), decor)
+  const precipitation = weather(scene, plan, decor)
+  const { room, nearWall, roof } = scenery(scene, plan, decor)
   const overlay = labels(host)
   const effects = new Effects()
-  const stations = initial.people.map((_, i) => station(scene, plan.seats[i], i, invalidate))
+  const stations = initial.people.map((p, i) => station(scene, plan.seats[i], i, invalidate, p))
   const choose = picking(stations, [room, nearWall])
   let camera: T.Camera = lens.ortho
   let width = 0,
@@ -184,6 +216,7 @@ export function engine(
     },
   })
   function refresh(next: OfficeSceneProps) {
+    if (next.people.length !== stations.length) return
     if (next.view !== settings.view || next.paused !== settings.paused) input.reset()
     if (next.view === 'desk' && (settings.view !== 'desk' || settings.selectedId !== next.selectedId)) {
       approach = next.reducedMotion ? 0 : 0.31
@@ -201,7 +234,8 @@ export function engine(
       reaction = r.nonce
       const index = next.people.findIndex((p) => p.id === r.id)
       if (index >= 0) {
-        stations[index].objects.trigger(r.kind, t)
+        if (r.kind === 'coffee' && !next.reducedMotion) agents[index].breakTime()
+        else stations[index].objects.trigger(r.kind, t)
         if (!next.muted) effects.play(r.kind)
       }
     }
@@ -239,9 +273,27 @@ export function engine(
         })
     }
     dirty = false
-    let animated = false
+    let animated = precipitation(reducedMotion ? 0 : t, still)
     stations.forEach(({ seat, person, objects }, index) => {
       const state = people[index]
+      const agent = agents[index]
+      const wasAway = agent.pose.rise > 0
+      const moving = agent.advance(
+        t,
+        paused ? 0 : Math.min(0.098, elapsed),
+        !!settings.meeting?.includes(state.id),
+        reducedMotion,
+      )
+      const away = agent.pose.rise > 0
+      if (away || wasAway) {
+        person.group.position.set(agent.local.x, 0, agent.local.z)
+        person.group.rotation.y = agent.local.yaw
+        if (!desk) overlay.place(state.id, camera, agent.position.x, 2.075, agent.position.z, width, height)
+      }
+      if (away !== wasAway) {
+        person.shadow(away)
+        renderer.shadowMap.needsUpdate = true
+      }
       const dx = camera.position.x - seat.x,
         dz = camera.position.z - seat.z
       const near = view === 'walk' && Math.hypot(dx, dz) < 2.09
@@ -254,10 +306,15 @@ export function engine(
         (wide && hovered < 0 && index === Math.floor(people.length / 2) && state.status === 'idle')
       const move = objects.update(t, still, index)
       const active =
-        move.active || attending || t < settle || state.status === 'waiting' || state.status === 'running'
+        moving ||
+        move.active ||
+        attending ||
+        t < settle ||
+        state.status === 'waiting' ||
+        state.status === 'running'
       const idle = still || !active || (light && view === 'walk' && Math.hypot(dx, dz) > 4.2)
-      person.update(t, state.status, attention ? direction : 0, idle, move.bounce)
-      animated ||= !idle || move.active
+      person.update(t, state.status, attention ? direction : 0, idle, move.bounce, agent.pose)
+      animated ||= !still && (!idle || move.active || moving)
     })
     renderer.render(scene, camera)
     if (!light && (animated || driving)) {

@@ -78,6 +78,24 @@ function start(id) {
   }
   started()
   switch (scenario) {
+    case 'proposal':
+      return completed('completed', [
+        message(
+          JSON.stringify({
+            summary: '检查完成',
+            files: [{ path: 'style.css', content: 'h1 { color: green; }\n'.repeat(800) }],
+          }),
+        ),
+      ])
+    case 'invalid-usage':
+      for (const total of [
+        {},
+        { inputTokens: 5, outputTokens: 'bad' },
+        { inputTokens: 4, outputTokens: 5, cachedInputTokens: 9 },
+        { inputTokens: 0, outputTokens: 0 },
+      ])
+        notify('thread/tokenUsage/updated', { ...context, tokenUsage: { total } })
+      return completed()
     case 'lost':
       return process.exit(0)
     case 'malformed':
@@ -202,6 +220,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
         nextCursor: null,
       })
       break
+    case 'thread/resume':
     case 'thread/start': {
       const write = params.sandbox === 'workspace-write'
       const sandbox = write
@@ -230,6 +249,12 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
       })
       break
     case 'turn/start':
+      if (scenario === 'resume')
+        notify('thread/tokenUsage/updated', {
+          threadId,
+          turnId,
+          tokenUsage: { total: { inputTokens: 160, outputTokens: 110, cachedInputTokens: 30 } },
+        })
       start(id)
       break
     case 'turn/steer':

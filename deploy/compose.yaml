@@ -1,0 +1,82 @@
+name: pine-office
+services:
+  studio:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: studio
+      args:
+        NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org}
+    environment:
+      PINE_PUBLIC_ORIGIN: https://${PINE_HOST:?Set PINE_HOST to your hostname}
+      TZ: ${PINE_TIME_ZONE:-Asia/Shanghai}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./playwright-seccomp.json
+    pids_limit: 320
+    mem_limit: 2g
+    cpus: 2.0
+    shm_size: 512m
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=512m,mode=1777
+    volumes:
+      - studio_data:/var/lib/pine
+    networks: [backend]
+    stop_grace_period: 150s
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('node:http').get({host:'127.0.0.1',port:4173,path:'/',headers:{Host:new URL(process.env.PINE_PUBLIC_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 4
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
+  proxy:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: proxy
+    depends_on:
+      studio:
+        condition: service_healthy
+    environment:
+      PINE_HOST: ${PINE_HOST:?Set PINE_HOST to your hostname}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    pids_limit: 96
+    mem_limit: 256m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    volumes:
+      - tls_data:/data
+      - tls_config:/config
+    networks: [backend,edge]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+
+networks:
+  backend:
+    internal: true
+  edge: {}
+volumes:
+  studio_data: {}
+  tls_data: {}
+  tls_config: {}

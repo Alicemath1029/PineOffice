@@ -1,5 +1,9 @@
 node_modules/
 *.zip
+*.dmg
+/output/archive/
+/output/*.app/
+/output/PineOffice-*.json
 .DS_Store
 dist/
 coverage/

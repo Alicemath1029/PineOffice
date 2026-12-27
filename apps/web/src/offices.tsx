@@ -15,16 +15,27 @@ import type { Snapshot, Lobby, Office, Directory } from '../../../packages/share
 import { client, useAction } from './client.js'
 import { Avatar, Empty, Modal, Warning } from './ui.js'
 type Props = { s: Snapshot; lobby: Lobby; close: () => void; initial: 'list' | 'manage' | 'hire' }
-export function OfficesDialog({ s, lobby, close, initial }: Props) {
+export function OfficesDialog(props: Props) {
+  if (props.lobby.account) return null
+  return <OfficeSettings {...props} />
+}
+function OfficeSettings({ s, lobby, close, initial }: Props) {
   const [page, setPage] = useState<'list' | 'new' | 'manage' | 'hire' | 'archive'>(initial)
   const space = s.workspace,
     archived = space.status === 'archived' || lobby.readOnly
   const [name, setName] = useState(''),
     [role, setRole] = useState(''),
     [roots, setRoots] = useState<string[]>([])
+  const [write, setWrite] = useState(false)
+  const [remove, setRemove] = useState('')
+  const [renaming, rename] = useState(false)
   const { act, busy, error, clear } = useAction()
   const change = (p: typeof page) => {
     clear()
+    setWrite(false)
+    setRemove('')
+    rename(false)
+    setRoots([])
     setName('')
     setRole('')
     setPage(p)
@@ -34,6 +45,41 @@ export function OfficesDialog({ s, lobby, close, initial }: Props) {
       await client.command('', { status, expectedVersion: space.version }, 'PATCH')
       change('manage')
     })
+  const action = (rootId: string, action: 'primary' | 'detach' | 'read' | 'restore') =>
+    act(async () => {
+      await client.command('/roots/manage', { rootId, action, expectedVersion: space.version })
+      setRemove('')
+    })
+  const pick = (rootId?: string) =>
+    act(async () => {
+      const mode = page === 'new' ? 'prepare' : 'register'
+      const result = await client.post<{ id: string }>(
+        '/roots/pick',
+        { commandId: crypto.randomUUID(), mode, write, expectedVersion: space.version, rootId },
+        120_000,
+      )
+      await client.refresh()
+      if (result.id && mode === 'prepare') setRoots((prev) => [...new Set([...prev, result.id])])
+      setWrite(false)
+    })
+  const picker = lobby.picker && !lobby.readOnly && (
+    <div className="stack tight box">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={write}
+          onChange={(e) => setWrite(e.target.checked)}
+          disabled={busy}
+        />
+        允许修改独立副本
+      </label>
+      <p className="sub">选择本机 Git 仓库根目录。授权在本次启动期间有效，重新授权时也使用上方选项。</p>
+      <button disabled={busy} className="secondary" type="button" onClick={() => pick()}>
+        <PlusIcon />
+        选择本机仓库
+      </button>
+    </div>
+  )
   const directory = (d: Directory) => (
     <span className="repo">
       <GitBranchIcon />
@@ -142,7 +188,7 @@ export function OfficesDialog({ s, lobby, close, initial }: Props) {
                 {directory(d)}
               </label>
             ))}
-            {!lobby.available.length && <AttachHint />}
+            {picker || (!lobby.available.length && <AttachHint />)}
             <button className="primary" disabled={busy || !name.trim()}>
               创建并进入
             </button>
@@ -150,12 +196,97 @@ export function OfficesDialog({ s, lobby, close, initial }: Props) {
         )}
         {page === 'manage' && (
           <>
-            <h2>{space.name}</h2>
+            {renaming ? (
+              <form
+                className="row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void act(async () => {
+                    await client.command('/rename', { expectedVersion: space.version, name: name.trim() })
+                    rename(false)
+                  })
+                }}
+              >
+                <input
+                  aria-label="项目名称"
+                  value={name}
+                  maxLength={32}
+                  required
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <button className="primary" disabled={busy || !name.trim() || name.trim() === space.name}>
+                  保存
+                </button>
+                <button className="link" type="button" onClick={() => rename(false)}>
+                  取消
+                </button>
+              </form>
+            ) : (
+              <div className="row">
+                <h2 className="grow">{space.name}</h2>
+                {!archived && (
+                  <button
+                    className="link"
+                    onClick={() => {
+                      setName(space.name)
+                      rename(true)
+                    }}
+                  >
+                    重命名
+                  </button>
+                )}
+              </div>
+            )}
             <div className="stack tight">
               <h3>已登记的仓库</h3>
+              {!archived && picker}
               {s.roots.map((d) => (
-                <div className="box" key={d.id}>
-                  {directory(d)}
+                <div className="box stack tight" key={d.id}>
+                  <div className="row">
+                    {directory(d)}
+                    {d.isPrimary && <small className="sub">主仓库</small>}
+                  </div>
+                  {!archived && (
+                    <div className="repo-tools">
+                      {!d.isPrimary && (
+                        <button className="link" disabled={busy} onClick={() => action(d.id, 'primary')}>
+                          设为主仓库
+                        </button>
+                      )}
+                      {!d.sample && (
+                        <>
+                          {lobby.picker && (
+                            <button className="link" disabled={busy} onClick={() => pick(d.id)}>
+                              重新授权
+                            </button>
+                          )}
+                          {d.available && d.accessMode === 'write' && (
+                            <button className="link" disabled={busy} onClick={() => action(d.id, 'read')}>
+                              改为只读
+                            </button>
+                          )}
+                          <button className="link" disabled={busy} onClick={() => setRemove(d.id)}>
+                            移除仓库
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {remove === d.id && (
+                    <div className="stack tight">
+                      <p className="hint">
+                        将「{d.name}」移出项目，保留历史交付记录和磁盘文件。恢复时默认只读。
+                      </p>
+                      <div className="actions">
+                        <button className="link" onClick={() => setRemove('')}>
+                          取消
+                        </button>
+                        <button className="danger" disabled={busy} onClick={() => action(d.id, 'detach')}>
+                          确认移除
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
               {!s.roots.length && <Empty>还没有登记仓库</Empty>}
@@ -175,7 +306,24 @@ export function OfficesDialog({ s, lobby, close, initial }: Props) {
                     <PlusIcon />
                   </button>
                 ))}
-              <AttachHint />
+              {!archived &&
+                s.detached?.map((d) => (
+                  <div key={d.id} className="row">
+                    <span className="sub grow">已移除 · {d.name}</span>
+                    {d.available ? (
+                      <button className="link" disabled={busy} onClick={() => action(d.id, 'restore')}>
+                        恢复只读
+                      </button>
+                    ) : (
+                      lobby.picker && (
+                        <button disabled={busy} className="link" onClick={() => pick(d.id)}>
+                          重新授权
+                        </button>
+                      )
+                    )}
+                  </div>
+                ))}
+              {!lobby.picker && <AttachHint />}
             </div>
             <div className="stack tight">
               <h3>办公室成员 · {s.employees.length} / 6</h3>
@@ -269,7 +417,7 @@ export function OfficesDialog({ s, lobby, close, initial }: Props) {
               />
             </label>
             <p className="sub">
-              新成员将拥有独立工位，可以接受只读分析或实现任务。默认验证和交付由阿青和小麦负责。
+              新成员将拥有独立工位，可以接受只读分析或实现任务。可在项目中心的员工档案中调整验证和交付负责人。
             </p>
             <button className="primary" disabled={busy || !name.trim() || !role.trim()}>
               加入办公室

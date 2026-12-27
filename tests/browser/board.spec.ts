@@ -1,0 +1,103 @@
+import type { Page } from '@playwright/test'
+import { test, expect } from './fixtures.js'
+
+const button = (page: Page, name: string | RegExp) =>
+  page.getByRole('button', { name, exact: typeof name === 'string' })
+async function board(page: Page) {
+  await button(page, '项目中心').click()
+  await button(page, '工单看板').click()
+  await expect(page.getByRole('dialog', { name: '工单看板' })).toBeVisible()
+  await expect(page.locator('.board-card')).toHaveCount(1)
+}
+
+test('拖动仅修改优先级，修改卡片、关联子任务、筛选与独立取消', async ({ page, studio }) => {
+  await studio.open(page)
+  await board(page)
+  const cards = page.locator('.board-card')
+  const dialog = page.getByRole('dialog')
+  await expect(cards).toHaveAttribute('draggable', 'true')
+  await cards.dragTo(page.locator('.board-priorities .rank-3'))
+  await expect(cards.locator('.board-flag')).toHaveText('紧急')
+  await expect(page.getByRole('region', { name: '待处理' }).locator('.board-card')).toHaveCount(1)
+  await button(page, /^管理工单 ·/).click()
+  await expect(page.getByRole('combobox', { name: '优先级', exact: true })).toHaveValue('3')
+  await page.getByLabel('任务标题').fill('检查产品列表')
+  await page.getByLabel('任务说明').fill('检查货号是否完整')
+  await page.getByRole('combobox', { name: '负责人', exact: true }).selectOption({ index: 1 })
+  await button(page, '保存修改').click()
+  await expect(cards.locator('.board-name')).toHaveText('检查产品列表')
+  await button(page, '添加子任务 · 检查产品列表').click()
+  await page.getByLabel('子任务标题').fill('对照库存')
+  await page.getByRole('combobox', { name: '优先级', exact: true }).selectOption('0')
+  await page.getByRole('combobox', { name: '负责人', exact: true }).selectOption({ index: 0 })
+  await button(page, '创建子任务').click()
+  await expect(cards).toHaveCount(2)
+  await expect(page.locator('.board-subtasks')).toHaveText('子任务 0 / 1')
+  await expect(page.locator('.board-parent')).toHaveText('检查产品列表')
+  await page.getByRole('searchbox', { name: '搜索工单' }).fill('货号')
+  await expect(cards).toHaveCount(1)
+  await button(page, '低').click()
+  await expect(dialog).toContainText('没有符合条件的工单')
+  await button(page, '清除筛选').click()
+  await page.getByLabel('筛选负责人').selectOption({ index: 1 })
+  await expect(cards.locator('.board-name')).toHaveText('对照库存')
+  await button(page, '管理工单 · 对照库存').click()
+  await button(page, '取消工单').click()
+  await button(page, '确认取消工单').click()
+  await expect(page.locator('.board-subtasks')).toContainText('已取消 1')
+  await expect(page.locator('.board-meter')).toContainText('0 / 1 已完成')
+  await button(page, '成员工作量').click()
+  await expect(page.locator('.board-stats')).toContainText('已取消 1 项')
+  await page.getByLabel('筛选工单状态').selectOption('cancelled')
+  await expect(cards.locator('.board-name')).toHaveText('对照库存')
+  await expect(cards).toHaveAttribute('draggable', 'false')
+})
+
+test('手机看板和编辑没有横向溢出，确认删除后保持审计 @no-webgl', async ({ page, studio }) => {
+  await studio.open(page)
+  await board(page)
+  const dialog = page.getByRole('dialog')
+  const fits = () =>
+    dialog.evaluate(
+      (d) => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= window.innerWidth,
+    )
+  await button(page, '成员工作量').click()
+  await expect(page.locator('.board-stats')).toBeVisible()
+  expect(await fits()).toBe(true)
+  await button(page, /^管理工单 ·/).click()
+  await expect(page.getByLabel('任务标题')).toBeVisible()
+  expect(await fits()).toBe(true)
+  await page.getByRole('combobox', { name: '优先级', exact: true }).selectOption('2')
+  await button(page, '保存修改').click()
+  await expect(page.locator('.board-card .board-flag')).toHaveText('高')
+  await button(page, /^管理工单 ·/).click()
+  await button(page, '删除草稿').click()
+  await expect(dialog).toContainText('审计记录保留')
+  await button(page, '返回').click()
+  await button(page, '删除草稿').click()
+  await button(page, '确认删除草稿').click()
+  await expect(dialog).toContainText('这个项目还没有工单')
+  await expect(page.locator('.board-card')).toHaveCount(0)
+})
+
+test('从详情进入编辑，其他窗口更新后保留输入，要求重新载入', async ({ page, studio }) => {
+  await studio.open(page)
+  await board(page)
+  await page.locator('.board-name').click()
+  await button(page, '管理工单').click()
+  const title = page.getByLabel('任务标题')
+  await title.fill('未保存的修改')
+  const office = studio.office
+  const w = office.lobby().workspaces[0].id
+  const task = office.snapshot(w).tasks[0]
+  office.store.transaction(() => {
+    office.store.run('UPDATE tasks SET title=?,version=version+1 WHERE id=?', '其他人更新的新标题', task.id)
+    office.store.event(w, 'task.edited', '已更新标题', task.id)
+  })
+  await expect(page.getByRole('alert')).toContainText('其他窗口')
+  await expect(title).toHaveValue('未保存的修改')
+  await expect(button(page, '保存修改')).toBeDisabled()
+  await button(page, '重新载入工单').click()
+  await expect(title).toHaveValue('其他人更新的新标题')
+  await expect(title).toBeEnabled()
+})
