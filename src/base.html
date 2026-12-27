@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>松屿工作室 · Pine Office</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<canvas id="world" aria-label="三维工作室"></canvas>
+<header>
+  <div class="brand"><i></i><strong>松屿工作室</strong><b>PINE OFFICE</b></div>
+  <div class="actions"><span id="mode">模拟任务</span><button id="explain">实现原理</button></div>
+</header>
+<nav id="labels" aria-label="跳转到工位"></nav>
+<div id="controls">
+  <button id="home">回到全景</button>
+  <span class="help"><kbd>W A S D</kbd> 移动　 拖动环视　 <kbd>E</kbd> 查看工位</span>
+  <button id="list">工位列表 <span>↑</span></button>
+</div>
+<section id="menu" hidden aria-label="全部工位"></section>
+<div id="hint">点击工位，看看大家在做什么</div>
+<aside id="detail" hidden aria-label="工作报告">
+  <div class="row"><small id="station"></small><button id="close" aria-label="关闭工位报告">×</button></div>
+  <div class="row" id="person"><h1></h1><span id="state"></span></div>
+  <div id="report">
+    <div id="screenWrap"><canvas id="big" width="800" height="416"></canvas></div>
+    <div class="row"><h2 id="job"></h2><small id="source"></small></div>
+    <p id="description"></p>
+    <section id="history"><h3>任务记录</h3><ol></ol></section>
+  </div>
+  <footer><button id="do"></button><div class="row"><button id="prev">← 上一个</button><button id="next">下一个 →</button></div></footer>
+</aside>
+<dialog id="how">
+  <div class="row"><small>PINE OFFICE　/　工作原理</small><button id="exit" aria-label="关闭说明">×</button></div>
+  <h1>一条事件如何变成一个动作？</h1>
+  <p>选一个工位，点击派发示例任务。三维人物、桌面显示器和报告共用一份任务记录，收到事件时一起更新。</p>
+  <dl>
+   <dt>01　派活</dt><dd><code>turn.started</code><br>工位绑定一次任务，员工开始打字。</dd>
+   <dt>02　进展</dt><dd><code>item.started / item.completed</code><br>工具活动变成屏幕提示，报告记录事件。</dd>
+   <dt>03　验收</dt><dd><code>turn.completed</code><br>展示回复，等待你核对。失败或中断会另行标出。</dd>
+  </dl>
+  <h3>怎样接入自己的 Codex？</h3>
+  <p>直接打开 HTML 时，三个工位都运行本地模拟。用随附的 bridge.mjs 启动后，第一张桌子能只读显示一轮 Codex 事件与回复，另两张仍可演示。详细步骤见项目说明。</p>
+  <button id="back">回到工作室</button>
+</dialog>
+<div id="fallback" hidden>浏览器没有启用 WebGL 2，仍可从下方工位列表查看任务。</div>
+<script>/*JS*/</script>
+</body></html>
