@@ -1,0 +1,44 @@
+.pine-world {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  outline-offset: -4px;
+  cursor: grab;
+}
+.pine-world:active {
+  cursor: grabbing;
+}
+.pine-joystick {
+  display: none;
+}
+@media (any-pointer: coarse), (max-width: 650px) {
+  .pine-joystick:not([hidden]) {
+    display: grid;
+    place-items: center;
+    position: absolute;
+    left: 24px;
+    bottom: 24px;
+    width: 84px;
+    height: 84px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    border-radius: 50%;
+    box-shadow: 0 3px 15px #1a353528;
+    border: 2px solid #fffbe693;
+    background: #15393459;
+  }
+  .pine-joystick span {
+    width: 34px;
+    height: 34px;
+    border: 1px solid #fff6e4;
+    background: #fff6e4ce;
+    border-radius: 50%;
+    box-shadow: 0 1px 5px #12232261;
+  }
+}

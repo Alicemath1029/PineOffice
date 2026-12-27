@@ -1,0 +1,127 @@
+import { argumentsFor, checkConfig, checkThread, checkTools, environment, guardrails } from './policy.js'
+import {
+  CodexError,
+  record,
+  launch,
+  Rpc,
+  unavailable,
+  type Launch,
+  type Row,
+  type RequestId,
+} from './transport.js'
+
+// Server-only dependency injection. No executable names, env maps, timeouts or
+// RPC methods are accepted in browser requests.
+export interface Runtime {
+  launch: Launch
+  rpcTimeout: number
+  approvalTimeout: number
+  runTimeout: number
+}
+
+export const runtime: Runtime = {
+  launch,
+  rpcTimeout: 45_000,
+  approvalTimeout: 120_000,
+  runTimeout: 30 * 60_000,
+}
+
+export class Session {
+  private peer?: Rpc
+  private disabled: string[] = []
+  private stopped = false
+  private model?: string
+  selectedDefault = false
+  constructor(
+    private readonly runtime: Runtime,
+    private readonly incoming: (m: string, p: Row, id?: RequestId) => void,
+    private readonly onLoss: (reason: CodexError) => void,
+  ) {}
+
+  private open(cwd: string, disabled: string[]) {
+    if (this.stopped) throw unavailable()
+    const child = this.runtime.launch(cwd, argumentsFor(cwd, disabled), environment())
+    const peer = new Rpc(
+      child,
+      (source, method, params, id) => {
+        if (source === this.peer) this.incoming(method, params, id)
+      },
+      (source, error) => {
+        if (source === this.peer) this.onLoss(error)
+      },
+      this.runtime.rpcTimeout,
+    )
+    this.peer = peer
+    return peer
+  }
+
+  async connect(cwd: string) {
+    // Empty TOML tables are merged with user settings by the CLI. Discover
+    // names via config/read before creating any thread, then explicitly disable
+    // those servers at launch and verify the effective config again.
+    for (let pass = 0; pass < 2; pass++) {
+      const rpc = this.open(cwd, this.disabled)
+      await rpc.request('initialize', {
+        clientInfo: { name: 'pine_office', title: 'Pine Office', version: '1.0.0' },
+        capabilities: { experimentalApi: false, requestAttestation: false },
+      })
+      rpc.notify('initialized')
+      const config = await rpc.request('config/read', { cwd, includeLayers: false })
+      const effective = checkConfig(config, cwd)
+      const preferences = config.config as Row
+      if (!preferences.model_provider || preferences.model_provider === 'openai') {
+        this.model = typeof preferences.model === 'string' ? preferences.model : undefined
+      }
+      this.disabled = effective.names
+      if (!effective.enabled) return rpc
+      rpc.close()
+    }
+    throw new CodexError('本机扩展工具未能安全关闭，已取消派单。')
+  }
+
+  async newThread(rpc: Rpc, cwd: string, write: boolean, ephemeral = false) {
+    // An older explicit OpenAI model may no longer be offered to this login.
+    // Resolve that before dispatch. Never retry turn/start on a model error.
+    let selected: string | undefined
+    if (this.model) {
+      const { data, nextCursor } = await rpc.request('model/list', { includeHidden: false, limit: 100 })
+      if (
+        Array.isArray(data) &&
+        nextCursor == null &&
+        !data.some((m) => record(m) && (m.model === this.model || m.id === this.model))
+      ) {
+        const fallback = data.find((m) => record(m) && m.isDefault === true && m.hidden === false)
+        if (
+          record(fallback) &&
+          typeof fallback.model === 'string' &&
+          /^[a-zA-Z0-9._-]{1,120}$/.test(fallback.model)
+        ) {
+          selected = fallback.model
+          this.selectedDefault = true
+        }
+      }
+    }
+    const response = await rpc.request('thread/start', {
+      model: selected,
+      cwd,
+      ephemeral,
+      ...guardrails(write),
+      sandbox: write ? 'workspace-write' : 'read-only',
+      developerInstructions:
+        '只处理当前任务目录中的项目。不得访问外部目录、凭据、网络或其他用户会话，不得更改版本控制元数据、提交或发布。' +
+        (write ? '只修改任务要求的文件。' : '只读检查，不要更改任何文件。'),
+    })
+    const id = checkThread(response, cwd, write)
+    checkTools(await rpc.request('mcpServerStatus/list', { threadId: id, limit: 256 }), this.disabled)
+    return id
+  }
+
+  denyUnsupported(id?: RequestId) {
+    if (id !== undefined) this.peer?.respond(id, null)
+  }
+
+  close() {
+    this.stopped = true
+    this.peer?.close()
+  }
+}

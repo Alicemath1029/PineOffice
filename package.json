@@ -1,1 +1,48 @@
-{"name":"pine-office","type":"module","private":true,"scripts":{"build":"node build.mjs","test":"node --test bridge.test.mjs"},"dependencies":{"three":"^0.188.0"},"devDependencies":{"esbuild":"^0.28.2"}}
+{
+  "name": "pine-office",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "scripts": {
+    "build": "pnpm run typecheck && pnpm run build:server && pnpm run build:web",
+    "build:demo": "node build.mjs",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:web": "vite build apps/web --outDir ../../dist/web --emptyOutDir",
+    "start": "node dist/apps/server/main.js",
+    "dev": "pnpm run build:web && tsx apps/server/main.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test bridge.test.mjs docs/contracts/schema.test.mjs tests/*/*.test.ts",
+    "test:browser": "playwright test -c tests/browser/playwright.config.ts",
+    "verify": "pnpm run check:format && pnpm run build && pnpm test && pnpm run test:browser && pnpm run test:scene",
+    "test:scene": "node tests/scene/browser.mjs && node tests/scene/portraits.mjs",
+    "test:performance": "node tests/scene/perf.mjs",
+    "test:protocol": "node --import tsx tests/codex/compatibility.ts",
+    "package:mac": "node scripts/package-mac.mjs && node scripts/test-package.mjs",
+    "check:format": "prettier --check 'apps/**/*.{ts,tsx,css}' 'packages/**/*.ts' 'tests/**/*.{ts,mjs}' 'scripts/*.mjs'"
+  },
+  "dependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "fastify": "^5.6.0",
+    "playwright": "1.60.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "0.188.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.60.0",
+    "@types/node": "^26.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "0.188.0",
+    "esbuild": "^0.28.1",
+    "prettier": "^3.8.0",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.2",
+    "vite": "^8.0.0"
+  }
+}

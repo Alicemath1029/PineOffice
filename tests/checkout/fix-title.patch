@@ -1,0 +1,16 @@
+diff --git a/style.css b/style.css
+index 02424b9592f87cdfb5c14c3e94d7e3025adf6b0e..ac82a577095576022c7fc8737f18f20df3c55adb 100644
+--- a/style.css
++++ b/style.css
+@@ -123,3 +123,11 @@ button { background: #205743; color: #fff; font: inherit; border: 0; border-radi
+   dl { padding: 14px 0; margin: 16px 0; }
+   button { padding: 14px 24px; }
+ }
++@media (max-width: 900px) {
++  h1 {
++    white-space: normal;
++    overflow: visible;
++    text-overflow: clip;
++    max-width: 6.1em;
++  }
++}

@@ -1,0 +1,325 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createAdapter, type CodexOptions } from '../../apps/server/codex/adapter.js'
+import { type ApprovalRequest } from '../../apps/server/codex/index.js'
+import { runtime } from '../../apps/server/codex/session.js'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((ok) => {
+    resolve = ok
+  })
+  return { promise, resolve }
+}
+
+const fixture = fileURLToPath(new URL('./fixtures/server.mjs', import.meta.url))
+function setup(t: TestContext, scenario: string) {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'pine.codex.')))
+  const log = join(cwd, 'trace.jsonl')
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const launches: Array<{ args: string[]; env: NodeJS.ProcessEnv }> = []
+  const adapter = createAdapter({
+    ...runtime,
+    rpcTimeout: scenario === 'no-ack' ? 300 : 5000,
+    runTimeout: 10000,
+    approvalTimeout: scenario === 'timeout' ? 150 : 3000,
+    launch(dir, args, env) {
+      launches.push({ args, env })
+      return spawn(process.execPath, [fixture, ...args], {
+        cwd: dir,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        env: { MOCK_CASE: scenario, MOCK_TRACE: log },
+      })
+    },
+  })
+  const identities: unknown[] = []
+  const activities: string[] = []
+  const pending: ApprovalRequest[] = []
+  const closed: string[] = []
+  const ready = deferred<void>()
+  const asked = deferred<ApprovalRequest>()
+  const decision = deferred<boolean>()
+  const trace = () =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const run = (write = false, overrides: Partial<CodexOptions> = {}) => {
+    const handle = adapter.startCodex({
+      cwd,
+      write,
+      prompt: '检查商品页',
+      onIdentity(thread, turn) {
+        identities.push([thread, turn])
+        if (turn) ready.resolve()
+      },
+      onMessage(message) {
+        activities.push(message)
+      },
+      onApproval(request) {
+        pending.push(request)
+        asked.resolve(request)
+        return decision.promise
+      },
+      onApprovalClosed(id) {
+        closed.push(id)
+      },
+      ...overrides,
+    })
+    t.after(() => handle.dispose())
+    return handle
+  }
+  return {
+    cwd,
+    run,
+    adapter,
+    identities,
+    activities,
+    pending,
+    closed,
+    decision,
+    ready: ready.promise,
+    asked: asked.promise,
+    trace,
+    launches,
+  }
+}
+
+test('握手后才开始线程。分片 UTF-8、其它轮次和内部消息均不会污染本轮回复', async (t) => {
+  const f = setup(t, 'normal')
+  const run = f.run()
+  assert.deepEqual(await run.result, { status: 'completed', text: '检查完毕' })
+  assert.deepEqual(f.activities, ['正在执行本地检查'])
+  assert.deepEqual(f.identities, [
+    ['thread_A', undefined],
+    ['thread_A', 'turn_A'],
+  ])
+  const events = f.trace()
+  assert.deepEqual(
+    events.map((e) => e.method),
+    ['initialize', 'initialized', 'config/read', 'thread/start', 'mcpServerStatus/list', 'turn/start'],
+  )
+  assert.equal(events[0].params.capabilities.experimentalApi, false)
+  assert.equal(events[3].params.sandbox, 'read-only')
+  assert.equal(events[3].params.approvalPolicy, 'never')
+  assert.deepEqual(events[5].params.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+  assert.equal(events[5].params.threadId, 'thread_A')
+  assert.deepEqual(events[5].params.input, [{ type: 'text', text: '检查商品页', text_elements: [] }])
+  assert.ok(f.launches[0].args.includes('features.hooks=false'))
+  assert.ok(f.launches[0].args.includes('allow_login_shell=false'))
+  assert.ok(f.launches[0].args.includes('web_search="disabled"'))
+  const allowed = [
+    'HOME',
+    'TMPDIR',
+    'LANG',
+    'LC_ALL',
+    'TERM',
+    'SystemRoot',
+    'LOCALAPPDATA',
+    'USERPROFILE',
+    'CODEX_HOME',
+    'PATH',
+  ]
+  assert.ok(Object.keys(f.launches[0].env).every((k) => allowed.includes(k)))
+  await assert.rejects(run.steer('已过期'))
+})
+
+test('只读模式无权审批。写任务仅接受单次允许，且线程与单轮均固定权限', async (t) => {
+  const read = setup(t, 'readonly')
+  assert.equal((await read.run().result).status, 'completed')
+  assert.equal(read.pending.length, 0)
+  assert.deepEqual(read.trace().at(-1), { id: 8, result: { decision: 'decline' } })
+  const write = setup(t, 'command')
+  const handle = write.run(true)
+  const approval = await write.asked
+  assert.ok(approval.expiresAt > Date.now())
+  assert.match(approval.summary, /\/bin\/pwd/)
+  assert.equal(approval.requestId, '8')
+  assert.ok(approval.connectionEpoch)
+  write.decision.resolve(true)
+  assert.equal((await handle.result).status, 'completed')
+  assert.deepEqual(write.closed, [approval.id])
+  const frames = write.trace()
+  assert.equal(frames[3].params.sandbox, 'workspace-write')
+  assert.equal(frames[3].params.approvalPolicy, 'on-request')
+  assert.deepEqual(frames[5].params.sandboxPolicy, {
+    type: 'workspaceWrite',
+    writableRoots: [],
+    networkAccess: false,
+    excludeTmpdirEnvVar: true,
+    excludeSlashTmp: true,
+  })
+  assert.deepEqual(frames.at(-1), { id: 8, result: { decision: 'accept' } })
+})
+
+test('文件审批须由本轮文件事件确认范围。拒绝上级路径、符号链接和没有对应变更的请求', async (t) => {
+  const f = setup(t, 'file')
+  const handle = f.run(true)
+  const approval = await f.asked
+  assert.equal(approval.kind, 'file')
+  assert.equal(approval.summary, '修改 web/index.html')
+  assert.doesNotMatch(JSON.stringify(approval), /raw-secret/)
+  f.decision.resolve(false)
+  assert.equal((await handle.result).status, 'completed')
+  assert.deepEqual(f.trace().at(-1), { id: 'edit-123', result: { decision: 'decline' } })
+  for (const scenario of ['link', 'escaped-file']) {
+    const h = setup(t, scenario)
+    if (scenario === 'link') symlinkSync(tmpdir(), join(h.cwd, 'escape'), 'dir')
+    assert.equal((await h.run(true).result).status, 'completed')
+    assert.equal(h.pending.length, 0)
+    assert.equal(h.trace().at(-1).result.decision, 'decline')
+  }
+})
+
+test('跨会话、越权、网络、额外权限、工具调用和未知方法默认拒绝，保留传入 RPC id', async (t) => {
+  const f = setup(t, 'unsafe')
+  assert.equal((await f.run(true).result).status, 'completed')
+  assert.equal(f.pending.length, 0)
+  const replies = f.trace().filter((e) => !e.method)
+  assert.equal(replies.length, 14)
+  assert.deepEqual(
+    replies.map((e) => e.id),
+    Array.from({ length: 14 }, (_, i) => i + 1),
+  )
+  for (const i of [0, 1, 2, 3, 4, 5, 6, 11, 12, 13])
+    assert.deepEqual(replies[i].result, { decision: 'decline' })
+  assert.deepEqual(replies[7].result, { permissions: {}, scope: 'turn' })
+  assert.equal(replies[8].result.action, 'decline')
+  assert.equal(replies[9].result.success, false)
+  assert.equal(replies[10].error.code, -32601)
+})
+
+test('超时、服务端撤销、断线和重号使旧审批失效，旧决定不会写进新连接', async (t) => {
+  const epochs = new Set<string>()
+  for (const reason of ['timeout', 'cancelled-request', 'disconnect', 'duplicate']) {
+    const f = setup(t, reason)
+    const handle = f.run(true)
+    const request = await f.asked
+    epochs.add(request.connectionEpoch)
+    if (reason === 'disconnect') handle.dispose()
+    assert.equal((await handle.result).status, reason === 'disconnect' ? 'unknown' : 'completed')
+    f.decision.resolve(true)
+    await Promise.resolve()
+    assert.deepEqual(f.closed, [request.id])
+    const decisions = f
+      .trace()
+      .filter((e) => !e.method)
+      .map((e) => e.result.decision)
+    assert.deepEqual(decisions, reason === 'timeout' || reason === 'duplicate' ? ['decline'] : [])
+  }
+  assert.equal(epochs.size, 4)
+})
+
+test('追加绑定 expectedTurnId，过期不重试。中止受理后继续等待最终状态', async (t) => {
+  const f = setup(t, 'steer'),
+    h = f.run()
+  await assert.rejects(h.steer('尚未开始'))
+  await f.ready
+  await h.steer('同时检查桌面')
+  await assert.rejects(h.steer('expired'), /已结束/)
+  await assert.rejects(h.steer('wrong'), /已结束/)
+  await Promise.all([h.interrupt(), h.interrupt()])
+  await assert.rejects(h.steer('停止中'))
+  assert.equal(await Promise.race([h.result, delay(10, 'waiting')]), 'waiting')
+  assert.equal((await h.result).status, 'interrupted')
+  const events = f.trace()
+  assert.equal(events.filter((e) => e.method === 'turn/start').length, 1)
+  const steer = events.filter((e) => e.method === 'turn/steer')
+  assert.equal(steer.length, 3)
+  assert.equal(steer[0].params.expectedTurnId, 'turn_A')
+  assert.equal(steer[0].params.threadId, 'thread_A')
+  assert.deepEqual(
+    events.filter((e) => e.method === 'turn/interrupt').map((e) => e.params),
+    [{ threadId: 'thread_A', turnId: 'turn_A' }],
+  )
+})
+
+test('派发前停止不消耗模型轮次，进程故障或握手超时可确定失败', async (t) => {
+  const f = setup(t, 'idle')
+  const h = f.run()
+  await h.interrupt()
+  assert.equal((await h.result).status, 'interrupted')
+  assert.equal(f.identities.length, 0)
+  for (const scenario of ['dead', 'no-ack', 'rejected', 'failed']) {
+    const r = await setup(t, scenario).run().result
+    assert.equal(r.status, 'failed', scenario)
+    assert.doesNotMatch(r.text, /raw-secret/)
+  }
+})
+
+test('启动应答前到达的事件仅在 id 核对后使用。断线、旧协议和破损帧不会触发重派', async (t) => {
+  const early = setup(t, 'early')
+  assert.deepEqual(await early.run().result, { status: 'completed', text: '提前到达的回复' })
+  for (const scenario of ['lost-start', 'lost', 'legacy', 'oversized', 'malformed', 'conflict']) {
+    const f = setup(t, scenario)
+    const r = await f.run().result
+    assert.equal(r.status, 'unknown', scenario)
+    assert.equal(f.trace().filter((e) => e.method === 'turn/start').length, 1)
+    assert.doesNotMatch(r.text, /raw-secret/)
+    if (scenario === 'lost-start') assert.deepEqual(f.identities, [['thread_A', undefined]])
+  }
+})
+
+test('核对只读取给定会话与轮次。目录、线程、轮次不同或尚无终态时保持未知', async (t) => {
+  for (const scenario of ['normal', 'wrong-path', 'wrong-thread', 'idle', 'dead']) {
+    const f = setup(t, scenario)
+    const result = await f.adapter.inspectTurn(f.cwd, 'thread_A', 'turn_A')
+    if (scenario === 'normal') assert.deepEqual(result, { status: 'completed', text: '已核对' })
+    else assert.equal(result.status, 'unknown')
+    const methods = f.trace().map((e) => e.method)
+    assert.ok(methods.every((m) => ['initialize', 'initialized', 'config/read', 'thread/read'].includes(m)))
+    if (scenario !== 'dead')
+      assert.deepEqual(f.trace().at(-1).params, { threadId: 'thread_A', includeTurns: true })
+  }
+  const missing = setup(t, 'normal')
+  assert.equal((await missing.adapter.inspectTurn(missing.cwd, 'thread_A', 'missing')).status, 'unknown')
+})
+
+test('检查生效配置，显式关闭预装 MCP。根目录、工具或网络偏离时禁止发送模型请求', async (t) => {
+  const withTools = setup(t, 'mcp')
+  assert.equal((await withTools.run().result).status, 'completed')
+  assert.equal(withTools.launches.length, 2)
+  assert.equal(withTools.trace().filter((e) => e.method === 'initialize').length, 2)
+  assert.equal(withTools.trace().filter((e) => e.method === 'turn/start').length, 1)
+  for (const scenario of ['stubborn', 'external', 'network', 'roots', 'tools', 'wrong-path']) {
+    const f = setup(t, scenario)
+    assert.equal((await f.run(scenario === 'roots').result).status, 'failed', scenario)
+    assert.equal(f.trace().filter((e) => e.method === 'turn/start').length, 0)
+  }
+})
+
+test('清除常见密钥、令牌及本机真实路径，回调失败时保留未核对状态', async (t) => {
+  const f = setup(t, 'secrets')
+  const r = await f.run().result
+  assert.equal(r.status, 'completed')
+  assert.doesNotMatch(r.text, /raw-secret/)
+  assert.equal(r.text.includes(f.cwd), false)
+  assert.match(r.text, /\.\/index.html/)
+  const pending = setup(t, 'idle')
+  const result = await pending.run(false, {
+    onIdentity(_thread, turn) {
+      if (turn) throw Error('raw-secret')
+    },
+  }).result
+  assert.equal(result.status, 'unknown')
+  assert.doesNotMatch(result.text, /raw-secret/)
+})
+
+test('预设模型失效时在启动前核对账号默认模型，执行时被拒不会自动换模型重试', async (t) => {
+  const fallback = setup(t, 'retired')
+  assert.equal((await fallback.run().result).status, 'completed')
+  assert.equal(fallback.trace().find((x) => x.method === 'thread/start').params.model, 'current')
+  assert.match(fallback.activities[0], /默认模型/)
+  const rejected = setup(t, 'unsupported')
+  const result = await rejected.run().result
+  assert.equal(result.status, 'failed')
+  assert.match(result.text, /不支持所选模型/)
+  assert.doesNotMatch(result.text, /raw-secret/)
+  assert.equal(rejected.trace().filter((e) => e.method === 'turn/start').length, 1)
+})

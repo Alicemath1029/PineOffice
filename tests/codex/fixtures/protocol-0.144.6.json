@@ -1,0 +1,154 @@
+{
+  "fields": {
+    "v1/InitializeParams": {
+      "required": ["clientInfo"],
+      "keys": ["capabilities", "clientInfo"]
+    },
+    "v2/ConfigReadParams": {
+      "required": [],
+      "keys": ["cwd", "includeLayers"]
+    },
+    "v2/ModelListParams": {
+      "required": [],
+      "keys": ["cursor", "includeHidden", "limit"]
+    },
+    "v2/ThreadStartParams": {
+      "required": [],
+      "keys": [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "baseInstructions",
+        "config",
+        "cwd",
+        "developerInstructions",
+        "ephemeral",
+        "model",
+        "modelProvider",
+        "personality",
+        "sandbox",
+        "serviceName",
+        "serviceTier",
+        "sessionStartSource",
+        "threadSource"
+      ]
+    },
+    "v2/ThreadStartResponse": {
+      "required": [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "cwd",
+        "model",
+        "modelProvider",
+        "sandbox",
+        "thread"
+      ],
+      "keys": [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "cwd",
+        "instructionSources",
+        "model",
+        "modelProvider",
+        "reasoningEffort",
+        "sandbox",
+        "serviceTier",
+        "thread"
+      ]
+    },
+    "v2/ListMcpServerStatusParams": {
+      "required": [],
+      "keys": ["cursor", "detail", "limit", "threadId"]
+    },
+    "v2/TurnStartParams": {
+      "required": ["input", "threadId"],
+      "keys": [
+        "approvalPolicy",
+        "approvalsReviewer",
+        "clientUserMessageId",
+        "cwd",
+        "effort",
+        "input",
+        "model",
+        "outputSchema",
+        "personality",
+        "sandboxPolicy",
+        "serviceTier",
+        "summary",
+        "threadId"
+      ]
+    },
+    "v2/TurnSteerParams": {
+      "required": ["expectedTurnId", "input", "threadId"],
+      "keys": ["clientUserMessageId", "expectedTurnId", "input", "threadId"]
+    },
+    "v2/TurnInterruptParams": {
+      "required": ["threadId", "turnId"],
+      "keys": ["threadId", "turnId"]
+    },
+    "v2/TurnCompletedNotification": {
+      "required": ["threadId", "turn"],
+      "keys": ["threadId", "turn"]
+    },
+    "v2/ItemCompletedNotification": {
+      "required": ["completedAtMs", "item", "threadId", "turnId"],
+      "keys": ["completedAtMs", "item", "threadId", "turnId"]
+    },
+    "v2/ServerRequestResolvedNotification": {
+      "required": ["requestId", "threadId"],
+      "keys": ["requestId", "threadId"]
+    },
+    "v2/ThreadReadParams": {
+      "required": ["threadId"],
+      "keys": ["includeTurns", "threadId"]
+    },
+    "CommandExecutionRequestApprovalParams": {
+      "required": ["itemId", "startedAtMs", "threadId", "turnId"],
+      "keys": [
+        "approvalId",
+        "command",
+        "commandActions",
+        "cwd",
+        "environmentId",
+        "itemId",
+        "networkApprovalContext",
+        "proposedExecpolicyAmendment",
+        "proposedNetworkPolicyAmendments",
+        "reason",
+        "startedAtMs",
+        "threadId",
+        "turnId"
+      ]
+    },
+    "FileChangeRequestApprovalParams": {
+      "required": ["itemId", "startedAtMs", "threadId", "turnId"],
+      "keys": ["grantRoot", "itemId", "reason", "startedAtMs", "threadId", "turnId"]
+    },
+    "PermissionsRequestApprovalResponse": {
+      "required": ["permissions"],
+      "keys": ["permissions", "scope", "strictAutoReview"]
+    }
+  },
+  "decisions": {
+    "CommandExecution": ["accept", "acceptForSession", "cancel", "decline"],
+    "FileChange": ["accept", "acceptForSession", "cancel", "decline"]
+  },
+  "sandbox": [
+    {
+      "type": "dangerFullAccess",
+      "keys": ["type"]
+    },
+    {
+      "type": "readOnly",
+      "keys": ["networkAccess", "type"]
+    },
+    {
+      "type": "externalSandbox",
+      "keys": ["networkAccess", "type"]
+    },
+    {
+      "type": "workspaceWrite",
+      "keys": ["excludeSlashTmp", "excludeTmpdirEnvVar", "networkAccess", "type", "writableRoots"]
+    }
+  ],
+  "statuses": ["completed", "failed", "inProgress", "interrupted"]
+}

@@ -1,0 +1,299 @@
+import * as T from 'three'
+import type { OfficeSceneProps } from './types.js'
+import { layout, localToWorld } from './layout.js'
+import { Lens, walk } from './camera.js'
+import { picking, controls } from './controls.js'
+import { disposeTree } from './shapes.js'
+import { scenery } from './scenery.js'
+import { station } from './station.js'
+import { Effects } from './props.js'
+
+function daylight(scene: T.Scene, depth: number) {
+  scene.background = new T.Color(0xd2e1d6)
+  scene.fog = new T.Fog(0xf4efdb, 20, 44)
+  const hemi = new T.HemisphereLight(0xfff8ef, 0xffe5d1, 1.88)
+  const sun = new T.DirectionalLight(0xffecbe, 2.27)
+  sun.position.set(-5, 5.6, -7)
+  sun.target.position.set(0, 0, depth / 2)
+  sun.castShadow = true
+  const range = Math.max(6.9, 4.95 + depth / 2)
+  Object.assign(sun.shadow.camera, {
+    left: -range,
+    right: range,
+    bottom: -range,
+    top: range,
+    near: 0.24,
+    far: 25 + depth,
+  })
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.normalBias = 0.011
+  sun.shadow.bias = -0.00016
+  sun.shadow.radius = 3
+  const fill = new T.DirectionalLight(0xe0f5ff, 1.21)
+  fill.position.set(2.5, 4.5, 6)
+  scene.add(hemi, sun, sun.target, fill)
+}
+
+// Only reposition anchored HTML controls when projection, labels or viewport change.
+function labels(host: HTMLElement) {
+  const anchor = new T.Vector3()
+  const entries = new Map<string, HTMLElement>()
+  const scan = () => {
+    entries.clear()
+    host
+      .querySelectorAll<HTMLElement>('[data-seat-id]')
+      .forEach((el) => entries.set(el.dataset.seatId!, el))
+  }
+  scan()
+  function hide() {
+    for (const element of entries.values()) element.style.visibility = 'hidden'
+  }
+  function place(
+    id: string,
+    camera: T.Camera,
+    x: number,
+    y: number,
+    z: number,
+    width: number,
+    height: number,
+  ) {
+    const el = entries.get(id)
+    if (!el) return
+    anchor.set(x, y, z).project(camera)
+    const px = ((1 + anchor.x) * width) / 2,
+      py = ((1 - anchor.y) * height) / 2
+    const margin = Math.min(62, width * 0.113)
+    const visible =
+      anchor.z >= -1 && anchor.z < 1 && px >= margin && px <= width - margin && py > 43 && py < height - 12
+    el.style.visibility = visible ? 'visible' : 'hidden'
+    if (visible) {
+      el.style.left = Math.round(px) + 'px'
+      el.style.top = Math.round(py) + 'px'
+    }
+  }
+  return { scan, hide, place }
+}
+
+export function engine(
+  canvas: HTMLCanvasElement,
+  joystick: HTMLDivElement,
+  initial: OfficeSceneProps,
+  portrait: boolean,
+) {
+  let settings = initial
+  const host = canvas.parentElement!
+  const plan = layout(initial.people.length, portrait)
+  const lens = new Lens(plan)
+  const context = canvas.getContext('webgl2', {
+    antialias: true,
+    alpha: false,
+    powerPreference: 'low-power',
+  })
+  if (!context) throw Error('无法启动 WebGL 2')
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    context,
+    antialias: true,
+    alpha: false,
+    powerPreference: 'low-power',
+  })
+  // Cache the sun pass. Furniture and pose changes share the same soft contact shadows.
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFShadowMap
+  renderer.shadowMap.autoUpdate = false
+  renderer.shadowMap.needsUpdate = true
+  const scene = new T.Scene()
+  daylight(scene, 3.35 * (plan.rows - 1))
+  const { room, nearWall, roof } = scenery(scene, plan)
+  const overlay = labels(host)
+  const effects = new Effects()
+  const stations = initial.people.map((_, i) => station(scene, plan.seats[i], i, invalidate))
+  const choose = picking(stations, [room, nearWall])
+  let camera: T.Camera = lens.ortho
+  let width = 0,
+    height = 0,
+    light = false
+  let dirty = true,
+    raf = 0,
+    disposed = false,
+    failed = false,
+    visible = true
+  let t = 0,
+    then = 0,
+    slow = 0
+  let reaction = initial.reaction?.nonce
+  let hovered = -1,
+    settle = 0,
+    approach = 0
+  function focus(index: number) {
+    if (hovered === index) return
+    hovered = index
+    settle = t + 0.66
+    canvas.style.cursor = hovered >= 0 ? 'pointer' : ''
+    invalidate()
+  }
+  function schedule() {
+    if (!disposed && !failed && !raf && !document.hidden && visible) raf = requestAnimationFrame(frame)
+  }
+  function invalidate() {
+    dirty = true
+    schedule()
+  }
+  function fail() {
+    if (disposed || failed) return
+    failed = true
+    overlay.hide()
+    settings.onFallback()
+  }
+  function resize() {
+    width = canvas.clientWidth
+    height = canvas.clientHeight
+    if (width < 1 || height < 1) return
+    const density = Math.min(
+      devicePixelRatio || 1,
+      light ? 1 : 1.65,
+      Math.sqrt((light ? 960000 : 2400000) / (width * height)),
+    )
+    renderer.setDrawingBufferSize(width, height, density)
+    lens.resize(width, height)
+    invalidate()
+  }
+  const input = controls(canvas, joystick, {
+    settings: () => settings,
+    lens,
+    invalidate,
+    hover: (x, y) => {
+      if (failed || !width || !height || x === undefined || y === undefined) return focus(-1)
+      const match = choose(camera, settings.view, x, y)
+      focus(match?.index ?? -1)
+    },
+    pick: (x, y, keyboard) => {
+      if (failed || !width || !height) return
+      const match = choose(camera, settings.view, x, y, keyboard)
+      if (match) settings.onPick(settings.people[match.index].id, match.kind, match.defectId)
+    },
+  })
+  function refresh(next: OfficeSceneProps) {
+    if (next.view !== settings.view || next.paused !== settings.paused) input.reset()
+    if (next.view === 'desk' && (settings.view !== 'desk' || settings.selectedId !== next.selectedId)) {
+      approach = next.reducedMotion ? 0 : 0.31
+    }
+    if (next.view !== 'desk' || next.reducedMotion || next.paused) approach = 0
+    settings = next
+    overlay.scan()
+    stations.forEach((desk, i) => {
+      const p = next.people[i]
+      desk.display.update(p)
+      desk.objects.showDefects(p.defects, p.bug)
+    })
+    const r = next.reaction
+    if (r && r.nonce !== reaction) {
+      reaction = r.nonce
+      const index = next.people.findIndex((p) => p.id === r.id)
+      if (index >= 0) {
+        stations[index].objects.trigger(r.kind, t)
+        if (!next.muted) effects.play(r.kind)
+      }
+    }
+    invalidate()
+  }
+  function render(now: number) {
+    if (!width || !height) return
+    const elapsed = then ? (now - then) / 1000 : 0
+    then = now
+    const { people, view, selectedId, paused, reducedMotion } = settings
+    const still = paused || reducedMotion
+    if (!paused) t += Math.min(0.098, elapsed)
+    const driving = view === 'walk' && !paused && walk(plan, lens.pose, input.keys, input.stick, elapsed)
+    const chosen = people.findIndex((p) => p.id === selectedId)
+    const desk = view === 'desk' && chosen >= 0
+    const wide = !desk && view !== 'walk'
+    if (dirty || driving || approach > 0) {
+      approach = Math.max(0, approach - Math.min(0.045, elapsed))
+      camera = wide
+        ? lens.overview()
+        : desk
+          ? lens.desk(plan.seats[chosen], (approach / 0.31) ** 3)
+          : lens.firstPerson()
+      roof.visible = nearWall.visible = !wide
+      if (desk) overlay.hide()
+      else
+        stations.forEach(({ seat }, i) => {
+          const anchor = localToWorld(seat, 0, -0.421)
+          overlay.place(people[i].id, camera, anchor.x, 2.075, anchor.z, width, height)
+        })
+    }
+    dirty = false
+    let animated = false
+    stations.forEach(({ seat, person, objects }, index) => {
+      const state = people[index]
+      const dx = camera.position.x - seat.x,
+        dz = camera.position.z - seat.z
+      const near = view === 'walk' && Math.hypot(dx, dz) < 2.09
+      const direction = desk ? 1 : Math.sign(dx * Math.cos(seat.yaw) - dz * Math.sin(seat.yaw)) || 1
+      const attending = (desk && chosen === index) || near || (wide && hovered === index)
+      const attention =
+        attending ||
+        state.status === 'waiting' ||
+        state.status === 'review' ||
+        (wide && hovered < 0 && index === Math.floor(people.length / 2) && state.status === 'idle')
+      const move = objects.update(t, still, index)
+      const active =
+        move.active || attending || t < settle || state.status === 'waiting' || state.status === 'running'
+      const idle = still || !active || (light && view === 'walk' && Math.hypot(dx, dz) > 4.2)
+      person.update(t, state.status, attention ? direction : 0, idle, move.bounce)
+      animated ||= !idle || move.active
+    })
+    renderer.render(scene, camera)
+    if (!light && (animated || driving)) {
+      slow = elapsed > 0.041 && elapsed < 0.35 ? slow + 1 : Math.max(0, slow - 1)
+      if (slow >= 14) {
+        light = true
+        renderer.shadowMap.enabled = false
+        resize()
+      }
+    }
+    if (!paused && (animated || driving || approach > 0)) schedule()
+  }
+  function frame(now: number) {
+    raf = 0
+    if (disposed || failed || !visible || document.hidden) return
+    try {
+      render(now)
+    } catch {
+      fail()
+    }
+  }
+  const sizeObserver = new ResizeObserver(resize)
+  const viewObserver = new IntersectionObserver((entries) => {
+    visible = entries[entries.length - 1].isIntersecting
+    if (visible) invalidate()
+    else input.reset()
+  })
+  sizeObserver.observe(canvas)
+  viewObserver.observe(canvas)
+  window.addEventListener('resize', resize)
+  document.addEventListener('visibilitychange', invalidate)
+  canvas.addEventListener('webglcontextlost', fail)
+  resize()
+  refresh(initial)
+  return {
+    refresh,
+    dispose() {
+      disposed = true
+      overlay.hide()
+      if (raf) cancelAnimationFrame(raf)
+      input.dispose()
+      sizeObserver.disconnect()
+      viewObserver.disconnect()
+      window.removeEventListener('resize', resize)
+      document.removeEventListener('visibilitychange', invalidate)
+      canvas.removeEventListener('webglcontextlost', fail)
+      stations.forEach((s) => s.display.dispose())
+      effects.dispose()
+      disposeTree(scene)
+      renderer.resetState()
+      renderer.dispose()
+    },
+  }
+}

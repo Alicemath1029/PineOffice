@@ -1,0 +1,202 @@
+import { useEffect, useState } from 'react'
+import { ArrowRightIcon, ArrowClockwiseIcon, CheckIcon, PauseCircleIcon } from '@phosphor-icons/react'
+import { runLabel } from '../../../packages/shared/index.js'
+import { client, useAction, useStudio } from './client.js'
+import { Warning, Badge, Modal, prettyTime, Timeline, forTask, latestChecks, live } from './ui.js'
+
+import { Dispatch, type TaskProps } from './dispatch.js'
+import { Running } from './running.js'
+import { Delivery } from './delivery.js'
+export function TaskDialog(props: TaskProps) {
+  const { s, t, close } = props
+  const [older, setOlder] = useState(props.evidence?.revisionId ?? '')
+  const runs = forTask(s, t),
+    running = runs.find((r) => live(r) && r.status !== 'queued') ?? runs.find(live)
+  const [dispatch, setDispatch] = useState(t.status === 'draft')
+  const { network } = useStudio()
+  const [comment, setComment] = useState(''),
+    [decision, choose] = useState<'accept' | 'return' | ''>('')
+  const { busy, act, error } = useAction()
+  const [confirmation, capture] = useState<{ version: number; revision: string } | null>(null)
+  const confirm = (kind: 'accept' | 'return') => {
+    choose(kind)
+    capture({ version: t.version, revision: t.currentRevisionId! })
+  }
+  const stale = confirmation?.version !== t.version || confirmation?.revision !== t.currentRevisionId
+  useEffect(() => {
+    if (stale) {
+      choose('')
+      setComment('')
+      capture(null)
+    }
+  }, [stale])
+  const checks = t.currentRevisionId ? latestChecks(s, t.currentRevisionId) : []
+  const pass =
+    t.requirements.length > 0 &&
+    t.requirements.every((name) => checks.some((c) => c.caseId === name && c.status === 'passed'))
+  const waiting = t.status === 'in_review'
+  const archived = s.workspace.status === 'archived' || !!props.lobby.readOnly || network !== 'online'
+  const actions = ['draft', 'cancelled', 'changes_requested', 'answered'].includes(t.status)
+  const delivery = s.revisions.some((v) => v.taskId === t.id)
+  const showDispatch = dispatch && actions && !archived
+  const latest = runs[0]
+  const submit = () =>
+    act(async () => {
+      await client.command('/tasks/' + t.id + '/decision', {
+        expectedVersion: confirmation?.version,
+        revisionId: confirmation?.revision,
+        decision,
+        comment: comment.trim() || undefined,
+      })
+      choose('')
+      setComment('')
+      if (decision === 'return') setDispatch(true)
+    })
+  return (
+    <Modal close={close} wide={delivery && !showDispatch} title={showDispatch ? '派发工单' : '工单详情'}>
+      <div className={'pad task-body ' + (delivery && !showDispatch ? 'split' : '')}>
+        <div className="stack">
+          <div className="row">
+            <Badge s={s} task={t} />
+            <span className="sub">
+              {s.workspace.name} · {s.employees.find((p) => p.id === t.employeeId)?.name}
+            </span>
+          </div>
+          <h2>{t.title}</h2>
+          {t.details && <p className="description">{t.details}</p>}
+          {t.feedback && <div className="hint">退回意见　{t.feedback}</div>}
+          {network !== 'online' && <Warning text="连接中断，等待重新同步后再操作。" />}
+          {showDispatch ? (
+            <Dispatch
+              key={t.version}
+              {...props}
+              back={() => setDispatch(false)}
+              sent={() => {
+                setOlder('')
+                setDispatch(false)
+              }}
+            />
+          ) : (
+            <>
+              {running ? (
+                archived ? (
+                  <p>运行状态待同步</p>
+                ) : (
+                  <Running key={running.id} s={s} r={running} />
+                )
+              ) : (
+                latest && (
+                  <div className="result">
+                    <strong>
+                      {latest.mode === 'report'
+                        ? '小麦的交付说明'
+                        : latest.mode === 'read'
+                          ? '只读分析'
+                          : runLabel[latest.status]}
+                    </strong>
+                    <p>{latest.result}</p>
+                  </div>
+                )
+              )}
+              {t.status === 'active' && !running && (
+                <p className="hint">
+                  <PauseCircleIcon /> 交接待处理，恢复派单后继续。
+                </p>
+              )}
+              {actions && !archived && (
+                <button
+                  className="primary"
+                  disabled={s.workspace.status !== 'active'}
+                  onClick={() => setDispatch(true)}
+                >
+                  {t.status === 'draft'
+                    ? '派发工单'
+                    : t.status === 'changes_requested'
+                      ? '重新派发'
+                      : '再派一轮'}
+                  <ArrowRightIcon />
+                </button>
+              )}
+              {waiting && !archived && (!older || older === t.currentRevisionId) && (
+                <div className="stack tight">
+                  <h3>
+                    验收当前版本{' '}
+                    {s.revisions.find((v) => v.id === t.currentRevisionId)?.treeHash.slice(0, 7)}
+                  </h3>
+                  {!decision || stale ? (
+                    <div className="actions">
+                      <button className="secondary" onClick={() => confirm('return')}>
+                        <ArrowClockwiseIcon />
+                        退回修改
+                      </button>
+                      <button className="primary" disabled={!pass} onClick={() => confirm('accept')}>
+                        <CheckIcon />
+                        验收
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {decision === 'return' ? (
+                        <textarea
+                          aria-label="退回意见"
+                          rows={3}
+                          maxLength={800}
+                          placeholder="给员工的修改意见"
+                          value={comment}
+                          onChange={(e) => setComment(e.target.value)}
+                        />
+                      ) : (
+                        <p className="hint">请复核当前版本的变更与证据。验收会保存决定，原仓库保持不变。</p>
+                      )}
+                      <div className="actions">
+                        <button className="secondary" onClick={() => choose('')}>
+                          取消
+                        </button>
+                        <button className="primary" disabled={busy} onClick={submit}>
+                          {decision === 'accept' ? '确认验收' : '确认退回'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+              <Warning text={error} />
+              {runs.length > 0 && (
+                <details>
+                  <summary>运行记录 · {runs.length}</summary>
+                  {runs.map((r) => (
+                    <div key={r.id} className="run-item">
+                      <strong>
+                        {prettyTime(r.createdAt)} · {s.employees.find((p) => p.id === r.employeeId)?.name} ·{' '}
+                        {runLabel[r.status]}
+                      </strong>
+                      {r.instruction && <p>{r.instruction}</p>}
+                      <p>{r.result || '等待执行结果'}</p>
+                    </div>
+                  ))}
+                </details>
+              )}
+              <details open={!!running}>
+                <summary>近期动态</summary>
+                <Timeline s={s} taskId={t.id} />
+              </details>
+            </>
+          )}
+        </div>
+        {delivery && !showDispatch && (
+          <Delivery
+            evidence={props.evidence}
+            older={older}
+            setOlder={(id) => {
+              setOlder(id)
+              choose('')
+            }}
+            key={t.currentRevisionId ?? 'base'}
+            t={t}
+            s={s}
+          />
+        )}
+      </div>
+    </Modal>
+  )
+}

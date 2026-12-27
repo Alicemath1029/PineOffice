@@ -1,0 +1,70 @@
+# 松屿工作室 1.0.0 交付核对
+
+2026 年 12 月 28 日，Mac 本机单人版。完成[方案 B](workspace-research.md)与[开发清单](backlog.md)的 M0–M5。使用方式、数据目录、备份和恢复步骤见[运行指南](../README.md)。
+
+一个项目对应一间办公室，可以登记多份仓库。新建办公室时生成独立员工 ID。每次修改在一个已授权仓库的独立副本中完成。验收保存决定与证据，向源仓库合并代码由使用者负责。
+
+[办公室全景](../output/preview/office.png) · [工位特写](../output/preview/desk.png) · [窄屏布局](../output/preview/mobile.png) · [真实补丁与截图对比](../output/preview/delivery.png) · [验收完成](../output/preview/accepted.png)
+
+## 从派单到验收
+
+- **本地演练**　在同一商品页复现标题截断。手机视口 390 × 844，基线标题溢出 48 像素，预置的不完整修复仍溢出 19 像素。退回后使用完整补丁，标题分两行完整显示。桌面视口 1440 × 900 保持一行。核对按钮与横向滚动、下载补丁和报告，重启后验收决定仍在。
+- **真实只读任务**　在隔离的样例项目使用本机登录的 Codex。首轮从网页派发，在执行中追加要求并刷新，核对的是同一轮结果。第二轮确认中断。未把用户已有仓库作为测试输入。这项测试会消耗账号额度，仅在需要复核时手动运行 `node --import tsx tests/live/confirm.mjs --use-account`。
+- **真实修改**　Codex 在独立样例副本修改 `style.css`。从基线和补丁重建候选版本，页面在两个视口均通过。再从网页打开证据，核对前后截图、确认验收，状态更新为「已验收」。失败返工使用另一组固定样本，避免假定模型会犯特定错误。
+- **外部仓库**　用两个临时 Git 仓库和可控的模型进程测试权限、跨办公室审批、补丁下载及实际应用。普通仓库自动验证补丁能否重建相同内容。界面提示人工核查仓库自身的功能和测试。服务不会自动执行未知项目的安装、构建或测试脚本。
+
+## 验证记录
+
+Node.js 26.15.1，pnpm 11.25.0，Codex CLI 0.144.6，Playwright 1.60.0。以下项目均已在交付机执行。常规验证不启动真实模型任务。
+
+| 检查 | 结果 |
+| --- | --- |
+| `pnpm install --offline --frozen-lockfile` | 从本机缓存按锁文件安装成功 |
+| `pnpm verify` | 格式检查、严格类型检查及前后端构建成功。Node 测试 81 项、Playwright 工作流程 9 项通过。独立三维交互和六个员工头像一致性检查通过 |
+| `pnpm test:protocol` | 本机导出的稳定协议、握手、只读和写副本临时线程均通过 |
+| `pnpm audit --prod` | 本次查询未报告已知运行依赖漏洞 |
+| `pnpm package:mac` | 解压到新路径，复核文件、权限和依赖。离线启动、一次性入口、工位、失败返工、两种视口截图、补丁、验收与服务重启均通过 |
+
+### 性能
+
+- `node tests/scene/perf.mjs --studio` 测量完整窗口。Apple M4、Darwin 27.3.0、Chromium 148.0.7778.96、Metal、DPR 1，窗口 1440 × 900。三名员工、工作台和本机订阅同时运行，巡视 60 秒渲染 4,109 帧，平均 68.5 帧/秒。帧间隔中位数 13.9 毫秒，P95 为 26.2 毫秒，P99 为 26.3 毫秒，满足 P95 不超过 40 毫秒的目标。画布起止均为 1009 × 804，未降低分辨率。
+- `tests/browser/races.spec.ts` 记录 1,000 条本地事件，按每次事务 25 条分成 40 批，上一批在列表显示后再提交下一批。浏览器收到的序号与提交序号完全一致。提交到列表渲染的中位数为 49 毫秒，P95 为 63 毫秒，最大 65 毫秒，满足 300 毫秒目标。这次测量只统计本机同步与显示，不含模型推理，也不代表持续满载吞吐量。
+
+## 实现与回归入口
+
+表中服务端路径相对 `apps/server/`，前端路径相对 `apps/web/src/`，测试路径相对 `tests/`。最终目录结构以本表为准。生产库使用 `store/migrations.ts` 的第 3 版迁移，`docs/contracts` 里的结构草案只供独立回归。
+
+| 清单 | 交付实现 | 核对入口 |
+| --- | --- | --- |
+| P01 | `fixtures/storefront/` 的本地字体、故障页和固定正确补丁 | `checkout/checkout.test.ts`、`checkout/fix-title.patch` |
+| P02 | `packages/shared/index.ts`、`client.ts`、`ui.tsx` 按实体 ID 管理状态。原单文件模拟和旁观入口独立保留 | `legacy/offline.test.ts`、`browser/journey.spec.ts` |
+| P03 | `codex/fixtures/` 中的协议样本与可控子进程 | `codex/compatibility.ts`、`codex/adapter.test.ts` |
+| P04 | `main.ts`、`http/app.ts`、`http/web.ts`、`store-path.ts` 校验入口、来源、凭据、数据目录与授权 | `http/security.test.ts`、`http/workspaces.test.ts` |
+| P05 | `store/` 实现事务、幂等、快照和提交后事件 | `http/events.test.ts`、`http/restart.test.ts` |
+| P06 | `codex/transport.ts`、`session.ts`、`adapter.ts` 管理握手、派发、追加和中断 | `codex/adapter.test.ts`、`live/confirm.mjs` |
+| P07 | `client.ts`、`dispatch.tsx`、`running.tsx` 显示订阅、执行、审批和断线状态 | `browser/journey.spec.ts`、`browser/races.spec.ts` |
+| P08 | `domain/control.ts`、`domain/scheduler.ts` 保留待核对工位，等待终态，不擅自重派 | `domain/control.test.ts`、`http/restart.test.ts` |
+| P09 | `checkout/git.ts` 从提交创建独立 Git 仓库和分离的工作树，保留原索引与未提交文件 | `checkout/checkout.test.ts` |
+| P10 | `codex/policy.ts`、`codex/approvals.ts` 限定单次审批的连接、轮次和范围 | `codex/adapter.test.ts`、`browser/operations.spec.ts` |
+| P11 | `checkout/revisions.ts`、`checkout/io.ts` 冻结补丁并按内容校验重建结果 | `checkout/checkout.test.ts`、`http/artifacts.test.ts` |
+| P12 | `checkout/verify.ts` 使用受限的浏览器验证样例，区分页面失败与环境异常 | `checkout/checkout.test.ts` |
+| P13 | `domain/evidence.ts`、`delivery.tsx`、`tasks.tsx` 将验收绑定到具体版本和验证轮次 | `http/artifacts.test.ts`、`browser/races.spec.ts` |
+| P14 | `domain/scheduler.ts` 控制排队和交接。每工位同时一轮，本机最多三轮，其中至多一轮写入 | `domain/control.test.ts` |
+| P15 | `scene/bugs.ts` 根据失败证据显示缺陷，过期结果不能清除新问题 | `scene/bugs.test.ts`、`browser/journey.spec.ts` |
+| P16 | `scene/people.ts`、`scene/screen.ts`、`scene/props.ts` 实现姿态、显示器和互动道具 | `scene/browser.mjs`、`scene/portraits.mjs` |
+| P17 | 演练走完失败、返工和验收。真实模型在单独的样例副本生成修改 | `browser/journey.spec.ts`、本页交付截图 |
+| P18 | `scene/camera.ts`、`scene/layout.ts`、`scene/controls.ts` 实现总览、巡视、碰撞和特写 | `scene/layout.test.ts`、`scene/browser.mjs` |
+| P19 | `scene/engine.ts`、`style.css`、`ui.tsx` 提供移动端、键盘、低动态效果和列表入口 | `scene/perf.mjs`、`browser/journey.spec.ts`、`browser/races.spec.ts` |
+| P20 | `store/database.ts`、`store/migrations.ts` 备份、升级和回滚。`scripts/package-mac.mjs` 打包 | `http/restart.test.ts`、`scripts/test-package.mjs` |
+| P21 | `domain/offices.ts`、`offices.tsx` 创建办公室，登记授权目录并分配独立员工 | `http/workspaces.test.ts`、`browser/operations.spec.ts` |
+| P22 | `client.ts` 切换快照和事件流，窗口独立选择办公室 | `browser/journey.spec.ts`、`http/events.test.ts` |
+| P23 | `domain/offices.ts`、`domain/scheduler.ts` 暂停、归档、恢复和延后交接 | `domain/control.test.ts`、`http/workspaces.test.ts` |
+
+另有 `notes.tsx` 和 `domain/memory.ts` 实现项目及员工笔记。仅把用户本轮勾选的内容传给模型。排队期间已变更的笔记需要重新确认。回归见 `http/memory.test.ts` 和 `browser/memory.spec.ts`。
+
+## 复查后的修正和范围
+
+- 本机预设模型不可用时，在启动前核实账号可用的默认模型并记录选择。执行中失败不自动换模型或重派。离线重启保持模型队列暂停。
+- 对已经打开的旧验收框、错版或缺失的证据、断线前的审批和延迟响应增加核对。数据库写满时回滚事务。升级失败时，仅允许能验证的旧库以只读方式打开。
+- Mac 运行包带构建产物和运行依赖，需另备 Node.js、Git 和对应 Chromium。真实模型功能需本机已登录 Codex。使用者仍需信任所登记的代码。此版本不提供多租户级系统隔离。
+- 会议、语音、自由装修、跨仓联合写入、远程多人协作和自动发布保留在后续规划。

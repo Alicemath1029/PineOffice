@@ -1,0 +1,6 @@
+{
+  "name": "@pine/shared",
+  "type": "module",
+  "private": true,
+  "exports": "./index.ts"
+}

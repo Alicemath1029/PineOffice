@@ -1,89 +1,79 @@
 # 松屿工作室开发清单
 
-与[技术方案](technical-plan.md)配套。下面的复选框表示待开发功能。编号可直接用作分支名或工单名。采用[方案 B](workspace-research.md)，一个 Workspace 就是一间项目办公室。M0–M4 先交付一间办公室的完整流程，M5 开放多间办公室管理。保留双击即可打开的演示版。
+**1.0.0 已交付 M0–M5。** [交付核对记录](release.md)列出每项工作的最终实现位置、验证方式、实测结果和已知边界。[运行指南](../README.md)包含启动、演练、接入仓库和恢复步骤。
 
-**先交付一条真实任务。** 两天内完成 P01–P03，随后依次完成 P04–P08。在独立仓库完成只读派单、追加与停止的演示后，再开放写代码。下表路径除标注现有文件外均为拟新增代码。前后端新增模块均使用 TypeScript。服务端的 `server/` 和前端的 `src/` 分别简写自 `apps/server/` 与 `apps/web/src/`。现有文件相对仓库根目录。`packages/shared/` 保存双方共用的类型与校验。pnpm workspace 仅组织代码包。工期按一人顺序实施估算，包含阶段内测试。
+本清单保留[技术方案](technical-plan.md)最初的拆分、预估工期、拟用路径和演示脚本。采用[方案 B](workspace-research.md)，每个项目有自己的办公室、员工和工单。服务端路径从 `apps/server/` 开始，前端路径从 `apps/web/src/` 开始。原有单文件演示和只读旁观入口独立维护。
 
-## 开工前与每次合并前
+## 合并前验证
 
-在 PineOffice 目录运行以下命令。它们只用内存数据和模拟事件，不会启动 Codex 任务。
+在安装依赖和 Playwright 的 Chromium 后执行 `pnpm verify`。其中包含原始旁观入口和 [SQLite 草案](contracts/schema.sql) 的回归测试。生产迁移以 `apps/server/store/migrations.ts` 为准。使用 `pnpm build:demo` 可单独重建原型。
 
-```sh
-node --version
-codex --version
-node --test bridge.test.mjs docs/contracts/schema.test.mjs
-```
-
-最初核对环境为 Node.js 25.8.0、Codex CLI 0.144.6。计划在 Node.js 26 LTS 验证后固定项目版本。原型目录目前没有 Git 历史。首次开发时只在项目目录内建立版本基线，排除依赖、任务数据库、产物、密钥和个人会话。示例商品页应有自己的测试仓库，不能把用户主目录当工作区。
-
-- 现有旁观入口的 4 组测试与 [SQLite 草案](contracts/schema.sql) 的 [11 组约束测试](contracts/schema.test.mjs) 是回归起点。草案只演示关系和事务，生产实现还需鉴权、迁移、文件校验及错误恢复。
-- 构建演示版用 `npm run build`，会替换当前 `index.html`。先保留基线，再检查 `file://` 模式、原旁观模式和新工作室模式。
-- 模型进程和演示数据分开。默认测试使用录制或构造的脱敏消息。需要登录和消耗用量的真实验证须独立启用，只在选定样例项目进行。
+常规验证使用独立数据库和样例仓库，不发送模型任务。真实模型联调需单独启用，只在可提供给模型的受信任项目上运行。
 
 ## M0 · 固定样例与行为基线　2 日
 
-- [ ] **P01　准备能稳定复现的商品页** · 无依赖 · `fixtures/storefront/`、`tests/browser/`  
+- [x] **P01　准备能稳定复现的商品页** · 无依赖 · `fixtures/storefront/`、`tests/browser/`
   新建静态页面和本地测试数据，使用固定字体。保留故障版及人工确认的正确补丁。手机 390 × 844 必须出现标题截断，桌面 1440 × 900 必须通过。应用正确补丁后两者均通过。记录页面文字、行数、溢出量、按钮边界和两张截图，禁止依赖外网。
-- [ ] **P02　拆出状态与模拟器** · 无依赖 · 现有 `src/tasks.js`、`src/main.js`，新增 `packages/shared/events.ts`、`src/store.ts`  
+- [x] **P02　拆出状态与模拟器** · 无依赖 · 现有 `src/tasks.js`、`src/main.js`，新增 `packages/shared/events.ts`、`src/store.ts`
   将定时器、状态更新、绘制屏幕拆开。按 workspaceId、employeeId、taskId、runId 关联数据，座位使用 seatKey。切换座位不改工单。列表增至 4 人仍可切换，去掉写死的 3 和实时工位下标。旧旁观入口通过独立适配器绑定第一张桌子。
-- [ ] **P03　冻结本机协议样本** · 无依赖 · `tests/fixtures/codex/`  
+- [x] **P03　冻结本机协议样本** · 无依赖 · `tests/fixtures/codex/`
   导出 `codex app-server generate-json-schema --out <临时目录>` 的非实验定义。构造握手、模型回复、命令审批、拒绝、追加过期、取消、正常结束和崩溃样本。旧 CLI 点号事件与 App Server 斜线事件必须能分别解析。样本内不得包含用户实际聊天或目录。
 
 ## M1 · 第一个真实工位　4–6 日
 
-- [ ] **P04　本机入口与工作空间登记** · P02 · `server/http/`、`server/config.ts`  
+- [x] **P04　本机入口与工作空间登记** · P02 · `server/http/`、`server/config.ts`
   从本机启动参数加载首个工作空间与可信目录。服务端核对真实路径、父子目录和仓库身份，拒绝跨空间重复登记。界面只接收 workspaceId、rootId、显示名、主目录标记和权限。真实前端与 API 同源，只绑定 127.0.0.1。短期启动凭据换取本机会话，写请求要求匹配的 Origin 与防伪令牌。拒绝外站请求、未知空间或目录、无效体积与字段。原 GET 旁观桥接不加写权限。
-- [ ] **P05　持久化命令和事件** · P02、P04 · `server/store/`、`server/domain/`  
+- [x] **P05　持久化命令和事件** · P02、P04 · `server/store/`、`server/domain/`
   从参考表结构提取带版本号的数据库迁移。每个连接打开外键。写操作先按 commandId 查询，并比对 workspaceId、命令名和请求摘要，再在事务内校验版本、写状态和事件。广播只能发生在提交之后。相同请求复用结果，不同内容同 ID 返回冲突。事务回滚不能留下已完成的界面状态。
-- [ ] **P06　只读执行适配器** · P03、P05 · `server/codex/`  
+- [x] **P06　只读执行适配器** · P03、P05 · `server/codex/`
   一个本地服务管理受控子进程。区分 RPC 响应、通知和来自服务端的请求。实现每连接握手、thread/start、turn/start、turn/steer、turn/interrupt。M1 固定只读，禁止附加写授权。先用假进程验证乱序、半行、崩溃、过期追加，再在示例项目完成一次只读查询。M1 可用 review 类型运行，不产生可验收代码。
-- [ ] **P07　派发面板和工位订阅** · P04–P06 · `src/api/`、`src/ui/`  
+- [x] **P07　派发面板和工位订阅** · P04–P06 · `src/api/`、`src/ui/`
   先取快照和游标，接一条工作空间事件流。事件去重，历史过期则重取快照。允许主动追加与停止，停止受理后等待执行终态。界面必须区分离线、待核对、权限请求和正常结束。单个运行完成不能关闭整个工作空间事件流。
-- [ ] **P08　恢复演练** · P07 · `tests/recovery/`  
+- [x] **P08　恢复演练** · P07 · `tests/recovery/`
   依次刷新网页、中止 SSE、停掉执行子进程和重启本地服务。至少一次模拟「已发请求却没拿到 turnId」。有证据才能恢复终态，无法核对时保留 unknown 和工位占用，显示人工核对入口。不得自动重发启动指令。
 
 **首个演示脚本。** 在第一张桌子输入「检查商品页，说明标题为什么被截断，不修改文件」。执行期间追加「同时考虑桌面布局」。刷新后仍能查看事件和最后回复。另起一轮验证停止按钮，检查不存在偷偷启动的第三次执行。
 
 ## M2 · 写任务与可验证交付　5–7 日
 
-- [ ] **P09　分离写工作区** · P01、P08 · `server/checkout/git.ts`  
+- [x] **P09　分离写工作区** · P01、P08 · `server/checkout/git.ts`
   按已确认的起始提交创建独立 worktree，记录未提交文件未被纳入。每次实现运行须选定本空间一个可写 rootId，服务端复核真实路径。首版本机同时只允许一个写任务，异步命令不能越过锁。写入前后比较原工作区状态。发生冲突、未知执行或未保存结果时禁止自动清理。
-- [ ] **P10　审批与权限边界** · P06、P09 · `server/domain/approvals.ts`、`src/ui/approval.ts`  
+- [x] **P10　审批与权限边界** · P06、P09 · `server/domain/approvals.ts`、`src/ui/approval.ts`
   首次写入显示工作空间、目标根目录和授权范围。线程层 sandbox 与单轮 sandboxPolicy 按对应协议结构构造。审批核对连接代次、原请求 ID、runId、范围与到期时间。支持时只允许单次决定，拒绝、超时、断线及未知请求均不提权。旧连接的请求不得在新连接上答复。
-- [ ] **P11　产生不可变版本** · P09、P10 · `server/checkout/revisions.ts`  
+- [x] **P11　产生不可变版本** · P09、P10 · `server/checkout/revisions.ts`
   基线没有补丁，不能验收。候选版记录起始提交、树摘要、来源运行和补丁。补丁含受支持的新增、修改与删除文件，拒绝越界和未知文件类型。在独立副本重建后，内容摘要必须匹配。下载接口按产物 ID 校验权限、类型、真实路径和内容。
-- [ ] **P12　运行独立验证** · P01、P11 · `server/checkout/verify.ts`  
+- [x] **P12　运行独立验证** · P01、P11 · `server/checkout/verify.ts`
   预览进程与控制台分开，固定测试配置和超时，禁止继承模型凭据。按候选版启动验证，每轮有独立 runId。断言失败记 failed，环境故障记 error。测试执行器正常交回一份失败报告时，运行本身可为 completed。两项含义要分开。
-- [ ] **P13　交付报告和验收事务** · P05、P12 · `server/domain/accept.ts`、`src/ui/report.ts`  
+- [x] **P13　交付报告和验收事务** · P05、P12 · `server/domain/accept.ts`、`src/ui/report.ts`
   对比基线和候选截图，展示变更列表。服务端按工单绑定的验收清单检查最新一轮验证、同版本产物、权限及文件摘要。示例要求 desktop、mobile 和截图，加补丁。退回重建运行，旧证据保留。重复验收、旧页验收、缺图、错图、改过的文件都要有测试。
 
 ## M3 · 员工协作与玩法　5–7 日
 
-- [ ] **P14　三工位调度** · P13 · `server/domain/scheduler.ts`  
+- [x] **P14　三工位调度** · P13 · `server/domain/scheduler.ts`
   小屿负责实现，阿青运行验证脚本，小麦从证据生成交付说明。每个工位至多占用一个运行，排队不会重复开始。一次失败最多自动生成一张返工草稿，下一次真实模型调用须在明确预算内由人确认。
-- [ ] **P15　让失败用例变成虫子** · P12、P14 · `src/scene/bugs.ts`  
+- [x] **P15　让失败用例变成虫子** · P12、P14 · `src/scene/bugs.ts`
   缺陷键使用工作空间、任务、套件、用例和环境，另存失败版本。重复推送不重复生成，延迟到达的旧成功不能清除新失败。点击只打开证据，按确认才派单。加入无动画列表入口。
-- [ ] **P16　员工反馈与快捷操作** · P07、P10、P14 · 现有 `src/people.js`、`src/studio.js`  
+- [x] **P16　员工反馈与快捷操作** · P07、P10、P14 · 现有 `src/people.js`、`src/studio.js`
   增加举手、递交、审批过期反馈。屏幕展示当前版本缩略图，面板异步加载大图。点击咖啡或玩具只播放动作，频繁操作不产生派单或审批请求。用网络记录验证。
-- [ ] **P17　全流程联调** · P13–P16 · `tests/journey/`  
+- [x] **P17　全流程联调** · P13–P16 · `tests/journey/`
   先用可控的第一版错误补丁和第二版正确补丁跑完整剧情。再在可信样例上运行一次真实任务。若模型首次直接修好，按真实结果验收，不向用户伪造故障。复现失败和返工的测试使用固定样本。
 
 ## M4 · 交付准备　4–6 日
 
-- [ ] **P18　总览和巡视** · P16 · `src/scene/camera.ts`、`src/scene/layout.ts`  
+- [x] **P18　总览和巡视** · P16 · `src/scene/camera.ts`、`src/scene/layout.ts`
   拆分屋顶、梁和近墙。正交总览、第一人称、工位特写共用选中状态，退出恢复原位。限制近距离拾取和穿墙。列表模式保留快捷入口。
-- [ ] **P19　性能和无障碍** · P18 · `tests/browser/`  
+- [x] **P19　性能和无障碍** · P18 · `tests/browser/`
   在目标 Mac 做 60 秒巡场测量，记录帧间隔与事件延迟。验证缩放、键盘输入不触发走动、减少动态效果、360 像素宽、无 WebGL 和图像加载失败。门槛见方案末页。
-- [ ] **P20　发布与回退** · P17、P19 · `tests/release/`、`README.md`  
+- [x] **P20　发布与回退** · P17、P19 · `tests/release/`、`README.md`
   数据迁移前备份并验证回退。模拟磁盘写入失败、服务重启、补丁丢失和过期审批。停止时核对未结束运行，保留交付文件。提供本机启动、只读旁观、离线演示、费用说明和数据清理指引。未过关时继续交付旧演示版。
 
 ## M5 · 多间办公室管理　2–4 日
 
-- [ ] **P21　创建办公室与登记目录** · P04、P09、P20 · `packages/shared/workspaces.ts`、`server/http/workspaces.ts`  
+- [x] **P21　创建办公室与登记目录** · P04、P09、P20 · `packages/shared/workspaces.ts`、`server/http/workspaces.ts`
   用 `GET /api/workspaces` 列出可见空间，`POST /api/workspaces` 创建空间。只允许选择本机已授权的目录 ID，默认只读，最多设置一个主目录。由模板新建员工时生成独立 ID，排除会话、记忆和目录授权。验证两个空间可各有一名小屿和一张 01 号桌。
-- [ ] **P22　按窗口切换办公室** · P07、P16、P21 · `src/ui/workspaces.ts`、`tests/browser/workspaces.spec.ts`  
+- [x] **P22　按窗口切换办公室** · P07、P16、P21 · `src/ui/workspaces.ts`、`tests/browser/workspaces.spec.ts`
   切换时关闭旧 SSE 订阅、取消请求、清空屏幕与审批弹窗，再取目标空间快照。按 workspaceId 和订阅代次拒绝迟到的响应。两个窗口分别打开商城和记账，切换其中一个不影响另一窗口或后台运行。跨空间派单、查看产物、审批、复用命令 ID 均须拒绝。
-- [ ] **P23　暂停、归档与恢复** · P08、P14、P22 · `server/domain/workspaces.ts`、`tests/recovery/workspaces.test.ts`  
+- [x] **P23　暂停、归档与恢复** · P08、P14、P22 · `server/domain/workspaces.ts`、`tests/recovery/workspaces.test.ts`
   `PATCH /api/workspaces/:workspaceId` 切换状态。暂停后禁止入队和启动，允许正在执行的任务收尾。归档前清空或取消排队，等待执行结束并核对未知状态。恢复到暂停状态，确认后再继续调度。验证员工 ID、工单和历史证据完整，副本清理独立执行。
 
 ## 后续迭代的进入条件
