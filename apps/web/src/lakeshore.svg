@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 110" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#fffefb" stop-opacity="0"/>
+      <stop offset="1" stop-color="#faedd4"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#d5e8e2"/><stop offset="1" stop-color="#eef5eb"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-3.1 9.8 1.4-.7-3.5 8.4 2.7-1.4-4.6 9.6 3.2-1.6-5.3 10.2L0 33l9 1.2-5-10.1 3.2 1.4-4.6-9.4 2.5 1.5L1.6 9l1.5.7z"/>
+    <g id="copse">
+      <use href="#pine" transform="translate(0 6) scale(.8)"/>
+      <use href="#pine" transform="translate(8 14) scale(.6)"/>
+      <use href="#pine" x="17"/>
+      <use href="#pine" transform="translate(25 8) scale(.77)"/>
+      <use href="#pine" transform="translate(33 15) scale(.57)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h420v74H0z"/>
+  <circle cx="291" cy="48" r="17" fill="#fad59b"/>
+  <path fill="#e2eee7" d="M0 44q32-9 51-5t35 13q21 11 33 4l45-21q7-3 12-1l17 7q7 4 14 2l18-5 36 15q12 5 26 2l63-13 70-22v70H0z"/>
+  <path fill="#cedfd9" d="M0 26q21 4 51 21l58 19q16 5 37 0l52-13q9-2 16 1l27 8q18 5 25 1l37-10q26-9 33-9l28-9q25-9 56-9v55H0z"/>
+  <path fill="#abcfc2" d="M0 39q13-1 29 7l43 15q56-4 122 15l73 1q32-8 51-16t50-8l52-20v52H0z"/>
+  <path fill="url(#lake)" d="M0 74h420v36H0z"/>
+  <g stroke="#fffaf0" stroke-linecap="round">
+    <path stroke-width="1.7" d="M174 78h51m12 0h15m18 0h38m-53 4h40m-17 5h23m-43 5h27m-64 4h20m-62-6h18m-89 11h55m-90-7h17m68-11h8m-36 12h7"/>
+    <path d="M284 99h39m-140 4h47m44 0h6m-128-3h3m83-9h10m-18-7h14m25 5h16"/>
+  </g>
+  <g stroke="#759c8a" stroke-width="1.6" stroke-linecap="round">
+    <path d="M110 25q5 0 7 4 1-5 6-7m6-4q3 0 5 2 1-3 4-4m-45 5q3 0 4 2 1-3 4-3"/>
+  </g>
+  <g fill="#87b3a2">
+    <use href="#copse" transform="translate(20 43)"/>
+    <use href="#copse" transform="translate(55 52) scale(.8)"/>
+    <use href="#copse" transform="translate(82 60) scale(.48)"/>
+    <use href="#copse" transform="translate(101 66) scale(.28)"/>
+    <path d="M0 66q52 4 99 8l51 6-35 3-115 9z"/>
+    <use href="#copse" transform="translate(346 53) scale(.85)"/>
+    <use href="#copse" transform="translate(326 63) scale(.6)"/>
+    <use href="#copse" transform="translate(371 40) scale(1.25)"/>
+    <path d="M420 59q-41 13-82 21l-34 5 116 6z"/>
+  </g>
+  <g transform="translate(195 72)">
+    <path d="M0 13h15l-3 3H4z" fill="#698e80"/>
+    <path d="M7-3V12H0z" fill="#e6a375"/>
+    <path d="M9 1v11h6z" fill="#fffefb"/>
+  </g>
+  <g fill="#608e7d">
+    <use href="#copse" transform="translate(-8 24) scale(1.85)"/>
+    <use href="#copse" transform="translate(38 57) scale(.95)"/>
+    <path d="M0 79q42 0 61 8l40 6-101 5z"/>
+    <use href="#copse" transform="translate(358 55) scale(1.18)"/>
+    <use href="#copse" transform="translate(390 20) scale(2)"/>
+    <path d="M420 75q-19 2-46 14l-48 7 94-1z"/>
+  </g>
+  <g fill="#3b7061">
+    <use href="#pine" transform="translate(0 40) scale(2)"/>
+    <use href="#pine" transform="translate(23 67) scale(1.1)"/>
+    <path d="M0 90q28 11 48 12l49 8H0z"/>
+    <use href="#pine" transform="translate(416 51) scale(1.66)"/>
+    <use href="#pine" transform="translate(395 74) scale(.86)"/>
+    <path d="M420 92l-66 14-36 4h102z"/>
+  </g>
+</svg>

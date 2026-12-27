@@ -23,4 +23,6 @@ export interface OfficeSceneProps {
   reducedMotion: boolean
   paused: boolean
   muted?: boolean
+  zoomControl?: { current: ((action: 'in' | 'out' | 'fit') => void) | null }
+  onZoom?: (percent: number) => void
 }

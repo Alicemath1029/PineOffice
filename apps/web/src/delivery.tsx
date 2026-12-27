@@ -41,27 +41,21 @@ function Patch({ item, s }: { s: Snapshot; item: Evidence }) {
   const [text, set] = useState('')
   const url = fileUrl(s.workspace.id, item.id)
   return (
-    <>
-      <details
-        onToggle={(e) => {
-          if (e.currentTarget.open && !text)
-            void fetch(url, { cache: 'no-store' })
-              .then(async (r) => {
-                if (!r.ok) throw new Error()
-                const result = await r.text()
-                set(result.slice(0, 96000) + (result.length > 96000 ? '\n… 请下载查看完整补丁。' : ''))
-              })
-              .catch(() => set('补丁不可用，请检查文件。'))
-        }}
-      >
-        <summary>查看补丁内容</summary>
-        <pre className="diff">{text || '正在读取…'}</pre>
-      </details>
-      <a className="link" href={url} download>
-        <DownloadSimpleIcon />
-        下载补丁
-      </a>
-    </>
+    <details
+      onToggle={(e) => {
+        if (e.currentTarget.open && !text)
+          void fetch(url, { cache: 'no-store' })
+            .then(async (r) => {
+              if (!r.ok) throw new Error()
+              const result = await r.text()
+              set(result.slice(0, 96000) + (result.length > 96000 ? '\n… 请下载查看完整补丁。' : ''))
+            })
+            .catch(() => set('补丁不可用，请检查文件。'))
+      }}
+    >
+      <summary>查看补丁内容</summary>
+      <pre className="diff">{text || '正在读取…'}</pre>
+    </details>
   )
 }
 export function Delivery({
@@ -174,11 +168,21 @@ export function Delivery({
         </details>
       )}
       {patch && <Patch key={patch.id} item={patch} s={s} />}
-      {report && (
-        <a className="link" href={fileUrl(s.workspace.id, report.id)} download>
-          <FileTextIcon />
-          下载验证报告
-        </a>
+      {(report || patch) && (
+        <div className="downloads">
+          {patch && (
+            <a className="link" href={fileUrl(s.workspace.id, patch.id)} download>
+              <DownloadSimpleIcon />
+              下载补丁
+            </a>
+          )}
+          {report && (
+            <a className="link" href={fileUrl(s.workspace.id, report.id)} download>
+              <FileTextIcon />
+              下载验证报告
+            </a>
+          )}
+        </div>
       )}
     </section>
   )

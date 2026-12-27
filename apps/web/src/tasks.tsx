@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightIcon, ArrowClockwiseIcon, CheckIcon, PauseCircleIcon } from '@phosphor-icons/react'
-import { runLabel } from '../../../packages/shared/index.js'
+import { caseLabel, runLabel } from '../../../packages/shared/index.js'
 import { client, useAction, useStudio } from './client.js'
-import { Warning, Badge, Modal, prettyTime, Timeline, forTask, latestChecks, live } from './ui.js'
+import { Avatar, Warning, Badge, Modal, prettyTime, Timeline, forTask, latestChecks, live } from './ui.js'
 
 import { Dispatch, type TaskProps } from './dispatch.js'
 import { Running } from './running.js'
@@ -40,6 +40,12 @@ export function TaskDialog(props: TaskProps) {
   const delivery = s.revisions.some((v) => v.taskId === t.id)
   const showDispatch = dispatch && actions && !archived
   const latest = runs[0]
+  const reporter = latest && s.employees.find((p) => p.id === latest.employeeId)
+  const report =
+    latest?.mode === 'report' &&
+    latest.status === 'completed' &&
+    latest.revisionId === t.currentRevisionId &&
+    checks.length > 0
   const submit = () =>
     act(async () => {
       await client.command('/tasks/' + t.id + '/decision', {
@@ -56,11 +62,16 @@ export function TaskDialog(props: TaskProps) {
     <Modal close={close} wide={delivery && !showDispatch} title={showDispatch ? '派发工单' : '工单详情'}>
       <div className={'pad task-body ' + (delivery && !showDispatch ? 'split' : '')}>
         <div className="stack">
-          <div className="row">
+          <div className="row task-meta">
             <Badge s={s} task={t} />
             <span className="sub">
               {s.workspace.name} · {s.employees.find((p) => p.id === t.employeeId)?.name}
             </span>
+            {showDispatch && (
+              <button type="button" className="link" onClick={() => setDispatch(false)}>
+                工单详情 <ArrowRightIcon />
+              </button>
+            )}
           </div>
           <h2>{t.title}</h2>
           {t.details && <p className="description">{t.details}</p>}
@@ -70,7 +81,6 @@ export function TaskDialog(props: TaskProps) {
             <Dispatch
               key={t.version}
               {...props}
-              back={() => setDispatch(false)}
               sent={() => {
                 setOlder('')
                 setDispatch(false)
@@ -84,16 +94,29 @@ export function TaskDialog(props: TaskProps) {
                 ) : (
                   <Running key={running.id} s={s} r={running} />
                 )
+              ) : report && reporter ? (
+                <div className={'result report-summary' + (pass ? '' : ' attention')}>
+                  <strong className="row">
+                    <Avatar p={reporter} size={30} />
+                    {reporter.name}的交付说明
+                  </strong>
+                  <p>{latest.result.split('\n', 1)[0]}</p>
+                  {checks.map((c) => (
+                    <div className="report-item" key={c.caseId}>
+                      <div className="row">
+                        <strong>{caseLabel[c.caseId] ?? c.caseId}</strong>
+                        <span className={c.status === 'passed' ? 'success' : 'issue-text'}>
+                          {{ passed: '通过', failed: '未通过', error: '环境异常' }[c.status]}
+                        </span>
+                      </div>
+                      <p>{c.summary.replace(/^\d+ × \d+ · /, '')}</p>
+                    </div>
+                  ))}
+                </div>
               ) : (
                 latest && (
                   <div className="result">
-                    <strong>
-                      {latest.mode === 'report'
-                        ? '小麦的交付说明'
-                        : latest.mode === 'read'
-                          ? '只读分析'
-                          : runLabel[latest.status]}
-                    </strong>
+                    <strong>{latest.mode === 'read' ? '只读分析' : runLabel[latest.status]}</strong>
                     <p>{latest.result}</p>
                   </div>
                 )

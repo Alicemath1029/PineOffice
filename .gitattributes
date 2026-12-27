@@ -1,0 +1,2 @@
+# The checksum list describes both finished archives and lives beside them.
+/output/SHA256SUMS.txt export-ignore

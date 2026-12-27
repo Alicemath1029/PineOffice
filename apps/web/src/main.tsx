@@ -8,7 +8,10 @@ import {
   ArrowsOutSimpleIcon,
   ArrowsInSimpleIcon,
   ArrowLeftIcon,
-  ElevatorIcon,
+  BuildingsIcon,
+  StorefrontIcon,
+  MinusIcon,
+  ClockIcon,
   SpeakerHighIcon,
   SpeakerSlashIcon,
   GearSixIcon,
@@ -21,8 +24,6 @@ import {
   CaretRightIcon,
   BugBeetleIcon,
   FootprintsIcon,
-  CoffeeIcon,
-  HammerIcon,
   UserPlusIcon,
   GridFourIcon,
   GitBranchIcon,
@@ -88,6 +89,19 @@ function Status({ person }: { person: ScenePerson }) {
     </span>
   )
 }
+function TaskTime({ updated }: { updated: number }) {
+  const date = new Date(updated)
+  const today = new Date().toDateString() === date.toDateString()
+  const stamp = today
+    ? prettyTime(updated)
+    : date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
+  return (
+    <time className="task-time" dateTime={date.toISOString()} title={date.toLocaleString('zh-CN')}>
+      <ClockIcon />
+      {stamp}
+    </time>
+  )
+}
 function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => void }) {
   const employee = s.employees.find((p) => p.id === t.employeeId)!
   return (
@@ -95,12 +109,13 @@ function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => v
       <span className="row">
         <Badge task={t} s={s} />
         <span className="grow" />
-        <span className="sub">{prettyTime(t.updatedAt)}</span>
+        <TaskTime updated={t.updatedAt} />
       </span>
       <strong>{t.title}</strong>
+      {t.details && <span className="task-excerpt">{t.details}</span>}
       <span className="row">
-        <Avatar p={employee} size={23} />
-        <span className="sub grow">
+        <Avatar p={employee} size={25} />
+        <span className="task-assignee grow">
           {employee.name} · {employee.role}
         </span>
         <span className="next">
@@ -133,6 +148,10 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const [reaction, effect] = useState<OfficeSceneProps['reaction']>()
   const [toast, notify] = useState(''),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const zoom = useRef<((action: 'in' | 'out' | 'fit') => void) | null>(null)
+  const scaleLabel = useRef<HTMLButtonElement>(null)
+  const zoomIn = useRef<HTMLButtonElement>(null)
+  const zoomOut = useRef<HTMLButtonElement>(null)
   const before = useRef<View>('overview')
   const people = useMemo(() => peopleFor(s), [s])
   const bugs = useMemo(() => unresolvedBugs(s), [s])
@@ -253,7 +272,11 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         <Logo />
         <i className="divider" />
         <button className="switch" onClick={() => show('list')} title="切换办公室">
-          <ElevatorIcon />
+          {s.roots.some((r) => r.sample) ? (
+            <StorefrontIcon weight="duotone" />
+          ) : (
+            <BuildingsIcon weight="duotone" />
+          )}
           <strong>{w.name}</strong>
           <CaretDownIcon weight="bold" />
         </button>
@@ -268,6 +291,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           <i />
           {online ? '本地已连接' : '重连中'}
         </span>
+        <i className="divider desktop" />
         <button
           className="icon desktop"
           aria-label={mute ? '开启音效' : '关闭音效'}
@@ -284,7 +308,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         </button>
         <button className="icon" title="待处理" aria-label="待处理" onClick={() => show('alerts')}>
           <BellIcon />
-          {alerts.length + extraPending.length > 0 && <i className="bell-dot" />}
+          {alerts.length + extraPending.length + bugs.length > 0 && <i className="bell-dot" />}
         </button>
         <button className="icon" title="办公室设置" aria-label="办公室设置" onClick={() => show('manage')}>
           <GearSixIcon />
@@ -345,6 +369,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 paused={!!layer}
                 reducedMotion={reduced}
                 muted={mute}
+                zoomControl={zoom}
+                onZoom={(percent) => {
+                  const label = scaleLabel.current
+                  if (!label) return
+                  label.textContent = percent + '%'
+                  label.parentElement?.setAttribute('data-zoomed', String(percent > 100))
+                  if (zoomOut.current) zoomOut.current.disabled = percent <= 100
+                  if (zoomIn.current) zoomIn.current.disabled = percent >= 260
+                }}
               />
               {people.map((p) => (
                 <button
@@ -356,7 +389,11 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 >
                   <i />
                   <strong>{p.name}</strong>
-                  <em>{p.role.replace('工程师', '').replace('专员', '')}</em>
+                  <em>
+                    {p.status === 'idle'
+                      ? p.role.replace('工程师', '').replace('专员', '')
+                      : staffLabels[p.status]}
+                  </em>
                 </button>
               ))}
             </Suspense>
@@ -390,7 +427,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                         setView('walk')
                       }}
                     >
-                      <FootprintsIcon weight="fill" />
+                      <FootprintsIcon weight="duotone" />
                       巡视
                     </button>
                   </>
@@ -403,14 +440,42 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                     setView('overview')
                   }}
                 >
-                  <UsersIcon weight="fill" />
+                  <UsersIcon weight="duotone" />
                   列表
                 </button>
               </div>
             )}
             <span className="grow" />
+            {!inList && activeView === 'overview' && (
+              <div className="float-group zoom-tools" role="group" aria-label="场景缩放">
+                <button
+                  ref={zoomOut}
+                  title="缩小"
+                  aria-label="缩小场景"
+                  onClick={() => zoom.current?.('out')}
+                >
+                  <MinusIcon weight="bold" />
+                </button>
+                <button
+                  ref={scaleLabel}
+                  title="还原视角"
+                  aria-label="还原视角"
+                  onClick={() => zoom.current?.('fit')}
+                >
+                  100%
+                </button>
+                <button
+                  ref={zoomIn}
+                  title="放大"
+                  aria-label="放大场景"
+                  onClick={() => zoom.current?.('in')}
+                >
+                  <PlusIcon weight="bold" />
+                </button>
+              </div>
+            )}
             <button
-              className="floating"
+              className="floating expand-control"
               title={expanded ? '收起场景' : '展开场景'}
               aria-label={expanded ? '收起场景' : '展开场景'}
               onClick={() => expand(!expanded)}
@@ -440,19 +505,25 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                       {staffTask(current) ? '查看工单' : '安排任务'}
                     </button>
                   )}
-                  <div className="float-group toys">
-                    <button aria-label="送咖啡" title="送咖啡" onClick={() => react('coffee')}>
-                      <CoffeeIcon weight="duotone" />
-                      <span>咖啡</span>
-                    </button>
-                    <button aria-label="捕虫网" title="捕虫网" onClick={() => react('net')}>
-                      <BugBeetleIcon weight="duotone" />
-                      <span>捕虫网</span>
-                    </button>
-                    <button aria-label="玩具锤" title="玩具锤" onClick={() => react('hammer')}>
-                      <HammerIcon weight="duotone" />
-                      <span>玩具锤</span>
-                    </button>
+                  <div className="float-group toys" role="group" aria-label="互动道具">
+                    {(
+                      [
+                        ['coffee', '送咖啡'],
+                        ['net', '捕虫网'],
+                        ['hammer', '玩具锤'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <button key={key} aria-label={label} title={label} onClick={() => react(key)}>
+                        <img
+                          draggable="false"
+                          alt=""
+                          width="34"
+                          height="34"
+                          src={'/portraits/' + key + '.png'}
+                        />
+                        <span>{label}</span>
+                      </button>
+                    ))}
                   </div>
                 </>
               )}
@@ -469,9 +540,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             <div className="aside-title">
               <h1>工作台</h1>
               <span className="grow" />
-              <button className="primary" onClick={create} disabled={!online || archived}>
+              <button
+                className="primary"
+                onClick={create}
+                aria-keyshortcuts="N"
+                title="新建工单 (N)"
+                disabled={!online || archived}
+              >
                 <PlusIcon weight="bold" />
-                新建工单
+                新建工单 <kbd aria-hidden="true">N</kbd>
               </button>
             </div>
             <div className="tabs">
@@ -511,7 +588,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                           onClick={() => (p === current ? exit() : focus(p.id))}
                           aria-pressed={current === p}
                         >
-                          <Avatar p={p} size={46} />
+                          <Avatar p={p} size={48} />
                           <span className="grow">
                             <strong>{p.name}</strong>
                             <small>{p.role}</small>
@@ -543,7 +620,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                       <CaretRightIcon />
                     </button>
                   )}
-                  <div className="row group-title">
+                  <div className="row group-title todo-heading">
                     <h3>
                       待办工单 <small>{active.length}</small>
                     </h3>
@@ -562,6 +639,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                       暂无待办工单
                     </Empty>
                   )}
+                  <div className="lakeshore" aria-hidden="true" />
                 </>
               )}
               {tab === 'tasks' && (
@@ -587,16 +665,18 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               )}
             </div>
             <button className="aside-footer" onClick={() => show('manage')}>
-              <GitBranchIcon />
+              <GitBranchIcon weight="duotone" />
               <span>{s.roots.length === 1 ? s.roots[0].name : s.roots.length + ' 个仓库'}</span>
               <span className="grow" />
-              <span>
+              <span className="repo-state">
                 {s.roots.length === 1
-                  ? s.roots[0].sample
-                    ? '内置样例'
-                    : s.roots[0].accessMode === 'write'
-                      ? '可写副本'
-                      : '只读'
+                  ? !s.roots[0].available
+                    ? '未连接'
+                    : s.roots[0].sample
+                      ? '内置样例'
+                      : s.roots[0].accessMode === 'write'
+                        ? '可写副本'
+                        : '只读'
                   : '管理仓库'}
               </span>
               <CaretRightIcon />

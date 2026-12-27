@@ -5,6 +5,14 @@ import {
   BugBeetleIcon,
   CheckCircleIcon,
   ClockIcon,
+  PencilSimpleLineIcon,
+  NotebookIcon,
+  ClipboardTextIcon,
+  GearSixIcon,
+  QuestionIcon,
+  BellIcon,
+  BuildingsIcon,
+  UserPlusIcon,
   ArrowUpRightIcon,
 } from '@phosphor-icons/react'
 import {
@@ -89,13 +97,29 @@ export function Warning({ text }: { text?: string }) {
 }
 export function Badge({ task, s }: { task: Task; s: Snapshot }) {
   const issue = hasDefect(s, task) && task.status === 'in_review'
-  const Icon = issue ? BugBeetleIcon : task.status === 'accepted' ? CheckCircleIcon : ClockIcon
+  const Icon = issue
+    ? BugBeetleIcon
+    : task.status === 'accepted'
+      ? CheckCircleIcon
+      : task.status === 'draft'
+        ? PencilSimpleLineIcon
+        : ClockIcon
   return (
     <span className={'badge ' + (issue ? 'problem' : task.status)}>
       <Icon size={14} />
       {issue ? '发现问题' : statusLabel[task.status]}
     </span>
   )
+}
+const dialogIcons: Record<string, typeof ClipboardTextIcon> = {
+  项目记忆: NotebookIcon,
+  办公室设置: GearSixIcon,
+  操作帮助: QuestionIcon,
+  待处理: BellIcon,
+  归档办公室: BuildingsIcon,
+  切换办公室: BuildingsIcon,
+  新建办公室: BuildingsIcon,
+  添加员工: UserPlusIcon,
 }
 export function Modal({
   title,
@@ -108,6 +132,7 @@ export function Modal({
   close: () => void
   wide?: boolean
 }) {
+  const Icon = dialogIcons[title] ?? ClipboardTextIcon
   const ref = useRef<HTMLDialogElement>(null),
     label = useId()
   useEffect(() => {
@@ -134,7 +159,10 @@ export function Modal({
     >
       <section className="sheet">
         <div className="sheet-title">
-          <h2 id={label}>{title}</h2>
+          <h2 id={label}>
+            <Icon weight="duotone" />
+            {title}
+          </h2>
           <button type="button" className="icon" aria-label="关闭" onClick={close}>
             <XIcon />
           </button>

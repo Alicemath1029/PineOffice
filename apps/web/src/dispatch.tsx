@@ -1,11 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  PaperPlaneTiltIcon,
-  GitBranchIcon,
-  BugBeetleIcon,
-} from '@phosphor-icons/react'
+import { ArrowRightIcon, PaperPlaneTiltIcon, GitBranchIcon, BugBeetleIcon } from '@phosphor-icons/react'
 import {
   type Snapshot,
   type Lobby,
@@ -114,7 +108,7 @@ export function NewTask({
   )
 }
 type Target = { id: string; base: string; dirty: boolean; message?: string }
-export function Dispatch({ s, t, lobby, back, sent }: TaskProps & { back?: () => void; sent: () => void }) {
+export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }) {
   const prev = s.revisions.find((v) => v.id === t.currentRevisionId)
   const source = s.runs.find((r) => r.id === prev?.sourceRunId)
   const practice = t.title === sampleTitle || source?.mode === 'sample'
@@ -186,12 +180,6 @@ export function Dispatch({ s, t, lobby, back, sent }: TaskProps & { back?: () =>
         })
       }}
     >
-      {back && (
-        <button type="button" className="link" onClick={back}>
-          <ArrowLeftIcon />
-          工单详情
-        </button>
-      )}
       <TeamPick
         s={s}
         id={person}

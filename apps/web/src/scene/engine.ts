@@ -158,6 +158,16 @@ export function engine(
     lens.resize(width, height)
     invalidate()
   }
+  const zoomControl = initial.zoomControl
+  let lastZoom = 0
+  const adjust = (action: 'in' | 'out' | 'fit') => {
+    if (settings.paused || settings.view !== 'overview' || disposed || failed) return
+    const value = lens.ortho.zoom
+    const next = action === 'fit' ? 1 : value + (action === 'in' ? 0.2 : -0.2)
+    lens.zoom(next / value)
+    invalidate()
+  }
+  if (zoomControl) zoomControl.current = adjust
   const input = controls(canvas, joystick, {
     settings: () => settings,
     lens,
@@ -216,6 +226,11 @@ export function engine(
           ? lens.desk(plan.seats[chosen], (approach / 0.31) ** 3)
           : lens.firstPerson()
       roof.visible = nearWall.visible = !wide
+      const percent = wide ? Math.round(lens.ortho.zoom * 100) : 0
+      if (lastZoom !== percent) {
+        if (wide) settings.onZoom?.(percent)
+        lastZoom = percent
+      }
       if (desk) overlay.hide()
       else
         stations.forEach(({ seat }, i) => {
@@ -281,6 +296,7 @@ export function engine(
     refresh,
     dispose() {
       disposed = true
+      if (zoomControl?.current === adjust) zoomControl.current = null
       overlay.hide()
       if (raf) cancelAnimationFrame(raf)
       input.dispose()

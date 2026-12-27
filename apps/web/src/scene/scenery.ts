@@ -52,107 +52,201 @@ export function plant(
   }
 }
 
+function gradient(g: CanvasRenderingContext2D, top: number, bottom: number, ...colors: string[]) {
+  const paint = g.createLinearGradient(0, top, 0, bottom)
+  colors.forEach((color, i) => paint.addColorStop(i / (colors.length - 1), color))
+  return paint
+}
+
+// A single illustrated panorama. Render the reflected shore and the small wavelets
+// into the texture once, so even close to the glass there is no extra render pass.
 function landscape() {
   return canvas(1920, 560, (g, w, h) => {
     const rand = generator(619)
-    const grad = g.createLinearGradient(0, 0, 0, h)
-    grad.addColorStop(0, '#69adc7')
-    grad.addColorStop(0.48, '#c6e5df')
-    grad.addColorStop(0.75, '#fff0bd')
-    g.fillStyle = grad
-    g.fillRect(0, 0, w, h)
-    const x0 = w * 0.354,
-      y0 = h * 0.468
-    const halo = g.createRadialGradient(x0, y0, 10, x0, y0, 390)
-    halo.addColorStop(0, '#fff9d9ed')
-    halo.addColorStop(1, '#fff7b000')
+    const boatX = 722,
+      sunX = 680,
+      sunY = 261,
+      shore = 397
+    const fill = (paint: string | CanvasGradient, path: string) => {
+      g.fillStyle = paint
+      g.fill(new Path2D(path))
+    }
+    const oval = (color: string, x: number, y: number, rx: number, ry: number) => {
+      g.fillStyle = color
+      g.beginPath()
+      g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)
+      g.fill()
+    }
+    g.fillStyle = gradient(g, 0, shore, '#599bc6', '#8dccdc', '#c8e9e2', '#fff1c5')
+    g.fillRect(0, 0, w, shore)
+    const halo = g.createRadialGradient(sunX, sunY, 30, sunX, sunY, 378)
+    halo.addColorStop(0, '#fff8be')
+    halo.addColorStop(0.28, '#fff1b5b0')
+    halo.addColorStop(1, '#fffbd000')
     g.fillStyle = halo
-    g.fillRect(0, 0, w, h)
-    g.fillStyle = '#fffdd7'
-    g.beginPath()
-    g.arc(x0, y0, 49, 0, 7)
-    g.fill()
-    for (let i = 0; i < 18; i++) {
-      const x = rand() * w,
-        y = 26 + rand() * 262
-      g.fillStyle = '#ffffff44'
+    g.fillRect(0, 0, w, shore)
+
+    for (const [x, y, s] of [
+      [346, 211, 1.2],
+      [530, 288, 0.79],
+      [980, 125, 1.2],
+      [1213, 202, 0.9],
+      [1595, 213, 1.1],
+      [1677, 281, 0.86],
+    ]) {
+      g.save()
+      g.translate(x, y)
+      g.scale(s, s)
+      fill(
+        '#fffde99f',
+        'M-68 0 Q-58 -6 -40 -6 Q-28 -25 0 -17 Q25 -55 55 -22 Q78 -25 93 -12 Q127 -13 151 -6 Q57 2 -68 0',
+      )
+      fill('#fffefa75', 'M-111 11 Q-95 5 -83 7 Q-79 1 -48 5 L30 6 Q-28 12 -111 11')
+      g.restore()
+    }
+    // The distant ridges keep their cool blues. Sunlight catches only their west faces.
+    fill(
+      gradient(g, 214, 405, '#93bacc', '#dae5dc'),
+      'M0 272 Q115 223 268 301 L333 275 L362 280 L394 263 L430 270 L516 323 Q595 353 681 338 L806 289 L850 301 L954 266 L1020 278 L1152 218 L1193 238 L1212 232 L1341 286 L1392 268 L1422 272 Q1472 226 1506 217 L1546 235 L1580 227 L1730 307 L1920 247 V400 H0Z',
+    )
+    fill(
+      '#f6f3dbb0',
+      'M1039 270 L1152 218 L1109 249 L1116 248 L1095 263 L1105 248Z M1452 246 Q1472 226 1506 217 L1486 233 L1499 229 L1456 253 L1464 243Z M394 263 L430 270 L507 318 L441 287 L448 295Z',
+    )
+    fill(
+      gradient(g, 252, 399, '#72a5b4', '#b7d4cb'),
+      'M0 302 Q75 256 132 273 Q215 294 293 324 Q362 353 470 310 Q510 298 567 331 Q620 362 739 342 Q780 334 875 268 L903 270 L941 253 L969 264 L999 260 L1100 300 Q1169 323 1225 311 Q1375 276 1440 310 Q1621 355 1802 262 L1920 281 V404 H0Z',
+    )
+    fill(
+      '#d3ebde84',
+      'M739 342 Q780 334 875 268 L903 270 L941 253 L914 275 L925 274 Q876 288 837 317 L853 295 Q782 341 739 342',
+    )
+    fill(
+      gradient(g, 263, 409, '#529291', '#a4c7b7'),
+      'M0 367 Q156 331 252 289 Q334 252 415 303 Q457 333 536 346 Q609 349 694 383 Q829 335 945 362 C1072 361 1160 263 1257 279 S1425 354 1502 319 Q1698 242 1920 359 V410 H0Z',
+    )
+    for (const [x, y, s, angle] of [
+      [872, 235, 0.77, 0.12],
+      [921, 212, 1.03, -0.21],
+      [974, 223, 0.67, 0.12],
+      [1001, 208, 0.48, -0.06],
+    ]) {
+      g.save()
+      g.translate(x, y)
+      g.rotate(angle)
+      g.scale(s, s)
+      fill('#295456ba', 'M-16 -7 Q-5 -10 0 -3 Q5 -12 18 -10 Q4 -7 0 3 Q-5 -5 -16 -7')
+      g.restore()
+    }
+
+    // A thin, broken tree line on the near shore, with a village in the sheltered bay.
+    function pine(x: number, y: number, size: number, color: string) {
+      g.fillStyle = color
       g.beginPath()
-      g.ellipse(x, y, rand() * 150 + 35, rand() * 8 + 3, -0.025, 0, 7)
-      g.fill()
-      g.fillRect(x - 95, y + 7, 227, 1.3)
-    }
-    // Layered hills, the lake and bands of firs are all procedural, with no requests to a remote origin.
-    for (let i = 0; i < 3; i++) {
-      g.fillStyle = ['#9dcbd2', '#83b9ba', '#649f9b'][i]
-      g.beginPath()
-      g.moveTo(0, h)
-      for (let x = 0; x <= w; x += 8) {
-        const y =
-          294 +
-          i * 52 +
-          Math.sin(x / 146 + 1.95 * i) * 34 +
-          Math.sin(x / 80 + i * 2) * 26 +
-          Math.cos(x / 38 + i) * 6 +
-          rand() * 5 +
-          Math.exp(-(((x - x0) / 136) ** 2)) * 53
-        g.lineTo(x, y)
-      }
-      g.lineTo(w, h)
-      g.fill()
-    }
-    for (let i = 0; i < 7; i++) {
-      const x = 846 + rand() * 632,
-        y = 176 + rand() * 69,
-        s = rand() * 7 + 5
-      g.strokeStyle = '#2d615bab'
-      g.lineWidth = 2.3
-      g.beginPath()
-      g.moveTo(x - 1.32 * s, y - 0.75 * s)
-      g.quadraticCurveTo(x - 0.5 * s, y - s, x, y)
-      g.quadraticCurveTo(x + 0.5 * s, y - s, x + 1.21 * s, y - 0.75 * s)
-      g.stroke()
-    }
-    for (let i = 0; i < 9; i++) {
-      const x = 1174 + rand() * 320,
-        y = 379 + rand() * 23
-      g.fillStyle = '#d6e6bd'
-      g.fillRect(x, y, 30, 23)
-      g.fillStyle = '#af7761'
-      g.beginPath()
-      g.moveTo(x - 6, y)
-      g.lineTo(x + 15, y - 13)
-      g.lineTo(x + 36, y)
-      g.fill()
-      g.fillStyle = '#67827e'
-      g.fillRect(x + 4, y + 5, 6, 8)
-      g.fillRect(x + 16, y + 5, 7, 8)
-    }
-    g.fillStyle = '#96d3c6'
-    g.fillRect(0, 406, w, h)
-    for (let i = 0; i < 28; i++) {
-      const dx = rand() * 87 - 43
-      g.fillStyle = '#ffe5a99f'
-      g.fillRect(x0 + dx, 408 + rand() * 61, 46 + rand() * 33, 3)
-    }
-    for (let i = 0; i < 180; i++) {
-      g.fillStyle = '#ffffd965'
-      g.fillRect(rand() * w, 406 + rand() * 90, rand() * 67, 1 + rand() * 2)
-    }
-    for (let i = 0; i < 3; i++) {
-      for (let n = 0; n < 145; n++) {
-        const x = rand() * w
-        const y = 510 + i * 54 + 32 * Math.sin(x / 190 + i) + rand() * 28
-        const s = rand() * 95 + 74
-        g.fillStyle = ['#619988', '#3c806c', '#2a6659'][i]
-        for (let j = 0; j < 4; j++) {
-          const t = s * (0.087 + j * 0.038),
-            b = y + j * s * 0.14
-          g.beginPath()
-          g.moveTo(x - t, b)
-          g.lineTo(x, b - s * (0.242 + 0.018 * j))
-          g.lineTo(x + t, b)
-          g.fill()
+      for (const side of [-1, 1]) {
+        g.moveTo(x, y)
+        for (let i = 1; i <= 6; i++) {
+          const span = size * (0.078 + i * 0.026) * (0.85 + rand() * 0.33)
+          const tip = y + size * (0.129 * i + 0.05 + rand() * 0.055)
+          g.quadraticCurveTo(x + side * span * 0.62, tip - size * 0.028, x + side * span, tip)
+          g.lineTo(x + side * span * 0.37, tip - size * 0.013)
         }
+        g.lineTo(x, y + size)
+        g.closePath()
+      }
+      g.fill()
+    }
+    for (let x = -10; x < w + 12; x += 5 + rand() * 5) {
+      const rise = 19 + 13 * Math.sin(x / 93) + 6 * Math.sin(x / 33) + 13 * Math.sin(x / 174 + 0.7)
+      pine(x, shore - rise - 19 * rand(), 72, '#598e83')
+    }
+    fill('#8da978', 'M1117 399 Q1211 358 1402 381 T1610 398Z')
+    for (const [x, y, s] of [
+      [1188, 382, 0.8],
+      [1237, 375, 0.79],
+      [1272, 373, 1.07],
+      [1317, 382, 0.95],
+      [1424, 388, 1.04],
+      [1461, 387, 0.69],
+    ]) {
+      g.save()
+      g.translate(x, y)
+      g.scale(s, s)
+      fill('#ffe8b7', 'M-15 -15 L-5 -26 L6 -15 V0 H-15Z')
+      fill('#cfa87a', 'M5 -15 H20 V0 H5Z')
+      fill('#bd6243', 'M-20 -14 L-6 -28 H10 L24 -14 H4 L-6 -23 L-15 -14Z')
+      fill('#487171', 'M-9 0 V-10 H-3 V0Z M9 -10 H13 V-5 H9Z')
+      g.restore()
+    }
+    for (const x of [1156, 1207, 1214, 1289, 1343, 1390, 1448, 1499, 1509])
+      pine(x, 355 + rand() * 18, 44, '#417c6b')
+    fill('#417c6b', 'M0 394 Q195 370 375 393 Q665 398 877 393 T1343 388 T1752 383 L1920 366 V399 H0Z')
+
+    const mist = g.createRadialGradient(sunX, sunY, 48, sunX, sunY, 340)
+    mist.addColorStop(0, '#ffdf9180')
+    mist.addColorStop(1, '#fff6c300')
+    g.fillStyle = mist
+    g.fillRect(0, 0, w, shore)
+    oval('#fffee3', sunX, sunY, 48, 48)
+
+    // Flip the shore into the water in progressively fainter, displaced strips.
+    g.fillStyle = gradient(g, shore, h, '#bae4d6', '#82c8be', '#569fa1')
+    g.fillRect(0, shore, w, h - shore)
+    const reflection = canvas(w, 132, (r) => {
+      r.translate(0, 132)
+      r.scale(1, -1)
+      r.drawImage(g.canvas, 0, shore - 132, w, 132, 0, 0, w, 132)
+    })
+    for (let i = 0; i < 33; i++) {
+      g.globalAlpha = 0.48 * (1 - i / 33)
+      g.drawImage(reflection, 0, i * 4, w, 4, (rand() - 0.5) * i, shore + 2 * i, w, 2)
+    }
+    g.globalAlpha = 1
+    const glow = g.createLinearGradient(sunX - 240, 0, sunX + 240, 0)
+    glow.addColorStop(0, '#fffec500')
+    glow.addColorStop(0.5, '#fff4aeae')
+    glow.addColorStop(1, '#fffec500')
+    g.fillStyle = glow
+    g.fillRect(0, shore, w, h - shore)
+    for (let i = 0; i < 440; i++) {
+      oval(
+        i % 4 ? '#f4ffe568' : '#42868342',
+        rand() * w,
+        shore + rand() * 130,
+        3 + rand() * 24,
+        0.45 + rand() * 1.1,
+      )
+    }
+    for (let i = 0; i < 110; i++) {
+      const dy = rand() * 131
+      oval(
+        i % 2 ? '#fffdddde' : '#ffdc84bf',
+        sunX + (rand() - rand()) * (56 + dy * 0.67),
+        shore + dy,
+        3 + rand() * 17,
+        0.6 + rand() * 1.45,
+      )
+    }
+    // A tiny cutter skims the edge of the sunlight.
+    g.save()
+    g.translate(boatX, 468)
+    oval('#368a8690', -4, 3, 39, 2.6)
+    for (let i = 0; i < 12; i++) oval('#fff3cf7a', rand() * 22 - 8, i * 2.5 + 5, 11 - i * 0.6, 1)
+    fill('#8e513b', 'M-25 -6 L32 -8 L21 1 H-18Z M0 0 V-65 H2 V0Z')
+    fill('#fffbe4', 'M-2 -12 H-26 Q-21 -40 -2 -59Z')
+    fill('#ffe0a1', 'M5 -12 V-51 Q22 -33 25 -14Z')
+    fill('#d66237', 'M0 -65 V-57 L-16 -62Z')
+    fill('#fff5cd', 'M19 0 Q52 -5 97 1 Q53 -1 19 3Z')
+    g.restore()
+    for (let i = 0; i < 3; i++) {
+      for (let x = -22; x < w + 24; x += 13 + rand() * 19) {
+        const y =
+          460 +
+          36 * i +
+          21 * Math.sin(x / 142 - 0.2 + i) +
+          56 * Math.exp(-(((x - boatX) / 159) ** 2)) +
+          rand() * 36
+        pine(x, y, 110 + rand() * 77, ['#509887', '#377765', '#235e52'][i])
       }
     }
   })
@@ -181,49 +275,126 @@ function print() {
   })
 }
 
-function rug(parent: T.Object3D, w: number, d: number, z: number) {
-  const carpet = canvas(1488, Math.round((1488 * d) / w), (g, width, height) => {
-    g.fillStyle = '#6c9c8b'
+// Give both surfaces mipmaps to filter thin seams as the viewer crosses the room.
+// Bound the longest side when extra rows make a room deep.
+const texelsPerMeter = 152
+function floorSurface(
+  parent: T.Object3D,
+  w: number,
+  d: number,
+  y: number,
+  z: number,
+  paint: (g: CanvasRenderingContext2D, width: number, height: number) => void,
+) {
+  const scale = Math.min(texelsPerMeter, 2048 / Math.max(w, d))
+  const source = canvas(Math.round(w * scale), Math.round(d * scale), paint)
+  const map = new T.CanvasTexture(source)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 4
+  const lit = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshLambertMaterial({ map }))
+  lit.receiveShadow = true
+  lit.position.set(0, y, z)
+  lit.rotation.x = -Math.PI * 0.5
+  parent.add(lit)
+}
+
+function boards(parent: T.Object3D, w: number, d: number, z: number) {
+  floorSurface(parent, w, d, 0, z, (g, width, height) => {
+    const rand = generator(704)
+    const count = Math.round(w / 0.249)
+    const tones = ['#dfb284', '#daab7a', '#eabe93', '#e4b486', '#e0af81']
+    g.fillStyle = '#a96f43'
     g.fillRect(0, 0, width, height)
-    const rand = generator(643)
-    for (let i = 0; i < 3e4; i++) {
-      g.fillStyle = i % 2 ? '#17362913' : '#fff2b210'
-      g.fillRect(rand() * width, rand() * height, 2 + rand() * 2, 1 + rand() * 2)
+    for (let i = 0; i < count; i++) {
+      const x = Math.round((width * i) / count)
+      const span = Math.round((width * (i + 1)) / count) - x
+      let y = 0
+      while (y < height) {
+        const length = Math.min(
+          height - y,
+          Math.max(1, Math.round((height / d) * ((y ? 2.2 : 0.4) + rand() * 2.3))),
+        )
+        g.fillStyle = tones[Math.floor(rand() * tones.length)]
+        g.fillRect(x + 1, y + 1, span - 1, length - 1)
+        g.fillStyle = '#fff7ca6b'
+        g.fillRect(x + 1, y + 1, 1, length - 1)
+        g.fillRect(x + 1, y + 1, span - 1, 1)
+        for (let j = 0; j < 11; j++) {
+          const px = x + (0.15 + rand() * 0.7) * span
+          const start = y + length * rand() * 0.72
+          const end = start + (y + length - start) * (0.24 + rand() * 0.75)
+          g.strokeStyle = j % 3 ? '#a96f4318' : '#fff7ca23'
+          g.lineWidth = 0.6 + 0.9 * rand()
+          g.beginPath()
+          g.moveTo(px, start)
+          g.quadraticCurveTo(px + span * (rand() - 0.5) * 0.47, (start + end) / 2, px, end)
+          g.stroke()
+        }
+        y += length
+      }
     }
-    g.strokeStyle = '#376f61'
-    g.lineWidth = 11
-    g.strokeRect(8, 8, width - 16, height - 16)
-    g.strokeStyle = '#d8c69c'
-    g.lineWidth = 3
-    for (const offset of [19, 48, 53]) g.strokeRect(offset, offset, width - 2 * offset, height - 2 * offset)
+  })
+}
+
+function rug(parent: T.Object3D, w: number, d: number, z: number) {
+  floorSurface(parent, w, d, 0.019, z, (g, width, height) => {
+    const rand = generator(643)
+    g.fillStyle = gradient(g, 0, height, '#70a18f', '#6d9e8c', '#639482')
+    g.fillRect(0, 0, width, height)
+    const threads = canvas(192, 192, (tile, width, height) => {
+      for (let x = 0; x < width; x += 8) {
+        const slant = x % 16 ? 3 : -3
+        for (let y = -4; y < height + 4; y += 4) {
+          tile.strokeStyle = rand() > 0.5 ? '#16342a12' : '#fff9c310'
+          tile.lineWidth = 1 + rand()
+          tile.beginPath()
+          tile.moveTo(x, y - slant / 2)
+          tile.lineTo(x + 8, y + slant / 2)
+          tile.stroke()
+        }
+      }
+    })
+    const twill = g.createPattern(threads, 'repeat')
+    const trim = Math.min(1, width / (w * texelsPerMeter))
+    g.scale(trim, trim)
+    const span = width / trim,
+      depth = height / trim
+    const band = (inset: number, weight: number, color: string) => {
+      g.lineWidth = weight
+      g.strokeStyle = color
+      g.strokeRect(inset, inset, span - 2 * inset, depth - 2 * inset)
+    }
+    band(27, 54, '#457866')
+    band(31, 29, '#5d907d')
+    band(2, 4, '#365b4e')
+    band(15, 4, '#d8c69c')
+    band(47, 3, '#d8c69c')
+    g.setLineDash([5, 4])
+    band(7, 2, '#f1dcb594')
+    band(58, 2, '#f1dcb5')
+    g.setLineDash([])
     g.save()
-    g.translate(width / 2, height / 2)
+    g.translate(span / 2, depth / 2)
     for (let j = 0; j < 4; j++) {
-      const a = j % 2 ? height : width,
-        b = j % 2 ? width : height
-      const n = Math.floor((a - 68) / 32)
+      const a = j % 2 ? depth : span,
+        b = j % 2 ? span : depth
+      const n = 2 * Math.round((a - 62) / 64)
       for (let i = 0; i < n; i++) {
-        const x = 34 + (i * (a - 68)) / n,
-          y = 34 - b / 2
         g.save()
-        g.translate(x - a / 2, y)
+        g.translate(31 + (i * (a - 62)) / n - a / 2, 31 - b / 2)
         g.rotate(Math.PI * 0.25)
-        g.fillStyle = i % 2 ? '#ece3bb' : '#42715d'
+        g.fillStyle = i % 2 ? '#ece3bb' : '#325f50'
         g.fillRect(-5, -5, 10, 10)
         g.restore()
       }
       g.rotate(Math.PI * 0.5)
     }
     g.restore()
+    if (twill) {
+      g.fillStyle = twill
+      g.fillRect(0, 0, span, depth)
+    }
   })
-  const carpetMap = new T.CanvasTexture(carpet)
-  carpetMap.colorSpace = T.SRGBColorSpace
-  carpetMap.anisotropy = 4
-  const lit = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshLambertMaterial({ map: carpetMap }))
-  lit.receiveShadow = true
-  lit.position.set(0, 0.019, z)
-  lit.rotation.x = -Math.PI * 0.5
-  parent.add(lit)
 }
 
 export function scenery(scene: T.Scene, plan: Plan) {
@@ -236,6 +407,7 @@ export function scenery(scene: T.Scene, plan: Plan) {
   const carpetWidth = columns === 3 ? 8.11 : columns === 1 ? 4.196 : 6.27
   const carpetDepth = 3.35 * (rows - 1) + (rows === 1 ? 4.55 : 3.74)
   const carpetZ = 1.675 * (rows - 1)
+  boards(room, 2 * x, f - b, centre)
   rug(room, carpetWidth, carpetDepth, carpetZ)
   // A separate shell leaves the dollhouse open in overview mode.
   shapes(
@@ -270,38 +442,7 @@ export function scenery(scene: T.Scene, plan: Plan) {
   shapes(
     room,
     ({ box }) => {
-      const count = Math.round((2 * x) / 0.249)
-      const w = (2 * x) / count
       box(0xb88056, 0, -0.13, centre, x * 2 + 0.26, 0.24, f - b + 0.22)
-      for (let i = 0; i < count; i++) {
-        const px = -x + (i + 0.5) * w
-        let start = b
-        for (let j = 0; start < f; j++) {
-          const length = Math.min(f - start, (j ? 3 : 1) + rand() * 2.6)
-          box(
-            [0xdfb284, 0xd8aa7a, 0xeabf95, 0xe4b287][i % 4],
-            px,
-            -0.007,
-            start + length / 2,
-            w - 0.004,
-            0.014,
-            length - 0.004,
-          )
-          for (let k = 0; k < 4; k++) {
-            const dz = length * 0.09 * rand()
-            box(
-              k % 2 ? 0xd6a16f : 0xefc094,
-              px + w * (rand() - 0.5) * 0.92,
-              0.0008,
-              start + dz + (length - 2 * dz) * rand(),
-              0.003,
-              0.0009,
-              dz,
-            )
-          }
-          start += length
-        }
-      }
       for (const side of [-1, 1]) {
         box(0xfff1da, side * (x + 0.06), 2.055, centre, 0.12, 4.11, f - b)
         box(0x467766, side * (x - 0.012), 0.47, centre, 0.028, 0.94, f - b)
@@ -314,7 +455,12 @@ export function scenery(scene: T.Scene, plan: Plan) {
     },
     false,
   )
-  texture(room, landscape(), 0, 2.414, b - 0.117, 2 * x, 3.445)
+  // Crop both ends equally in narrow rooms so the sun, boat and cabins retain their proportions.
+  const { map } = texture(room, landscape(), 0, 2.414, b - 0.117, 2 * x, 3.445).material
+  if (map) {
+    map.repeat.x = Math.min(1, x / 4.72)
+    map.offset.x = (1 - map.repeat.x) / 2
+  }
   shapes(room, (s) => {
     const { box, rod, oval } = s
     box(wood, 0, 0.763, b + 0.16, 2 * x, 0.065, 0.56)
@@ -453,13 +599,17 @@ export function scenery(scene: T.Scene, plan: Plan) {
   })
   contacts(room, (spot) => {
     for (const side of [-1, 1]) {
+      spot(side * (x - 1.4), 0.831, b + 0.2, 0.49, 0.385, 0.39)
+      spot(side * (x - 1.86), 0.831, b + 0.221, 0.63, 0.4, 0.38)
       spot(side * (x - 0.55), 0.021, b + 0.68, 1.9, 1.26, 0.34)
       spot(side * (x - 0.59), 0.021, f - 0.68, 1.83, 1.51, 0.34)
       spot(side * (x - 0.051), 0.002, centre, 0.712, (f - b) * 2, 0.31)
     }
+    if (columns > 1) spot(x - 1.545, 0.002, f - 0.625, 0.9, 0.74, 0.48)
     spot(0, 0.002, b, 2 * x * 2, 0.729, 0.36)
     spot(0, 0.003, f - 0.379, 5, 2.45, 0.48)
     spot(0, 0.025, f - 1.68, 2.56, 1.38, 0.36)
+    spot(-0.49, 0.457, f - 1.66, 0.8, 0.6, 0.37)
     spot(0.47, 0.457, f - 1.68, 0.528, 0.475, 0.42)
     spot(-x + 0.38, 0.022, 0.48, 1.9, 4.51, 0.46)
     spot(x - 0.45, 0.022, 1.58, 1.85, 1.75, 0.43)
