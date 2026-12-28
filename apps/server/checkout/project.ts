@@ -14,6 +14,7 @@ import {
 import type { Store } from '../store/index.js'
 import { defaultIsolation, type IsolationPolicy } from '../../../packages/shared/isolation.js'
 import type { Result } from '../domain/evidence.js'
+import type { CheckProgress } from './verify.js'
 import { MiB, outside, realDir, freshFile } from './io.js'
 import { projectAssets, type Assets, buildInContainer } from './project-container.js'
 
@@ -255,6 +256,7 @@ export async function verifyProject(
   outputDir: string,
   config: ProjectConfig,
   isolation: IsolationPolicy = defaultIsolation(),
+  progress?: CheckProgress,
 ): Promise<Result[]> {
   const c = projectSchema.parse(config),
     names = projectRequirements(c)
@@ -269,8 +271,10 @@ export async function verifyProject(
       output = await outside(outputDir, root)
     let assets: Assets
     if (c.build || c.test || isolation.requireContainer) {
+      progress?.('container')
       const job = await buildInContainer(root, c, isolation)
       results.push(...job.results)
+      for (const item of job.results) progress?.(item.name, item.status)
       if (!c.pages.length) return results
       if (c.build && !results.some((r) => r.name === 'build' && r.status === 'passed'))
         return failure('构建未完成，无法核对页面。')
@@ -297,6 +301,7 @@ export async function verifyProject(
     for (const [index, spec] of c.pages.entries())
       for (const device of viewports) {
         const name = pageCase(index, device.name)
+        progress?.(name)
         try {
           results.push(await measure(browser, assets, output, spec, index, device, !!c.renderScripts))
         } catch {
@@ -306,6 +311,7 @@ export async function verifyProject(
             message: spec.route + ' · 浏览器检查失败，请检查超时、跳转或截图目录。',
           })
         }
+        progress?.(name, results[results.length - 1].status)
       }
     return results
   } catch {

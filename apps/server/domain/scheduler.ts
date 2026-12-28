@@ -1,4 +1,5 @@
 import { getIsolation } from './isolation.js'
+import { checkStep } from './monitor.js'
 import { bindModel } from './meter.js'
 import { contextFor, remember } from './context.js'
 import { dutyFor, staffFor } from './staff.js'
@@ -352,6 +353,21 @@ export class Scheduler {
   private progress(r: DbRun, text: string) {
     this.s.transaction(() => this.s.event(r.workspaceId, 'run.progress', text, r.taskId, r.id))
   }
+  private checks(r: DbRun) {
+    const completed = new Set<string>()
+    const observe = (name: string, status?: Result['status']) => {
+      if (completed.has(name) || this.closing || this.stopped(r)) return
+      this.s.transaction(() =>
+        this.s.event(r.workspaceId, 'monitor.check', checkStep(name, status), r.taskId, r.id),
+      )
+      if (status) completed.add(name)
+    }
+    // Early failures can return several checks together before the browser starts.
+    const finish = (results: Result[]) => {
+      for (const c of results) observe(c.name, c.status)
+    }
+    return { observe, finish }
+  }
   private async perform(r: DbRun) {
     const s = this.s,
       w = r.workspaceId,
@@ -402,11 +418,13 @@ export class Scheduler {
       const prev = s.revision(t.id, t.currentRevisionId)
       await restore(cwd, r.base, this.vault.get(w, prev.patchRef!).file, prev.treeHash)
       this.guard(r)
+      s.transaction(() => s.event(w, 'monitor.change', '已在副本中恢复上一轮补丁。', r.taskId, r.id))
     }
     let text: string
     if (r.mode === 'sample') {
       this.progress(r, r.sampleFix ? '正在应用完整换行样式。' : '正在应用第一版样式，稍后复测手机端。')
       await applySample(cwd, !!r.sampleFix)
+      s.transaction(() => s.event(w, 'monitor.change', '已在副本中更新商品页样式。', r.taskId, r.id))
       text = r.sampleFix ? '已应用样例修复。' : '已应用演练的第一版修改。'
     } else {
       ensure(
@@ -484,6 +502,13 @@ export class Scheduler {
         JSON.stringify(result.files),
       )
       this.vault.add(w, v, null, 'patch', result.patch, patch)
+      s.event(
+        w,
+        'monitor.change',
+        '已保存补丁并核对重建结果 · ' + result.files.length + ' 个文件',
+        r.taskId,
+        r.id,
+      )
       s.run('UPDATE tasks SET current_revision_id=? WHERE id=?', v, r.taskId)
       this.finish(r, 'completed', text)
       this.scheduleNext(r, 'verify', v)
@@ -518,10 +543,12 @@ export class Scheduler {
     const hash = await baselineDigest(cwd, r.base)
     const config = this.pinned(r)
     ensure(config || this.offices.root(w, r.readRootId!).sample, '找不到已确认的项目验证配置。')
+    const checks = this.checks(r)
     const results = config
-      ? await verifyProject(cwd, this.vault.folder(w, r.id), config, getIsolation(s, w))
-      : await verify(cwd, this.vault.folder(w, r.id))
+      ? await verifyProject(cwd, this.vault.folder(w, r.id), config, getIsolation(s, w), checks.observe)
+      : await verify(cwd, this.vault.folder(w, r.id), checks.observe)
     this.guard(r)
+    checks.finish(results)
     s.transaction(() => {
       s.run(
         'INSERT INTO revisions(id,task_id,base_commit,tree_hash) VALUES (?,?,?,?)',
@@ -556,8 +583,12 @@ export class Scheduler {
     const { root } = await this.offices.inspect(w, source.rootId!, false)
     const cwd = workDir(s, r)
     await checkout(root.rootPath, cwd, r.base)
+    this.guard(r)
+    const checks = this.checks(r)
+    checks.observe('rebuild')
     await restore(cwd, r.base, this.vault.get(w, v.patchRef!).file, v.treeHash)
     this.guard(r)
+    checks.observe('rebuild', 'passed')
     const config = this.pinned(source)
     const requirements = JSON.parse(s.task(w, r.taskId).acceptanceJson) as string[]
     if (!root.sample)
@@ -566,7 +597,7 @@ export class Scheduler {
         '缺少对应版本的验证配置。',
       )
     const results: Result[] = root.sample
-      ? await verify(cwd, this.vault.folder(w, r.id))
+      ? await verify(cwd, this.vault.folder(w, r.id), checks.observe)
       : [
           {
             name: 'rebuild',
@@ -577,7 +608,15 @@ export class Scheduler {
           },
         ]
     if (config) {
-      results.push(...(await verifyProject(cwd, this.vault.folder(w, r.id), config, getIsolation(s, w))))
+      results.push(
+        ...(await verifyProject(
+          cwd,
+          this.vault.folder(w, r.id),
+          config,
+          getIsolation(s, w),
+          checks.observe,
+        )),
+      )
       this.pinned(source)
       ensure(
         requirements.every((name) => results.some((c) => c.name === name)),
@@ -585,6 +624,7 @@ export class Scheduler {
       )
     }
     this.guard(r)
+    checks.finish(results)
     s.transaction(() => {
       this.vault.results(r, v.id, results)
       this.finish(

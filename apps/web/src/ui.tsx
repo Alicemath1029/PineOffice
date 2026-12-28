@@ -4,6 +4,7 @@ import { defaultAppearance } from '../../../packages/shared/staff.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   XIcon,
+  MonitorIcon,
   WarningCircleIcon,
   BugBeetleIcon,
   CheckCircleIcon,
@@ -125,6 +126,7 @@ export function Badge({ task, s }: { task: Task; s: Snapshot }) {
   )
 }
 const dialogIcons: Record<string, typeof ClipboardTextIcon> = {
+  工位屏幕: MonitorIcon,
   项目记忆: NotebookIcon,
   办公室设置: GearSixIcon,
   操作帮助: QuestionIcon,

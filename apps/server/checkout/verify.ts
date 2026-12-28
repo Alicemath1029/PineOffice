@@ -258,7 +258,12 @@ function failure(name: StorefrontResult['name'], message: string): StorefrontRes
   return { name, status: 'error', message }
 }
 
-export async function verify(cwd: string, outputDir: string): Promise<StorefrontResult[]> {
+export type CheckProgress = (name: string, status?: StorefrontResult['status']) => void
+export async function verify(
+  cwd: string,
+  outputDir: string,
+  progress?: CheckProgress,
+): Promise<StorefrontResult[]> {
   let browser: Browser | undefined, home: string | undefined
   let reason = '无法读取商品页资源或创建证据目录'
   try {
@@ -279,6 +284,7 @@ export async function verify(cwd: string, outputDir: string): Promise<Storefront
     })
     const results: StorefrontResult[] = []
     for (const spec of cases) {
+      progress?.(spec.name)
       const stop = new AbortController()
       const job = measure(browser, resources, output, spec, stop.signal)
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -295,6 +301,7 @@ export async function verify(cwd: string, outputDir: string): Promise<Storefront
       } finally {
         clearTimeout(timer)
       }
+      progress?.(spec.name, results[results.length - 1].status)
     }
     return results
   } catch {

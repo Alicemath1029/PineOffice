@@ -135,7 +135,16 @@ for (const provider of ['gemini', 'claude'] as const) {
   test(provider + ' · 仅发送脱敏快照、无工具非交互执行、用量统计及审批后写入独立副本', async (t) => {
     const f = await fixture(t)
     const untouched = await readFile(f.style, 'utf8')
-    const result = await f.start(f.options(provider, 'fixture')).result
+    const steps: unknown[] = []
+    const result = await f.start({ ...f.options(provider, 'fixture'), onActivity: (e) => steps.push(e) })
+      .result
+    assert.equal((steps[0] as { type: string }).type, 'snapshot')
+    assert.deepEqual(steps.slice(1), [
+      { type: 'cli', provider, exit: 0 },
+      { type: 'proposal', stage: 'proposed', count: 2 },
+      { type: 'proposal', stage: 'written', count: 2 },
+    ])
+    assert.doesNotMatch(JSON.stringify(steps), /style.css|fake-unit|site.ts/)
     assert.deepEqual(result, { status: 'completed', text: '完成检查' })
     assert.equal(await readFile(f.style, 'utf8'), changed)
     assert.equal(await readFile(join(f.cwd, 'nested', 'site.ts'), 'utf8'), 'export const value = 1\n')

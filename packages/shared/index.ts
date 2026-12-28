@@ -156,9 +156,15 @@ export const unfinished: readonly RunStatus[] = [
   'cancelling',
   'unknown',
 ]
+export interface MonitorStep {
+  at: number
+  kind: 'phase' | 'tool' | 'change' | 'check' | 'result'
+  text: string
+}
 export interface ScreenFrame {
   code: string
   terminal: string
+  steps?: MonitorStep[]
 }
 export interface Run {
   provider?: import('./staff.js').StaffSettings['provider'] | null

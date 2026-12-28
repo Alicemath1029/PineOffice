@@ -1,5 +1,7 @@
 # 松屿工作室 2.0.0 开发与验收清单
 
+> 新增的 360° 环绕视角和员工独立电脑已在 [2.1.0 交付核对](release.md) 中列出。
+
 2026 年 12 月 28 日 · [使用指南](../README.md) · [交付记录](release.md) · [桌面全景](../output/preview/v2/office.png) · [项目中心](../output/preview/v2/center.png) · [手机画面](../output/preview/v2/mobile.png)
 
 一间办公室对应一个项目，员工、对话、任务和记忆归属于这个项目。每个项目能关联多个仓库。沿用 TypeScript 前后端，所有外部写入按授权范围执行。

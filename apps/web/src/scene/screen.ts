@@ -35,7 +35,29 @@ function paint(source: HTMLCanvasElement, person: ScenePerson, preview?: HTMLIma
   g.textAlign = 'right'
   g.fillText(label, 765, 47)
   g.textAlign = 'left'
-  if (person.lines?.length) {
+  if (person.operation && !preview) {
+    g.fillStyle = '#f4ead4'
+    g.font = 'bold 37px "PingFang SC", sans-serif'
+    fitText(g, person.task || person.name + '的电脑', 29, 128, 742)
+    g.fillStyle = '#719b89'
+    g.fillRect(29, 155, 742, 2)
+    g.font = '27px ui-monospace,"PingFang SC",monospace'
+    const lines = person.lines?.length ? person.lines : [person.operation]
+    lines.slice(-4).forEach((line, i) => {
+      g.fillStyle = line.startsWith('+') ? '#85f4b7' : line.startsWith('-') ? '#ffbba0' : '#daeee7'
+      fitText(g, Array.from(line).slice(0, 56).join(''), 30, 203 + 43 * i, 742)
+    })
+    g.fillStyle = '#214c43'
+    g.fillRect(0, 356, 800, 60)
+    g.font = 'bold 25px "PingFang SC",sans-serif'
+    g.fillStyle = hue
+    fitText(g, person.operation, 30, 395, 514)
+    g.textAlign = 'right'
+    g.fillStyle = '#f3ebd7'
+    g.fillText('查看电脑  ↗', 767, 395)
+    return
+  }
+  if (!preview && person.lines?.length) {
     g.font = 'bold 27px ui-monospace, monospace'
     person.lines.slice(-7).forEach((line, i) => {
       g.fillStyle = line.startsWith('+') ? '#98f8b6' : line.startsWith('-') ? '#f9b9a3' : '#e1f5ec'
@@ -112,6 +134,7 @@ export function screen(group: T.Group, refresh: () => void) {
       person.seatKey,
       person.task,
       person.status,
+      person.operation,
       person.image,
       person.lines,
     ])

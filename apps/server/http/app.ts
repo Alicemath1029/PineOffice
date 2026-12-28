@@ -246,10 +246,14 @@ export async function createApp(config: Config) {
   api.get(space + '/runs/:id/monitor', async (q) => {
     const { workspaceId: w, id } = params(q),
       r = db.job(w, id!)
-    const frame = queue.control.monitors.get(r.id)
-    if (!r.revisionId || r.kind !== 'implementation') return frame
-    const revision = db.revision(r.taskId, r.revisionId)
-    if (!revision.patchRef) return frame
+    const frame = queue.control.monitors.get(db, r)
+    if (r.kind !== 'implementation') return frame
+    const revision = db.one<{ patchRef: string }>(
+      'SELECT patch_ref FROM revisions WHERE task_id=? AND source_run_id=?',
+      r.taskId,
+      r.id,
+    )
+    if (!revision?.patchRef) return frame
     return {
       ...frame,
       code: excerpt(queue.vault.get(w, revision.patchRef).bytes.subarray(0, 64_000).toString('utf8')),

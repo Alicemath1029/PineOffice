@@ -158,6 +158,7 @@ export function startIsolated(
       if (!o.prompt.trim() || o.prompt.length > 64000) throw new CliError('任务内容为空或过长。')
       const ctx = await snapshot(o, policy, signal)
       alive()
+      o.onActivity?.({ type: 'snapshot', count: ctx.files.size, skipped: ctx.omitted, isolated: true })
       dir = await mkdtemp(join(tmpdir(), 'pine-isolated-ai-'))
       const cwd = await realpath(dir)
       o.onMessage(
@@ -191,13 +192,16 @@ export function startIsolated(
       if (o.write && !plan.files.length)
         throw new CliError('模型未提出可交付的修改。' + answer(plan.summary, ctx.cwd))
       if (plan.files.length) {
+        o.onActivity?.({ type: 'proposal', stage: 'proposed', count: plan.files.length })
         const staged = await containerSnapshot(policy, ctx.files, 0, signal, plan.files)
         const checked = payload.parse(JSON.parse(staged))
         if (JSON.stringify(checked) !== JSON.stringify(plan.files))
           throw new CliError('容器试写结果与建议不符。')
         alive()
+        o.onActivity?.({ type: 'proposal', stage: 'staged', count: plan.files.length })
         await approve(ctx, plan)
         await writeApproved(ctx, plan, alive)
+        o.onActivity?.({ type: 'proposal', stage: 'written', count: plan.files.length })
       }
       return { status: 'completed', text: answer(plan.summary, ctx.cwd) }
     } catch (error) {

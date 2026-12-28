@@ -145,10 +145,12 @@ test('Claude 与 Gemini 无工具适配器使用容器筛选的快照，提议�
   for (const provider of ['claude', 'gemini'] as const) {
     await writeFile(style, before)
     let approvals = 0
+    const events: string[] = []
     const turn = startIsolated(
       {
         ...options,
         provider,
+        onActivity: (e) => events.push(e.type === 'proposal' ? e.stage : e.type),
         onApproval: async (request) => {
           approvals++
           assert.equal(request.kind, 'file')
@@ -162,6 +164,7 @@ test('Claude 与 Gemini 无工具适配器使用容器筛选的快照，提议�
     )
     const result = await turn.result
     assert.equal(result.status, 'completed', result.text)
+    assert.deepEqual(events, ['snapshot', 'cli', 'proposed', 'staged', 'written'])
     assert.equal(approvals, 1)
     assert.equal(await readFile(style, 'utf8'), content)
   }

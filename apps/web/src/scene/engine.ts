@@ -3,7 +3,7 @@ import type { OfficeSceneProps } from './types.js'
 import { layout, localToWorld } from './layout.js'
 import { Lens, walk } from './camera.js'
 import { picking, controls } from './controls.js'
-import { disposeTree } from './shapes.js'
+import { canvas as paintCanvas, disposeTree } from './shapes.js'
 import { scenery } from './scenery.js'
 import { station } from './station.js'
 import { Effects } from './props.js'
@@ -12,7 +12,25 @@ import { motion } from './motion.js'
 import { weather, period } from './weather.js'
 
 function daylight(scene: T.Scene, depth: number, decor: Room) {
-  scene.background = new T.Color(0xd2e1d6)
+  const time = period(decor)
+  // A softly lit backdrop below the model keeps open corners legible from any angle.
+  const backdrop = new T.CanvasTexture(
+    paintCanvas(256, 256, (ctx, w, h) => {
+      const palette =
+        time === 'night'
+          ? ['#5f7591', '#243447']
+          : time === 'sunset'
+            ? ['#fff3cb', '#dfad99']
+            : ['#f1f2d9', '#a7c9c0']
+      const light = ctx.createRadialGradient(w * 0.5, h * 0.46, 0, w * 0.5, h * 0.46, w * 0.76)
+      light.addColorStop(0, palette[0])
+      light.addColorStop(1, palette[1])
+      ctx.fillStyle = light
+      ctx.fillRect(0, 0, w, h)
+    }),
+  )
+  backdrop.colorSpace = T.SRGBColorSpace
+  scene.background = backdrop
   scene.fog = new T.Fog(0xf4efdb, 20, 44)
   const hemi = new T.HemisphereLight(0xfff8ef, 0xffe5d1, 1.88)
   const sun = new T.DirectionalLight(0xffecbe, 2.27)
@@ -34,7 +52,6 @@ function daylight(scene: T.Scene, depth: number, decor: Room) {
   sun.shadow.radius = 3
   const fill = new T.DirectionalLight(0xe0f5ff, 1.21)
   fill.position.set(2.5, 4.5, 6)
-  const time = period(decor)
   if (time === 'night') {
     hemi.color.set(0xaec3ff)
     hemi.groundColor.set(0xfead80)
@@ -135,12 +152,13 @@ export function engine(
   renderer.shadowMap.needsUpdate = true
   const scene = new T.Scene()
   daylight(scene, 3.35 * (plan.rows - 1), decor)
-  const precipitation = weather(scene, plan, decor)
-  const { room, nearWall, roof } = scenery(scene, plan, decor)
+  const { walls, backWall, cutaway } = scenery(scene, plan, decor)
+  const precipitation = weather(backWall, plan, decor)
   const overlay = labels(host)
   const effects = new Effects()
   const stations = initial.people.map((p, i) => station(scene, plan.seats[i], i, invalidate, p))
-  const choose = picking(stations, [room, nearWall])
+  const choose = picking(stations, walls)
+  const facing = new T.Vector3()
   let camera: T.Camera = lens.ortho
   let width = 0,
     height = 0,
@@ -191,11 +209,26 @@ export function engine(
     invalidate()
   }
   const zoomControl = initial.zoomControl
-  let lastZoom = 0
+  let lastZoom = 0,
+    lastOrbit = false
+  const allowOrbit = () => !settings.paused && settings.view === 'overview' && !disposed && !failed
+  function rotate(radians: number) {
+    if (!allowOrbit()) return
+    input.reset()
+    lens.rotate(radians)
+    invalidate()
+  }
+  function resetView() {
+    if (!allowOrbit()) return
+    input.reset()
+    lens.resetView()
+    invalidate()
+  }
   const adjust = (action: 'in' | 'out' | 'fit') => {
-    if (settings.paused || settings.view !== 'overview' || disposed || failed) return
+    if (!allowOrbit()) return
+    if (action === 'fit') return resetView()
     const value = lens.ortho.zoom
-    const next = action === 'fit' ? 1 : value + (action === 'in' ? 0.2 : -0.2)
+    const next = value + (action === 'in' ? 0.2 : -0.2)
     lens.zoom(next / value)
     invalidate()
   }
@@ -259,7 +292,15 @@ export function engine(
         : desk
           ? lens.desk(plan.seats[chosen], (approach / 0.31) ** 3)
           : lens.firstPerson()
-      roof.visible = nearWall.visible = !wide
+      if (cutaway(camera, wide)) renderer.shadowMap.needsUpdate = true
+      if (wide) {
+        const orbit = lens.hasOrbit()
+        if (orbit !== lastOrbit) settings.onOrbitChange?.(orbit)
+        lastOrbit = orbit
+        camera.getWorldDirection(facing)
+        facing.y = 0
+        facing.normalize()
+      }
       const percent = wide ? Math.round(lens.ortho.zoom * 100) : 0
       if (lastZoom !== percent) {
         if (wide) settings.onZoom?.(percent)
@@ -269,7 +310,13 @@ export function engine(
       else
         stations.forEach(({ seat }, i) => {
           const anchor = localToWorld(seat, 0, -0.421)
-          overlay.place(people[i].id, camera, anchor.x, 2.075, anchor.z, width, height)
+          // Keep labels above heads even when the back of each monitor faces us.
+          const side = wide ? 1 - Math.max(0, -facing.z) : 0
+          if (wide) {
+            anchor.x = T.MathUtils.lerp(anchor.x, seat.x, side) + facing.x * 0.421
+            anchor.z = T.MathUtils.lerp(anchor.z, seat.z, side) + Math.max(0, facing.z) * 0.421
+          }
+          overlay.place(people[i].id, camera, anchor.x, 2.075 - side * 0.263, anchor.z, width, height)
         })
     }
     dirty = false
@@ -351,6 +398,9 @@ export function engine(
   refresh(initial)
   return {
     refresh,
+    rotate,
+    resetView,
+    hasOrbit: () => lens.hasOrbit(),
     dispose() {
       disposed = true
       if (zoomControl?.current === adjust) zoomControl.current = null
@@ -364,6 +414,7 @@ export function engine(
       canvas.removeEventListener('webglcontextlost', fail)
       stations.forEach((s) => s.display.dispose())
       effects.dispose()
+      if (scene.background instanceof T.Texture) scene.background.dispose()
       disposeTree(scene)
       renderer.resetState()
       renderer.dispose()

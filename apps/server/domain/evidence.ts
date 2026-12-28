@@ -141,6 +141,17 @@ export class Vault {
       t = this.s.task(w, r.taskId),
       v = this.s.revision(t.id, r.revisionId!)
     const { suite, checks } = this.latest(t, v.id)
+    this.s.event(
+      w,
+      'monitor.check',
+      '已读取本轮验证记录 · ' +
+        checks.filter((c) => c.status === 'passed').length +
+        ' / ' +
+        checks.length +
+        ' 项通过',
+      r.taskId,
+      r.id,
+    )
     const required = JSON.parse(t.acceptanceJson) as string[]
     const passed =
       required.length > 0 &&
@@ -173,6 +184,7 @@ export class Vault {
     )
     const reportId = this.add(w, v.id, r.id, 'report', report)
     this.s.run('INSERT INTO reports (artifact_id,suite_id) VALUES (?,?)', reportId, suite.id)
+    this.s.event(w, 'monitor.phase', '已生成验证报告并登记交付证据。', r.taskId, r.id)
     return { text, passed }
   }
   decision(w: string, id: string, body: z.infer<typeof feedback>) {

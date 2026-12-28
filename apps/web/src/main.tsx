@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Center, isPanel, type Panel } from './center.js'
-import { Monitor, useMonitor } from './monitor.js'
+import { Monitor, useDeskDisplays, preferredRun } from './monitor.js'
 import { Notes } from './notes.js'
 import {
   SquaresFourIcon,
@@ -34,6 +34,9 @@ import {
   CloudSlashIcon,
   CheckCircleIcon,
   ArrowsClockwiseIcon,
+  ArrowClockwiseIcon,
+  ArrowCounterClockwiseIcon,
+  CompassIcon,
   BellIcon,
   ArrowRightIcon,
   KeyboardIcon,
@@ -160,6 +163,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const [toast, notify] = useState(''),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const zoom = useRef<((action: 'in' | 'out' | 'fit') => void) | null>(null)
+  const orbit = useRef<NonNullable<OfficeSceneProps['orbitControl']>['current']>(null)
+  const [turned, setTurned] = useState(false)
+  const [monitorTarget, setMonitorTarget] = useState<{ employeeId: string; runId?: string }>()
   const scaleLabel = useRef<HTMLButtonElement>(null)
   const zoomIn = useRef<HTMLButtonElement>(null)
   const zoomOut = useRef<HTMLButtonElement>(null)
@@ -198,27 +204,19 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       s.tasks.find((t) => t.id === record?.taskId)
     )
   }
-  const deskJob =
-    activeView === 'desk'
-      ? s.runs.find((r) => r.employeeId === selected && live(r) && r.status !== 'queued')
-      : undefined
-  const frame = useMonitor(layer ? undefined : deskJob)
-  const display = useMemo(() => {
-    if (!deskJob) return people
-    const lines = (
-      frame?.code ||
-      frame?.terminal ||
-      s.events.find((e) => e.runId === deskJob.id)?.message ||
-      ''
-    )
-      .split('\n')
-      .filter(Boolean)
-      .slice(-7)
-    return people.map((p) => (p.id === selected ? { ...p, lines, image: undefined } : p))
-  }, [deskJob, frame, selected, people, s.events])
-  const monitor = (id: string) => {
-    selectTask(id)
+  const display = useDeskDisplays(
+    s,
+    people,
+    !inList && !layer && online,
+    activeView === 'desk' ? selected : null,
+  )
+  const monitor = (employeeId: string, runId?: string) => {
+    setMonitorTarget({ employeeId, runId })
     show('monitor')
+  }
+  const taskMonitor = (t: Task) => {
+    const run = preferredRun(s.runs.filter((r) => r.taskId === t.id))
+    monitor(run?.employeeId ?? t.employeeId, run?.id)
   }
   const close = () => show(null)
   const open = (id: string, defect?: SceneDefect) => {
@@ -239,14 +237,13 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const pick: OfficeSceneProps['onPick'] = (id, kind, defectId) => {
     const p = people.find((p) => p.id === id)
     if (!p) return
-    const t = staffTask(p)
     if (kind === 'bug') {
       const bug = defectId ? bugs.find((b) => b.id === defectId) : bugs[0]
       if (bug) open(bug.taskId, bug)
       return
     }
-    if (kind === 'screen' && t) {
-      monitor(t.id)
+    if (kind === 'screen') {
+      monitor(id)
       return
     }
     focus(id)
@@ -407,7 +404,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 {people.map((p) => {
                   const t = staffTask(p)
                   return (
-                    <button key={p.id} onClick={() => (t ? open(t.id) : focus(p.id))}>
+                    <button key={p.id} onClick={() => (t ? open(t.id) : monitor(p.id))}>
                       <Avatar p={p} size={68} />
                       <strong>{p.name}</strong>
                       <small>{p.role}</small>
@@ -440,6 +437,8 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 paused={!!layer && layer !== 'meeting'}
                 reducedMotion={reduced}
                 muted={mute}
+                orbitControl={orbit}
+                onOrbitChange={setTurned}
                 zoomControl={zoom}
                 onZoom={(percent) => {
                   const label = scaleLabel.current
@@ -518,32 +517,60 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             )}
             <span className="grow" />
             {!inList && activeView === 'overview' && (
-              <div className="float-group zoom-tools" role="group" aria-label="场景缩放">
-                <button
-                  ref={zoomOut}
-                  title="缩小"
-                  aria-label="缩小场景"
-                  onClick={() => zoom.current?.('out')}
-                >
-                  <MinusIcon weight="bold" />
-                </button>
-                <button
-                  ref={scaleLabel}
-                  title="还原视角"
-                  aria-label="还原视角"
-                  onClick={() => zoom.current?.('fit')}
-                >
-                  100%
-                </button>
-                <button
-                  ref={zoomIn}
-                  title="放大"
-                  aria-label="放大场景"
-                  onClick={() => zoom.current?.('in')}
-                >
-                  <PlusIcon weight="bold" />
-                </button>
-              </div>
+              <>
+                <div className="float-group orbit-tools" role="group" aria-label="场景旋转">
+                  <button
+                    aria-label="向左旋转"
+                    title="向左旋转 30°"
+                    onClick={() => orbit.current?.rotate(-Math.PI / 6)}
+                  >
+                    <ArrowCounterClockwiseIcon weight="bold" />
+                  </button>
+                  <button
+                    className="view-home"
+                    data-changed={turned}
+                    aria-label="恢复正面视角"
+                    title="拖动场景旋转，上下调整俯仰。点此还原"
+                    onClick={() => orbit.current?.resetView()}
+                  >
+                    <CompassIcon weight="duotone" />
+                    <span>{turned ? '回到正面' : '拖动旋转'}</span>
+                  </button>
+                  <button
+                    aria-label="向右旋转"
+                    title="向右旋转 30°"
+                    onClick={() => orbit.current?.rotate(Math.PI / 6)}
+                  >
+                    <ArrowClockwiseIcon weight="bold" />
+                  </button>
+                </div>
+                <div className="float-group zoom-tools" role="group" aria-label="场景缩放">
+                  <button
+                    ref={zoomOut}
+                    title="缩小"
+                    aria-label="缩小场景"
+                    onClick={() => zoom.current?.('out')}
+                  >
+                    <MinusIcon weight="bold" />
+                  </button>
+                  <button
+                    ref={scaleLabel}
+                    title="还原视角"
+                    aria-label="还原视角"
+                    onClick={() => orbit.current?.resetView()}
+                  >
+                    100%
+                  </button>
+                  <button
+                    ref={zoomIn}
+                    title="放大"
+                    aria-label="放大场景"
+                    onClick={() => zoom.current?.('in')}
+                  >
+                    <PlusIcon weight="bold" />
+                  </button>
+                </div>
+              </>
             )}
             <button
               className="floating expand-control"
@@ -555,7 +582,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             </button>
           </div>
           {!inList && (
-            <div className="stage-bottom">
+            <div className={'stage-bottom' + (current ? ' at-station' : '')}>
               {activeView === 'walk' ? (
                 <button className="floating controls-help" onClick={() => show('help')}>
                   <KeyboardIcon />
@@ -563,6 +590,16 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 </button>
               ) : (
                 <>
+                  {current && (
+                    <button
+                      className="floating desk-open"
+                      aria-label="查看电脑"
+                      onClick={() => monitor(current.id)}
+                    >
+                      <MonitorIcon weight="duotone" />
+                      查看电脑
+                    </button>
+                  )}
                   {current && (staffTask(current) || (!archived && online)) && (
                     <button
                       className="floating"
@@ -572,7 +609,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                         else create()
                       }}
                     >
-                      <MonitorIcon />
+                      <ClipboardTextIcon />
                       {staffTask(current) ? '查看工单' : '安排任务'}
                     </button>
                   )}
@@ -656,33 +693,38 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                   <div className="staff">
                     {people.map((p) => (
                       <div key={p.id} className={'staff-line ' + (current === p ? 'selected' : '')}>
-                        <button
-                          className="person"
-                          onClick={() => (p === current ? exit() : focus(p.id))}
-                          aria-pressed={current === p}
-                        >
-                          <Avatar p={p} size={48} />
-                          <span className="grow">
-                            <strong>{p.name}</strong>
-                            <small>{p.role}</small>
-                          </span>
-                          {s.meeting?.includes(p.id) ? (
-                            <span className="sub">开会中</span>
-                          ) : (
-                            <Status person={p} />
-                          )}
-                          <CaretRightIcon className="caret" />
-                        </button>
+                        <div className="staff-main">
+                          <button
+                            className="person"
+                            onClick={() => (p === current ? exit() : focus(p.id))}
+                            aria-pressed={current === p}
+                          >
+                            <Avatar p={p} size={48} />
+                            <span className="grow">
+                              <strong>{p.name}</strong>
+                              <small>{p.role}</small>
+                            </span>
+                            {s.meeting?.includes(p.id) ? (
+                              <span className="sub">开会中</span>
+                            ) : (
+                              <Status person={p} />
+                            )}
+                          </button>
+                          <button
+                            className="staff-screen"
+                            aria-label={'查看' + p.name + '的电脑'}
+                            title={'查看' + p.name + '的电脑'}
+                            data-active={p.status === 'running'}
+                            onClick={() => monitor(p.id)}
+                          >
+                            <MonitorIcon weight="duotone" />
+                          </button>
+                        </div>
                         {current === p && (!viewer || staffTask(p)) && (
                           <div className="staff-menu">
                             {staffTask(p) && (
-                              <button className="link" onClick={() => monitor(staffTask(p)!.id)}>
-                                工位屏幕
-                              </button>
-                            )}
-                            {staffTask(p) && (
                               <button className="link" onClick={() => open(staffTask(p)!.id)}>
-                                <MonitorIcon />
+                                <ClipboardTextIcon />
                                 查看工单
                               </button>
                             )}
@@ -783,11 +825,26 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       )}
       {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
       {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
-      {layer === 'monitor' && task && <Monitor s={s} t={task} close={close} open={open} />}
+      {layer === 'monitor' && monitorTarget && (
+        <Monitor
+          s={s}
+          initial={monitorTarget}
+          close={close}
+          open={open}
+          create={
+            archived || !online
+              ? undefined
+              : (id) => {
+                  choose(id)
+                  create()
+                }
+          }
+        />
+      )}
       {layer === 'task' && task && (
         <TaskDialog
           integrate={() => show('git')}
-          monitor={() => monitor(task.id)}
+          monitor={() => taskMonitor(task)}
           {...common}
           manage={() => show('board')}
           key={task.id}
@@ -829,6 +886,14 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       {layer === 'help' && (
         <Modal title="操作帮助" close={close}>
           <div className="pad stack">
+            <h3>旋转与查看电脑</h3>
+            <p>
+              在总览里直接拖动旋转，上下拖动调整俯仰。用滚轮或双指缩放，按住 Shift
+              拖动或双指拖动平移。点击指南针还原视角。
+            </p>
+            <p>
+              点员工的显示器，或工作台姓名旁的电脑图标，查看该员工每次执行的步骤、终端摘要、代码变化和验收截图。
+            </p>
             <h3>巡视办公室</h3>
             <p>
               选择总览中的名字走近员工。巡视时拖动画面转头，用 WASD 或方向键移动，靠近后按 E 查看。按 Esc

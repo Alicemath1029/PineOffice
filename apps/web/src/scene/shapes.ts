@@ -175,6 +175,7 @@ export function texture(
 export function contacts(
   parent: T.Object3D,
   draw: (spot: (x: number, y: number, z: number, w: number, d: number, opacity?: number) => void) => void,
+  floor?: { halfWidth: number; back: number; front: number },
 ) {
   const pos: number[] = [],
     uv: number[] = [],
@@ -188,8 +189,18 @@ export function contacts(
       [1, 1],
       [0, 1],
     ]) {
-      pos.push(x + (u - 0.5) * w, y, z + (0.5 - t) * d)
-      uv.push(u, t)
+      const px = x + (u - 0.5) * w,
+        pz = z + (0.5 - t) * d
+      if (floor) {
+        // At a cutaway edge, trim the decal without stretching its gradient.
+        const cx = T.MathUtils.clamp(px, -floor.halfWidth, floor.halfWidth)
+        const cz = T.MathUtils.clamp(pz, floor.back, floor.front)
+        pos.push(cx, y, cz)
+        uv.push(u + (cx - px) / w, t - (cz - pz) / d)
+      } else {
+        pos.push(px, y, pz)
+        uv.push(u, t)
+      }
       tint.push(0.018, 0.01, 0.003, opacity)
     }
     indices.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)

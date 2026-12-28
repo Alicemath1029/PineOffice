@@ -91,6 +91,22 @@ function setup(t: TestContext, scenario: string) {
   }
 }
 
+test('Codex 工位只显示本轮程序名、退出码和文件操作计数，不透出命令、工具输出和隐藏推理', async (t) => {
+  const f = setup(t, 'monitor')
+  const activity: unknown[] = [],
+    frames: unknown[] = []
+  const result = await f.run(true, { onActivity: (v) => activity.push(v), onScreen: (v) => frames.push(v) })
+    .result
+  assert.equal(result.status, 'completed')
+  assert.deepEqual(activity, [
+    { type: 'command', started: true, program: 'git', exit: undefined },
+    { type: 'command', started: false, program: 'git', exit: 2 },
+    { type: 'files', state: 'completed', added: 1, updated: 0, removed: 1 },
+    { type: 'diff', files: 1 },
+  ])
+  assert.doesNotMatch(JSON.stringify({ activity, frames }), /raw-secret/)
+})
+
 test('隔离交付的原文只供服务端校验，超过展示长度仍保留完整内容，禁用执行工具和原生恢复', async (t) => {
   const f = setup(t, 'proposal')
   let raw = ''

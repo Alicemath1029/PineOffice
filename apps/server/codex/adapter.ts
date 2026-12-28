@@ -1,4 +1,5 @@
 import { Approvals, type ApprovalHooks } from './approvals.js'
+import type { ModelActivity } from '../domain/monitor.js'
 import { answer, canonical, guardrails, sandboxPolicy, validId } from './policy.js'
 import { Session, type Runtime } from './session.js'
 import {
@@ -26,6 +27,7 @@ export interface CodexOptions extends ApprovalHooks {
   write: boolean
   onIdentity(threadId: string, turnId?: string): void
   onMessage(message: string): void
+  onActivity?(action: ModelActivity): void
   onScreen?(frame: Partial<import('../../../packages/shared/index.js').ScreenFrame>): void
 }
 
@@ -111,6 +113,7 @@ class Run implements CodexRun {
   private turnId?: string
   private lastAnswer = ''
   private lastActivity = ''
+  private diffFiles = 0
   private requests: Frame[] = []
   private bufferedSize = 0
   private dispatched = false
@@ -226,6 +229,9 @@ class Run implements CodexRun {
       return
     }
     if (matches && method === 'turn/diff/updated' && typeof params.diff === 'string') {
+      const files = params.diff.match(/^diff --git /gm)?.length ?? 0
+      if (files && files !== this.diffFiles) this.options.onActivity?.({ type: 'diff', files })
+      this.diffFiles = files
       this.options.onScreen?.({ code: params.diff })
       return
     }
@@ -241,17 +247,43 @@ class Run implements CodexRun {
     if (item.type === 'commandExecution') {
       const name =
         typeof item.command === 'string' &&
-        item.command.match(
-          /(?:^|[ '"\/])(git|ls|cat|rg|grep|pnpm|npm|npx|node|tsc|cargo|python3|go|make)(?=\s|$|['"])/,
-        )?.[1]
+        item.command
+          .slice(0, 512)
+          .replace(/^\s*(?:\/(?:usr\/)?bin\/)?(?:bash|zsh|sh)\s+-l?c\s+['"]?/, '')
+          .match(
+            /^\s*(?:\/(?:usr\/)?(?:local\/)?bin\/)?(git|ls|cat|rg|grep|pnpm|npm|npx|node|tsc|cargo|python3|go|make)(?=\s|['"]?$)/,
+          )?.[1]
+      const exit =
+        typeof item.exitCode === 'number' && Number.isSafeInteger(item.exitCode) ? item.exitCode : undefined
+      this.options.onActivity?.({
+        type: 'command',
+        started: method === 'item/started',
+        program: name || undefined,
+        exit,
+      })
       this.options.onScreen?.({
         terminal:
           method === 'item/started'
             ? '$ ' + (name || '本机命令') + ' …'
-            : typeof item.exitCode === 'number'
-              ? '进程退出 · ' + item.exitCode
+            : exit !== undefined
+              ? '进程退出 · ' + exit
               : '命令已结束',
       })
+    } else if (item.type === 'fileChange' && Array.isArray(item.changes)) {
+      const counts = { added: 0, updated: 0, removed: 0 }
+      for (const file of item.changes) {
+        if (!record(file) || !record(file.kind)) continue
+        if (file.kind.type === 'add') counts.added++
+        else if (file.kind.type === 'update') counts.updated++
+        else if (file.kind.type === 'delete') counts.removed++
+      }
+      const state =
+        method === 'item/started'
+          ? 'started'
+          : item.status === 'completed' || item.status === 'failed' || item.status === 'declined'
+            ? item.status
+            : 'ended'
+      this.options.onActivity?.({ type: 'files', state, ...counts })
     }
     if (method === 'item/completed') {
       this.lastAnswer = modelText(item, this.cwd, this.options.onProposal) || this.lastAnswer

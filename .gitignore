@@ -3,6 +3,7 @@ node_modules/
 *.dmg
 /output/archive/
 /output/*.app/
+/output/PineOffice-*-Demo.mp4
 /output/PineOffice-*.json
 .DS_Store
 dist/

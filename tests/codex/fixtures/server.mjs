@@ -78,6 +78,30 @@ function start(id) {
   }
   started()
   switch (scenario) {
+    case 'monitor': {
+      const command = {
+        type: 'commandExecution',
+        command: "/bin/zsh -lc 'git status raw-secret'",
+        aggregatedOutput: 'raw-secret',
+      }
+      notify('item/started', { ...context, item: command })
+      notify('item/completed', { ...context, item: { ...command, exitCode: 2 } })
+      notify('item/started', { ...context, item: { type: 'reasoning', summary: 'raw-secret' } })
+      notify('item/started', { ...context, turnId: 'other', item: command })
+      notify('item/completed', {
+        ...context,
+        item: {
+          type: 'fileChange',
+          status: 'completed',
+          changes: [
+            { kind: { type: 'add' }, path: 'raw-secret', diff: 'raw-secret' },
+            { kind: { type: 'delete' }, path: 'raw-secret' },
+          ],
+        },
+      })
+      notify('turn/diff/updated', { ...context, diff: 'diff --git a/x.ts b/x.ts\n+color: red' })
+      return completed()
+    }
     case 'proposal':
       return completed('completed', [
         message(

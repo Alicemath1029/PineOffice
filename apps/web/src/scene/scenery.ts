@@ -494,35 +494,121 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     ({ box }) => {
       box(0xffedce, 0, 2.07, f + 0.09, 2 * x, 4.14, 0.18)
       box(green, 0, 0.5, f - 0.034, 2 * x, 1, 0.068)
+      for (let p = -x + 0.17; p < x; p += 0.34) box(0x316758, p, 0.5, f - 0.073, 0.029, 0.9, 0.032)
+      box(wood, 0, 1.01, f - 0.047, 2 * x, 0.062, 0.108)
+      box(wood, 0, 4.085, f + 0.075, 2 * x + 0.28, 0.146, 0.247)
+      if (columns > 1)
+        for (const side of [-1, 1]) {
+          const px = side * (x - 0.73)
+          box(green, px, 2.28, f - 0.071, 0.17, 0.51, 0.14, 0.044)
+          box(0xeeb577, px, 2.19, f - 0.192, 0.087, 0.072, 0.313, 0.018)
+          box(0xffdea1, px, 2.364, f - 0.274, 0.255, 0.377, 0.216, 0.049)
+        }
       box(wood, 0, 2.14, f - 0.05, 4.63, 1.59, 0.1, 0.024)
     },
     false,
   )
   texture(nearWall, print(), 0, 2.14, f - 0.106, 4.48, 1.48, Math.PI)
-  // Floor planks, wall skirting and inset panelling.
+  // Keep each side together with its fixtures. An open face must never leave
+  // books, curtains, window reflections, or their picking volumes in mid-air.
+  const backWall = groupAt(scene),
+    leftWall = groupAt(scene),
+    rightWall = groupAt(scene)
   shapes(
     room,
     ({ box }) => {
       box(0xb88056, 0, -0.13, centre, x * 2 + 0.26, 0.24, f - b + 0.22)
-      for (const side of [-1, 1]) {
-        box(0xfff1da, side * (x + 0.06), 2.055, centre, 0.12, 4.11, f - b)
+      box(0x7d5944, 0, -0.24, centre, x * 2 + 0.24, 0.087, f - b + 0.21, 0.023)
+      box(0xe3ae76, 0, -0.044, centre, x * 2 + 0.31, 0.061, f - b + 0.27, 0.018)
+    },
+    false,
+  )
+  for (const side of [-1, 1])
+    shapes(
+      side < 0 ? leftWall : rightWall,
+      ({ box }) => {
+        box(0xfff1da, side * (x + 0.06), 2.055, centre, 0.12, 4.11, f - b + 0.21)
         box(0x467766, side * (x - 0.012), 0.47, centre, 0.028, 0.94, f - b)
         for (let z = b; z < f; z += 0.34) box(0x386457, side * (x - 0.038), 0.48, z, 0.033, 0.87, 0.027)
         box(wood, side * (x - 0.045), 0.943, centre, 0.095, 0.066, f - b)
         box(green, side * (x - 0.071), 0.068, centre, 0.092, 0.123, f - b)
-      }
+        box(wood, side * (x + 0.035), 4.1, centre, 0.225, 0.12, f - b + 0.26)
+      },
+      false,
+    )
+  shapes(
+    backWall,
+    ({ box }) => {
       box(green, 0, 0.39, b + 0.01, 2 * x, 0.78, 0.12)
-      for (let i = -7; i <= 7; i++) box(0x397260, i * 0.56, 0.41, b + 0.084, 0.522, 0.688, 0.054)
+      const panels = Math.floor((x * 2) / 0.56)
+      for (let i = 0; i < panels; i++)
+        box(0x397260, (i - (panels - 1) / 2) * 0.56, 0.41, b + 0.084, 0.522, 0.688, 0.054)
     },
     false,
   )
   // Crop both ends equally in narrow rooms so the sun, boat and cabins retain their proportions.
-  const { map } = texture(room, landscape(decor), 0, 2.414, b - 0.117, 2 * x, 3.445).material
+  const lake = landscape(decor)
+  // The east window looks onto a separate crop of the same shore. Slender
+  // frames, a sill and wall-mounted fixtures stay clear of walkable space.
+  const bay = Math.min(5.6, f - b - 2.54)
+  const sceneryMap = texture(rightWall, lake, x - 0.012, 2.39, centre, bay, 2.49, -Math.PI / 2).material
+    .map!
+  sceneryMap.repeat.x = 0.519
+  sceneryMap.offset.x = 0.481
+  shapes(
+    rightWall,
+    (s) => {
+      const { box } = s
+      for (const side of [-1, 1]) {
+        box(green, x - 0.041, 2.39 + 1.25 * side, centre, 0.1, 0.087, bay + 0.16)
+        box(wood, x - 0.05, 2.39, centre + (side * bay) / 2, 0.122, 2.67, 0.12)
+        box(green, x - 0.054, 2.39, centre + (side * bay) / 6, 0.072, 2.52, 0.069)
+      }
+      box(green, x - 0.048, 3.14, centre, 0.089, 0.065, bay)
+      box(birch, x - 0.095, 1.115, centre, 0.228, 0.082, bay + 0.34, 0.016)
+      box(wood, x - 0.115, 3.73, centre, 0.242, 0.177, bay + 0.37, 0.016)
+      for (let k = 0; k < 6; k++)
+        box(0xf2cc99, x - 0.121, 3.62 - 0.056 * k, centre, 0.106, 0.04, bay - 0.16, 0, 0, 0, -0.48)
+      plant(s, x - 0.113, 1.155, centre + bay * 0.38, 0.418, ivory)
+      plant(s, x - 0.108, 1.155, centre + bay * 0.317, 0.37, 0xe09869)
+    },
+    false,
+  )
+  // Pinboards next to the bookcase, with small paper cards and brass pins.
+  shapes(
+    leftWall,
+    ({ box, oval }) => {
+      for (let z = 2.984; z < f - 0.98; z += 2.849) {
+        box(wood, -x + 0.037, 2.18, z, 0.1, 1.458, 2.043, 0.03)
+        box(0xc69465, -x + 0.089, 2.18, z, 0.02, 1.32, 1.915)
+        for (let i = 0; i < 6; i++) {
+          const p = z + ((i % 3) - 1) * 0.568,
+            y = 2.444 - Math.floor(i / 3) * 0.561
+          box(
+            [ivory, 0xf6cd67, 0x83bcae, 0xde8b6a, ivory, 0xffda96][i],
+            -x + 0.113,
+            y,
+            p,
+            0.022,
+            0.43,
+            0.381,
+            0.006,
+            0.18 * Math.cos(i * 2.6),
+          )
+          oval([0xad5834, green][i % 2], -x + 0.145, y + 0.155, p, 0.027, 0.031, 0.031)
+          for (let j = 0; j < 3; j++)
+            box(0x86775e, -x + 0.127, y + 0.044 - 0.069 * j, p, 0.009, 0.019, 0.227 - 0.018 * j)
+        }
+      }
+    },
+    false,
+  )
+  const { map } = texture(backWall, lake, 0, 2.414, b - 0.117, 2 * x, 3.445).material
   if (map) {
     map.repeat.x = Math.min(1, x / 4.72)
     map.offset.x = (1 - map.repeat.x) / 2
   }
-  shapes(room, (s) => {
+  shapes(backWall, (s) => {
     const { box, rod, oval } = s
     box(wood, 0, 0.763, b + 0.16, 2 * x, 0.065, 0.56)
     box(birch, 0, 0.809, b + 0.16, 2 * x, 0.039, 0.57)
@@ -578,6 +664,14 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
         }
       }
     }
+  })
+  contacts(backWall, (spot) => {
+    for (const side of [-1, 1]) {
+      spot(side * (x - 1.4), 0.831, b + 0.2, 0.49, 0.385, 0.39)
+      spot(side * (x - 1.86), 0.831, b + 0.221, 0.63, 0.4, 0.38)
+    }
+  })
+  shapes(room, (s) => {
     for (const corner of ['rightWindow', 'leftWindow', 'leftSofa', 'rightSofa'] as const) {
       const { x, z } = cornerPoint(plan, corner)
       furnish(
@@ -591,6 +685,9 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     }
     for (const item of plan.furniture) furnish(s, item.kind, item.x, item.z)
     plant(s, x - 0.45, 0, 1.58, 1.52, 0xe58d5a)
+  })
+  shapes(leftWall, (s) => {
+    const { box } = s
     // Alder shelves along the side wall.
     for (let i = 0; i < 6; i++) {
       const y = 0.105 + i * 0.475
@@ -608,6 +705,9 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     }
     for (const side of [-1, 1]) box(wood, -x + 0.286, 1.295, 0.48 + side * 1.269, 0.583, 2.429, 0.072)
     plant(s, -x + 0.318, 2.508, 1.25, 0.763)
+  })
+  shapes(room, (s) => {
+    const { box, rod } = s
     // A low sofa, end tables and a reading light in front of the workstations.
     box(0xa65540, 0, 0.276, f - 0.47, 3.52, 0.391, 0.88, 0.107)
     box(0xca7046, 0, 0.704, f - 0.113, 3.54, 0.801, 0.235, 0.098)
@@ -668,26 +768,45 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     rod(iron, v(px, 0, f - 0.625), v(px, 0.069, f - 0.625), 0.225)
     rod(0xffdea0, v(px, 1.52, f - 0.625), v(px, 1.876, f - 0.625), 0.332, 0.189, 23)
   })
-  contacts(room, (spot) => {
-    for (const side of [-1, 1]) {
-      spot(side * (x - 1.4), 0.831, b + 0.2, 0.49, 0.385, 0.39)
-      spot(side * (x - 1.86), 0.831, b + 0.221, 0.63, 0.4, 0.38)
-      if (decor.furniture[side < 0 ? 'leftWindow' : 'rightWindow'] !== 'empty')
-        spot(side * (x - 0.55), 0.021, b + 0.68, 1.9, 1.26, 0.34)
-      if (decor.furniture[side < 0 ? 'leftSofa' : 'rightSofa'] !== 'empty')
-        spot(side * (x - 0.59), 0.021, f - 0.68, 1.83, 1.51, 0.34)
-      spot(side * (x - 0.051), 0.002, centre, 0.712, (f - b) * 2, 0.31)
-    }
-    for (const item of plan.furniture)
-      spot(item.x, 0.021, item.z, item.width * 1.64, item.depth * 1.58, 0.36)
-    if (columns > 1) spot(x - 1.545, 0.002, f - 0.625, 0.9, 0.74, 0.48)
-    spot(0, 0.002, b, 2 * x * 2, 0.729, 0.36)
-    spot(0, 0.003, f - 0.379, 5, 2.45, 0.48)
-    spot(0, 0.025, f - 1.68, 2.56, 1.38, 0.36)
-    spot(-0.49, 0.457, f - 1.66, 0.8, 0.6, 0.37)
-    spot(0.47, 0.457, f - 1.68, 0.528, 0.475, 0.42)
-    spot(-x + 0.38, 0.022, 0.48, 1.9, 4.51, 0.46)
-    spot(x - 0.45, 0.022, 1.58, 1.85, 1.75, 0.43)
-  })
-  return { roof, nearWall, room }
+  contacts(
+    room,
+    (spot) => {
+      for (const side of [-1, 1]) {
+        if (decor.furniture[side < 0 ? 'leftWindow' : 'rightWindow'] !== 'empty')
+          spot(side * (x - 0.55), 0.021, b + 0.68, 1.9, 1.26, 0.34)
+        if (decor.furniture[side < 0 ? 'leftSofa' : 'rightSofa'] !== 'empty')
+          spot(side * (x - 0.59), 0.021, f - 0.68, 1.83, 1.51, 0.34)
+        spot(side * (x - 0.051), 0.002, centre, 0.712, (f - b) * 2, 0.31)
+      }
+      for (const item of plan.furniture)
+        spot(item.x, 0.021, item.z, item.width * 1.64, item.depth * 1.58, 0.36)
+      if (columns > 1) spot(x - 1.545, 0.002, f - 0.625, 0.9, 0.74, 0.48)
+      spot(0, 0.002, b, 2 * x * 2, 0.729, 0.36)
+      spot(0, 0.003, f - 0.379, 5, 2.45, 0.48)
+      spot(0, 0.025, f - 1.68, 2.56, 1.38, 0.36)
+      spot(-0.49, 0.457, f - 1.66, 0.8, 0.6, 0.37)
+      spot(0.47, 0.457, f - 1.68, 0.528, 0.475, 0.42)
+      spot(x - 0.45, 0.022, 1.58, 1.85, 1.75, 0.43)
+    },
+    plan,
+  )
+  contacts(room, (spot) => spot(0, -0.31, centre, x * 3.81, (f - b) * 1.81, 0.34))
+  contacts(leftWall, (spot) => spot(-x + 0.38, 0.022, 0.48, 1.9, 4.51, 0.46), plan)
+
+  // An orthographic projection has parallel rays. A dot product with the
+  // view direction, unlike the eye position, also works after panning.
+  const direction = new T.Vector3()
+  function cutaway(camera: T.Camera, overview: boolean) {
+    camera.getWorldDirection(direction)
+    const front = backWall.visible,
+      shelf = leftWall.visible
+    const edge = 1e-6
+    roof.visible = !overview
+    nearWall.visible = !overview || direction.z > edge
+    backWall.visible = !overview || direction.z < -edge
+    leftWall.visible = !overview || direction.x <= edge
+    rightWall.visible = !overview || direction.x >= -edge
+    return front !== backWall.visible || shelf !== leftWall.visible
+  }
+  return { cutaway, backWall, walls: [room, nearWall, backWall, leftWall, rightWall] }
 }

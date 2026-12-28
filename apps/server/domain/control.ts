@@ -3,7 +3,7 @@ import { startProvider } from '../providers/cli.js'
 import { prepareCall } from './meter.js'
 import type { StaffProfile } from '../../../packages/shared/staff.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
-import { Monitors } from './monitor.js'
+import { activityRecorder, Monitors, publicNotice } from './monitor.js'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import { type decide, type resolveUnknown } from '../../../packages/shared/index.js'
@@ -148,7 +148,10 @@ export class Control {
       resume = { ...last, ...sums }
     }
     const meter = prepareCall(s, r, staff)
+    const activity = activityRecorder(s, r)
+    let closed = false
     let requested = false
+    let messages = 0
     const options: Parameters<typeof startCodex>[0] = {
       resume,
       provider: staff.provider,
@@ -169,7 +172,12 @@ export class Control {
       cwd: workDir(s, r),
       prompt,
       write: r.mode === 'write',
-      onScreen: (frame) => this.monitors.push(r.id, frame),
+      onScreen: (frame) => {
+        if (!closed) this.monitors.push(r.id, frame)
+      },
+      onActivity: (event) => {
+        if (!closed) activity(event)
+      },
       onIdentity: (thread, turn) => {
         // Injected adapters can report a confirmed turn without an earlier dispatch hook.
         if (turn) meter.start()
@@ -191,7 +199,10 @@ export class Control {
           )
         })
       },
-      onMessage: (message) => s.transaction(() => s.event(w, 'model.message', message, r.taskId, r.id)),
+      onMessage: (message) => {
+        if (!closed && publicNotice(message) && messages++ < 16)
+          s.transaction(() => s.event(w, 'model.message', message, r.taskId, r.id))
+      },
       onApproval: (request) =>
         request.kind === 'command' && !staff.tools.includes('shell')
           ? Promise.resolve(false)
@@ -204,6 +215,7 @@ export class Control {
     try {
       return await handle.result
     } finally {
+      closed = true
       for (const [id, item] of this.pending) if (item.run === r.id) this.expire(r, id)
       this.handles.delete(r.id)
       handle.dispose()

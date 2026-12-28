@@ -266,7 +266,8 @@ class CliRun implements CodexRun {
       const chunks: Buffer[] = []
       let size = 0,
         overflow = false,
-        failed = false
+        failed = false,
+        launched = false
       child.stdout.on('data', (part: Buffer) => {
         size += part.length
         if (size > MiB) {
@@ -293,6 +294,7 @@ class CliRun implements CodexRun {
       })
       child.once('close', (code) => {
         this.child = undefined
+        if (launched) this.options.onActivity?.({ type: 'cli', provider, exit: code })
         if (overflow) reject(new CliError('模型输出超过 1 MiB，请拆分任务。'))
         else if (failed || code !== 0)
           reject(
@@ -306,9 +308,11 @@ class CliRun implements CodexRun {
       // the meter charge until both the process and the budget are ready.
       child.once('spawn', () => {
         try {
+          launched = true
           this.alive()
           this.options.onDispatch?.()
           this.options.onIdentity(this.thread, randomUUID())
+          this.options.onScreen?.({ terminal: title[provider] + ' · 正在分析文本快照' })
           child.stdin.end(ctx.prompt)
         } catch {
           failed = true
@@ -376,7 +380,8 @@ class CliRun implements CodexRun {
           ctx.omitted +
           ' 项。已关闭命令和外部工具。',
       )
-      o.onScreen?.({ terminal: title[p] + ' · 正在分析文本快照' })
+      if (!this.snapshot)
+        o.onActivity?.({ type: 'snapshot', count: ctx.files.size, skipped: ctx.omitted, isolated: false })
       this.alive()
       const data = await this.run(binary, config, ctx, p)
       this.alive()
@@ -386,6 +391,7 @@ class CliRun implements CodexRun {
       if (o.write && !plan.files.length)
         throw new CliError('本轮没有可交付的变更。' + answer(plan.summary, ctx.cwd))
       if (plan.files.length) {
+        o.onActivity?.({ type: 'proposal', stage: 'proposed', count: plan.files.length })
         o.onScreen?.({
           code: plan.files
             .map((f) => f.path + '\n' + answer(f.content, ctx.cwd))
@@ -396,6 +402,7 @@ class CliRun implements CodexRun {
         await this.approve(plan)
         this.alive()
         await writeApproved(ctx, plan, this.alive)
+        o.onActivity?.({ type: 'proposal', stage: 'written', count: plan.files.length })
       }
       return { status: 'completed', text: answer(plan.summary, ctx.cwd) }
     } catch (error) {

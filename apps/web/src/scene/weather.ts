@@ -51,7 +51,7 @@ export function sky(g: CanvasRenderingContext2D, w: number, h: number, room: Roo
 }
 
 // A single dynamic buffer behind the window glass, with no per-frame geometry allocation.
-export function weather(scene: T.Scene, plan: Plan, room: Room) {
+export function weather(scene: T.Object3D, plan: Plan, room: Room) {
   if (room.weather === 'clear') return () => false
   const snow = room.weather === 'snow',
     count = snow ? 235 : 180
@@ -76,6 +76,7 @@ export function weather(scene: T.Scene, plan: Plan, room: Room) {
   drops.frustumCulled = false
   scene.add(drops)
   return (time: number, still: boolean) => {
+    if (!scene.visible) return false
     for (let i = 0; i < count; i++) {
       const offset = i * (snow ? 3 : 6)
       const phase = (i * 0.61803398875 + time * (snow ? 0.132 : 0.91) * (1 + 0.075 * (i % 5))) % 1

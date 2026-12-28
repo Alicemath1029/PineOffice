@@ -36,7 +36,9 @@ export class Lens {
   private plan: Plan
   private frameHeight = 8
   private frameWidth = 9
-  private pitch = 0.62
+  private defaultPitch = 0.62
+  private pitch = this.defaultPitch
+  private yaw = 0
   private pan = { x: 0, y: 0 }
   private aspect = 1
   constructor(plan: Plan) {
@@ -46,23 +48,56 @@ export class Lens {
   resize(w: number, h: number) {
     const a = (this.aspect = w / h)
     this.eye.aspect = a
-    this.pitch = clamp(0.62 + 0.18 * (1.26 - a), 0.425, 0.72)
-    const minHeight = 3.98 + (this.plan.rows - 1) * 3.35 * Math.sin(this.pitch)
-    const minWidth = this.plan.columns === 3 ? 8.74 : this.plan.columns === 1 ? 4.83 : 6.83
-    this.frameWidth = Math.max(minWidth, a * minHeight)
-    this.frameHeight = this.frameWidth / a
+    const offset = this.pitch - this.defaultPitch
+    this.defaultPitch = clamp(0.62 + 0.18 * (1.26 - a), 0.425, 0.72)
+    this.pitch = clamp(this.defaultPitch + offset, 0.36, 1.29)
+    this.eye.updateProjectionMatrix()
+    this.frame()
+  }
+  private frame() {
+    // Fit the rotated array of desks, padding the projected centres for the
+    // monitor, chair and label. Keep the original straight-on composition.
+    const spanX = this.plan.columns === 3 ? 5.44 : this.plan.columns === 1 ? 0.7 : 3
+    const spanZ = (this.plan.rows - 1) * 3.35
+    const c = Math.abs(Math.cos(this.yaw)),
+      s = Math.abs(Math.sin(this.yaw))
+    const base = this.plan.columns === 3 ? 8.74 : this.plan.columns === 1 ? 4.83 : 6.83
+    const minWidth = Math.max(base, spanX * c + spanZ * s + 3.3)
+    const minHeight = 3.98 + (spanZ * c + spanX * s) * Math.sin(this.pitch)
+    this.frameWidth = Math.max(minWidth, this.aspect * minHeight)
+    this.frameHeight = this.frameWidth / this.aspect
     Object.assign(this.ortho, {
       left: -this.frameWidth / 2,
       right: this.frameWidth / 2,
       top: this.frameHeight / 2,
       bottom: -this.frameHeight / 2,
     })
-    this.eye.updateProjectionMatrix()
     this.ortho.updateProjectionMatrix()
-    this.nudge(0, 0)
+  }
+  rotate(radians: number, pitchDelta = 0) {
+    if (!Number.isFinite(radians) || !Number.isFinite(pitchDelta)) return
+    const angle = this.yaw + radians
+    this.yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
+    if (Math.abs(this.yaw) < 1e-8) this.yaw = 0
+    this.pitch = clamp(this.pitch + pitchDelta, 0.36, 1.29)
+    this.frame()
+  }
+  hasOrbit() {
+    return (
+      Math.abs(this.yaw) > 1e-6 ||
+      Math.abs(this.pitch - this.defaultPitch) > 1e-6 ||
+      this.ortho.zoom > 1.000001 ||
+      Math.max(Math.abs(this.pan.x), Math.abs(this.pan.y)) > 1e-6
+    )
+  }
+  resetView() {
+    this.pitch = this.defaultPitch
+    this.yaw = this.pan.x = this.pan.y = 0
+    this.ortho.zoom = 1
+    this.frame()
   }
   nudge(x: number, y: number) {
-    const margin = (1 - 1 / this.ortho.zoom) / 2
+    const margin = 0.5 - 0.38 / this.ortho.zoom
     this.pan.x = clamp(this.pan.x - x / this.ortho.zoom, -margin, margin)
     this.pan.y = clamp(this.pan.y + y / this.ortho.zoom, -margin, margin)
   }
@@ -71,14 +106,27 @@ export class Lens {
     this.ortho.updateProjectionMatrix()
     this.nudge(0, 0)
   }
+  pinch(x: number, y: number, span: number) {
+    // Pointer updates arrive one at a time. Derive every frame from the
+    // initial pair so clamping at 1x or 2.6x cannot turn a pan into zoom.
+    const zoom = this.ortho.zoom
+    const anchorX = this.pan.x + x / zoom
+    const anchorY = this.pan.y - y / zoom
+    return (cx: number, cy: number, distance: number) => {
+      this.ortho.zoom = clamp((zoom * distance) / span, 1, 2.6)
+      this.ortho.updateProjectionMatrix()
+      this.pan.x = anchorX - cx / this.ortho.zoom
+      this.pan.y = anchorY + cy / this.ortho.zoom
+      this.nudge(0, 0)
+    }
+  }
   overview() {
     const { ortho: c, plan } = this
-    c.rotation.set(-this.pitch, 0, 0)
-    c.position.set(
-      this.pan.x * this.frameWidth,
-      1.218 + (this.pan.y * this.frameHeight) / Math.cos(this.pitch),
-      1.675 * (plan.rows - 1),
-    )
+    c.rotation.set(-this.pitch, this.yaw, 0, 'YXZ')
+    c.position.set(0, 1.218, 1.675 * (plan.rows - 1))
+    // Use camera axes so dragging remains screen-aligned behind the room too.
+    c.translateX(this.pan.x * this.frameWidth)
+    c.translateY(this.pan.y * this.frameHeight)
     c.translateZ(17)
     c.updateMatrixWorld()
     return c
@@ -94,11 +142,13 @@ export class Lens {
   }
   desk(seat: Seat, pull = 0) {
     const c = this.eye
-    const eye = localToWorld(seat, 0.827, 1.317)
-    const center = localToWorld(seat, 0.071, -0.409)
-    c.position.set(eye.x, 1.663, eye.z)
-    c.lookAt(this.target.set(center.x, 1.04, center.z))
-    c.fov = clamp(T.MathUtils.radToDeg(2 * Math.atan(0.568 / this.aspect)), 38, 90) + pull * 10
+    // Look from above the right aisle. The sightline to the left bezel
+    // clears even the widest headset, without crossing the next desk.
+    const eye = localToWorld(seat, 1.51, 0.82)
+    const center = localToWorld(seat, 0.052, -0.484)
+    c.position.set(eye.x, 1.844, eye.z)
+    c.lookAt(this.target.set(center.x, 1.151, center.z))
+    c.fov = clamp(T.MathUtils.radToDeg(2 * Math.atan(0.474 / this.aspect)), 38, 90) + pull * 10
     c.updateProjectionMatrix()
     c.updateMatrixWorld()
     return c

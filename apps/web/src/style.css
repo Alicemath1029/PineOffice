@@ -2522,65 +2522,157 @@ details > .timeline {
 .check-tabs {
   flex-wrap: wrap;
 }
-.monitor-pane {
-  border-radius: 16px;
-  overflow: hidden;
-  background: #12332e;
-  color: #d8f7e3;
+.stage:not(.list-mode) {
+  container-type: inline-size;
 }
-.monitor-head {
+.stage-top .orbit-tools button {
+  width: 34px;
+  padding: 0;
+}
+.stage-top .orbit-tools button.view-home {
+  width: auto;
+  padding: 0 7px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.orbit-tools .view-home[data-changed='true'] {
+  background: #e1eee3;
+  color: var(--green);
+}
+.orbit-tools .view-home[data-changed='true'] svg {
+  transform: rotate(45deg);
+}
+.orbit-tools .view-home svg {
+  transition: transform 0.18s ease;
+}
+.stage-bottom .desk-open {
+  background: var(--green);
+  color: white;
+  border-color: #ffffff70;
+}
+.stage-bottom .desk-open:hover {
+  background: #227659;
+}
+.staff-main {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 10px 13px;
-  background: #21443e;
-  font-size: 13px;
+  position: relative;
 }
-.monitor-head button {
-  padding: 6px 10px;
-  color: #d8f7e3;
-  border-radius: 8px;
+.staff-main .person {
+  min-width: 0;
+  flex: 1;
 }
-.monitor-head button[aria-pressed='true'] {
-  background: #d7efdc;
-  color: #0f4338;
-}
-.monitor-pane pre,
-.monitor-page {
-  margin: 0;
-  padding: 18px;
-  height: min(52dvh, 466px);
-  overflow: auto;
-}
-.monitor-pane pre {
-  font:
-    13px/1.85 ui-monospace,
-    monospace;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.monitor-page img {
-  display: block;
+.staff-screen {
+  position: relative;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  margin: 0 6px 0 1px;
   border-radius: 10px;
-  margin: 12px auto;
-  max-height: 92%;
-  max-width: 100%;
+  color: #607c6e;
+  background: #edf2ec;
 }
-.monitor-page select {
-  color: var(--ink);
+.staff-screen:focus-visible,
+.staff-screen:hover {
+  color: #fff;
+  background: #296451;
 }
-.monitor-pane .empty {
-  color: #d8f7e3;
+.staff-screen svg {
+  width: 18px;
+  height: 18px;
 }
-@media (max-width: 398px) {
-  .monitor-head {
-    padding: 8px;
+.staff-screen[data-active='true'] {
+  color: var(--green);
+  background: #d8f2e4;
+}
+.staff-screen[data-active='true']::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  position: absolute;
+  top: 4px;
+  right: 3px;
+  border-radius: 50%;
+  background: #2bbe70;
+  border: 1px solid #f4fffa;
+}
+@media (max-width: 560px) {
+  .staff-main {
+    min-width: 0;
   }
-  .monitor-head button {
-    padding: 5px 6px;
+  .staff-screen {
+    position: absolute;
+    right: 0;
+    top: 0;
+    width: 27px;
+    height: 27px;
+    border-radius: 9px;
+    margin: 0;
   }
-  .monitor-head span:last-child {
-    font-size: 11px;
+  .staff-screen svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@container (max-width:710px) {
+  .stage-top .orbit-tools button.view-home span {
+    display: none;
+  }
+  .stage-top .orbit-tools button.view-home {
+    width: 32px;
+    padding: 0;
+  }
+  .stage-top .float-group.orbit-tools button {
+    padding: 0;
+    width: 32px;
+  }
+}
+@container (max-width:604px) {
+  .stage-top .orbit-tools {
+    position: absolute;
+    top: 53px;
+    right: 0;
+    height: 39px;
+  }
+  .stage-bottom.at-station .toys button span {
+    display: none;
+  }
+  .stage-bottom.at-station .toys button {
+    padding: 0 6px;
+  }
+  .stage-bottom.at-station .toys {
+    height: 45px;
+    gap: 4px;
+    padding: 4px;
+  }
+}
+@container (max-width:520px) {
+  .stage-top .float-group.orbit-tools {
+    top: 46px;
+    height: 35px;
+    gap: 0;
+  }
+  .stage-top .float-group.orbit-tools button {
+    width: 29px;
+  }
+  .stage-top .zoom-tools[data-zoomed='true'] {
+    top: 46px;
+    right: 102px;
+  }
+}
+@container (max-width:396px) {
+  .stage-bottom.at-station .toys {
+    display: none;
+  }
+  .stage-top .float-group.orbit-tools button:not(.view-home) {
+    display: none;
+  }
+  .stage-top .float-group.orbit-tools {
+    top: 45px;
+  }
+  .stage-top .zoom-tools[data-zoomed='true'] {
+    right: 42px;
+    top: 45px;
   }
 }
 .center-grid {

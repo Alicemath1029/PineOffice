@@ -1,0 +1,137 @@
+import { Vector3 } from 'three'
+import type { Page } from '@playwright/test'
+import { Lens } from '../../apps/web/src/scene/camera.js'
+import { layout, localToWorld } from '../../apps/web/src/scene/layout.js'
+import { expect, test } from './fixtures.js'
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const home = (page: Page) => button(page, '恢复正面视角')
+const label = (page: Page) =>
+  page
+    .locator('[data-seat-id]')
+    .first()
+    .evaluate((el: HTMLElement) => ({
+      x: parseFloat(el.style.left),
+      y: parseFloat(el.style.top),
+    }))
+async function scene(page: Page) {
+  await expect(page.locator('[data-seat-id]:visible')).toHaveCount(3)
+  const box = await page.locator('canvas.pine-world').boundingBox()
+  if (!box) throw Error('三维场景未启动')
+  return box
+}
+
+// Project real monitor coordinates through the public camera, then click
+// through the canvas. No scene state or pick handlers are mocked.
+function screenPoint(box: Awaited<ReturnType<typeof scene>>, index: number, yaw = 0) {
+  const plan = layout(3, box.width / box.height < 0.735)
+  const lens = new Lens(plan)
+  lens.resize(box.width, box.height)
+  lens.rotate(yaw)
+  const monitor = localToWorld(plan.seats[index], 0.215, yaw ? -0.91 : -0.826)
+  const p = new Vector3(monitor.x, 1.32, monitor.z).project(lens.overview())
+  return { x: box.x + ((1 + p.x) * box.width) / 2, y: box.y + ((1 - p.y) * box.height) / 2 }
+}
+
+async function pick(page: Page, point: { x: number; y: number }, id: string) {
+  await page.mouse.click(point.x, point.y)
+  const d = page.getByRole('dialog', { name: '工位屏幕' })
+  await expect(d.locator('.agent-desktop')).toHaveAttribute('data-employee-id', id)
+  await d.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(d).toHaveCount(0)
+}
+
+async function reset(page: Page, start: Awaited<ReturnType<typeof label>>) {
+  await home(page).click()
+  await expect(home(page)).toHaveAttribute('data-changed', 'false')
+  await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).toHaveText('100%')
+  await expect.poll(() => label(page)).toEqual(start)
+}
+
+test.use({ contextOptions: { reducedMotion: 'reduce' } })
+
+test('拖动画面环绕，平移、缩放和恢复正面，显示器正反两面均可点选', async ({ page, studio }) => {
+  await studio.open(page)
+  const box = await scene(page)
+  const people = studio.office.team(studio.office.lobby().workspaces[0].id)
+  const front = screenPoint(box, 1)
+  const start = await label(page)
+  await pick(page, front, people[1].id)
+  await page.mouse.move(front.x, front.y)
+  await page.mouse.down()
+  await page.mouse.move(front.x - box.width * 0.32, front.y + 70, { steps: 10 })
+  await page.mouse.up()
+  await expect(home(page)).toHaveAttribute('data-changed', 'true')
+  await expect.poll(() => label(page)).not.toEqual(start)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await reset(page, start)
+
+  await page.mouse.move(front.x, front.y)
+  await page.keyboard.down('Shift')
+  await page.mouse.down()
+  await page.mouse.move(front.x + 45, front.y + 26, { steps: 4 })
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  await expect.poll(() => label(page)).toEqual({ x: start.x + 45, y: start.y + 26 })
+  await page.mouse.wheel(0, -180)
+  await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).not.toHaveText('100%')
+  await reset(page, start)
+  await button(page, '向左旋转').click()
+  await expect.poll(() => label(page)).not.toEqual(start)
+  await button(page, '向右旋转').click()
+  await expect.poll(() => label(page)).toEqual(start)
+  for (let i = 0; i < 6; i++) await button(page, '向右旋转').click()
+  // Wait for the label projection rather than just the sixth click. The
+  // preceding frame at 150° already has the first desk on the right.
+  await expect
+    .poll(() =>
+      page.locator('[data-seat-id]').evaluateAll((labels) => {
+        const [a, , b] = labels.map((el) => (el as HTMLElement).style)
+        return parseFloat(a.left) > parseFloat(b.left) && a.top === b.top
+      }),
+    )
+    .toBe(true)
+  await pick(page, screenPoint(box, 2, Math.PI), people[2].id)
+  await reset(page, start)
+})
+
+test.describe('触控总览', () => {
+  test.use({ viewport: { width: 390, height: 840 }, hasTouch: true, isMobile: true })
+  test('单指拖动不误触工位，双指可平移和缩放', async ({ page, studio }) => {
+    await studio.open(page)
+    const box = await scene(page)
+    const start = await label(page)
+    const finger = await page.context().newCDPSession(page)
+    const move = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...points: [number, number][]) =>
+      finger.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y], id) => ({
+          x: box.x + x * box.width,
+          y: box.y + y * box.height,
+          id,
+        })),
+      })
+    try {
+      await move('touchStart', [0.55, 0.55])
+      await move('touchMove', [0.44, 0.62])
+      await move('touchMove', [0.21, 0.67])
+      await move('touchEnd')
+      await expect(home(page)).toHaveAttribute('data-changed', 'true')
+      await expect.poll(() => label(page)).not.toEqual(start)
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await reset(page, start)
+      await move('touchStart', [0.25, 0.59], [0.67, 0.59])
+      await move('touchMove', [0.32, 0.65], [0.74, 0.65])
+      await expect.poll(async () => (await label(page)).x).toBeGreaterThan(start.x + 9)
+      await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).toHaveText('100%')
+      await expect.poll(async () => (await label(page)).y).toBeGreaterThan(start.y + 7)
+      await move('touchMove', [0.12, 0.65], [0.82, 0.65])
+      await move('touchEnd')
+      await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).not.toHaveText('100%')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await reset(page, start)
+    } finally {
+      await finger.detach()
+    }
+  })
+})

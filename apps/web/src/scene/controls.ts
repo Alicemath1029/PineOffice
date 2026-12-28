@@ -14,6 +14,10 @@ export function picking(stations: Station[], walls: T.Group[]) {
   const parts = new Map<T.Object3D, { index: number; kind: PickKind; defectId?: string }>()
   const furniture: T.Object3D[] = []
   const sphere = new T.Sphere()
+  const local = new T.Vector3()
+  // The screen texture is single-sided. A ray from behind first hits the
+  // monitor casing, merged into the desk mesh. Test only that local volume.
+  const monitor = new T.Box3(new T.Vector3(-0.58, 0.887, -0.947), new T.Vector3(0.58, 1.525, -0.826))
   stations.forEach((s, index) => {
     for (const [o, kind] of [
       [s.person.group, 'person'],
@@ -36,7 +40,9 @@ export function picking(stations: Station[], walls: T.Group[]) {
       true,
     )
     // Contact shadows are transparent decals and must never intercept pointer events.
-    return !blocking.some((hit) => hit.object instanceof T.Mesh && !hit.object.material.transparent)
+    return !blocking.some(
+      (hit) => visiblePart(hit) && hit.object instanceof T.Mesh && !hit.object.material.transparent,
+    )
   }
   return (camera: T.Camera, view: OfficeSceneProps['view'], x: number, y: number, keyboard = false) => {
     caster.far = view === 'walk' ? 2.61 : 65
@@ -44,6 +50,13 @@ export function picking(stations: Station[], walls: T.Group[]) {
     const hit = caster.intersectObjects(furniture, true).find(visiblePart)
     let distance = hit?.distance ?? caster.far
     let picked = hit && parts.get(hit.object)
+    if (
+      hit &&
+      picked &&
+      hit.object === stations[picked.index].frame &&
+      monitor.containsPoint(hit.object.worldToLocal(local.copy(hit.point)))
+    )
+      picked = { index: picked.index, kind: 'screen' }
     for (let index = 0; index < stations.length; index++) {
       for (const { model, id } of stations[index].objects.bugs) {
         if (!model.visible) continue
@@ -104,9 +117,15 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
     context.hover()
   }
   canvas.addEventListener('pointerleave', clearHover, { signal })
-  const distance = () => {
+  let pinch: ReturnType<Lens['pinch']> | undefined
+  function pair(): [number, number, number] {
     const [a, b] = points.values()
-    return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+    const box = canvas.getBoundingClientRect()
+    return [
+      ((a.x + b.x) * 0.5 - box.left) / box.width - 0.5,
+      ((a.y + b.y) * 0.5 - box.top) / box.height - 0.5,
+      Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+    ]
   }
   function stop() {
     stick.x = stick.y = 0
@@ -117,6 +136,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
     clearHover()
     keys.clear()
     points.clear()
+    pinch = undefined
     stop()
   }
   function moveJoystick(e: PointerEvent) {
@@ -152,7 +172,8 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
   canvas.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button !== 0 || settings().paused) return
+      if (e.button !== 0 || settings().paused || points.size >= 2) return
+      clearHover()
       canvas.focus({ preventScroll: true })
       if (!points.size) {
         pointer.x = e.clientX
@@ -161,6 +182,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       } else dragged = true
       canvas.setPointerCapture(e.pointerId)
       points.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (points.size === 2 && settings().view === 'overview') pinch = lens.pinch(...pair())
     },
     { signal },
   )
@@ -171,7 +193,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       const { view, paused } = settings()
       if (paused) return
       if (!start) {
-        if (view === 'overview' && e.pointerType === 'mouse') {
+        if (!points.size && view === 'overview' && e.pointerType === 'mouse') {
           if (hoverFrame) cancelAnimationFrame(hoverFrame)
           hoverFrame = requestAnimationFrame(() => {
             hoverFrame = 0
@@ -188,16 +210,20 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       dragged = true
       const dx = e.clientX - start.x,
         dy = e.clientY - start.y
-      const pinch = points.size === 2 && view === 'overview' ? distance() : 0
       start.x = e.clientX
       start.y = e.clientY
-      if (pinch) lens.zoom(distance() / pinch)
-      else if (view === 'walk') {
+      if (points.size === 2 && pinch) {
+        pinch(...pair())
+      } else if (view === 'walk') {
         lens.pose.yaw += dx * 0.00453
         lens.pose.pitch = T.MathUtils.clamp(lens.pose.pitch + dy * 0.00378, -1.02, 0.696)
       } else if (view === 'overview') {
-        clearHover()
-        lens.nudge(dx / canvas.clientWidth, dy / canvas.clientHeight)
+        if (e.shiftKey) lens.nudge(dx / canvas.clientWidth, dy / canvas.clientHeight)
+        else
+          lens.rotate(
+            (-dx * Math.PI) / Math.max(255, canvas.clientWidth * 0.67),
+            (dy * 1.68) / canvas.clientHeight,
+          )
       }
       invalidate()
     },
@@ -206,20 +232,27 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
   canvas.addEventListener(
     'pointerup',
     (e) => {
-      if (!points.delete(e.pointerId) || dragged || settings().paused) return
+      if (!points.delete(e.pointerId)) return
+      pinch = undefined
+      if (dragged || settings().paused) return
       const b = canvas.getBoundingClientRect()
       pick(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2)
     },
     { signal },
   )
-  canvas.addEventListener('lostpointercapture', (e) => points.delete(e.pointerId), { signal })
+  const cancelPointer = (e: PointerEvent) => {
+    if (points.delete(e.pointerId)) pinch = undefined
+  }
+  canvas.addEventListener('lostpointercapture', cancelPointer, { signal })
+  canvas.addEventListener('pointercancel', cancelPointer, { signal })
   canvas.addEventListener(
     'wheel',
     (e) => {
       if (settings().paused || settings().view !== 'overview' || e.metaKey || e.ctrlKey) return
       e.preventDefault()
       clearHover()
-      lens.zoom(Math.exp(-e.deltaY * 0.00137))
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1
+      lens.zoom(Math.exp(-e.deltaY * unit * 0.00137))
       invalidate()
     },
     { passive: false, signal },

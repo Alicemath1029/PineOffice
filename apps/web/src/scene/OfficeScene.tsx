@@ -46,6 +46,9 @@ export default function OfficeScene(props: OfficeSceneProps) {
       world.current = null
       try {
         world.current = engine(surface, joystick, latest.current, tall)
+        const { orbitControl, onOrbitChange } = latest.current
+        if (orbitControl) orbitControl.current = world.current
+        onOrbitChange?.(world.current.hasOrbit())
       } catch {
         latest.current.onFallback()
       }
@@ -56,6 +59,7 @@ export default function OfficeScene(props: OfficeSceneProps) {
     arrange()
     return () => {
       observer.disconnect()
+      if (latest.current.orbitControl) latest.current.orbitControl.current = null
       world.current?.dispose()
       world.current = null
     }
@@ -68,7 +72,7 @@ export default function OfficeScene(props: OfficeSceneProps) {
         aria-label={
           props.view === 'walk'
             ? '巡视办公室。用 WASD 移动，拖动环视，靠近后按 E 查看，Esc 返回。'
-            : '三维办公室。可通过工位按钮选择员工。'
+            : '三维办公室。拖动旋转与俯仰，滚轮或双指缩放。点击电脑查看员工的处理过程。'
         }
         tabIndex={props.view === 'walk' && !props.paused ? 0 : -1}
       />
