@@ -7,7 +7,14 @@ export function period(room: Room, hour = new Date().getHours()) {
   return hour >= 20 || hour < 6 ? 'night' : hour < 8 || hour >= 17 ? 'sunset' : 'day'
 }
 
-export function sky(g: CanvasRenderingContext2D, w: number, h: number, room: Room, random: () => number) {
+export function sky(
+  g: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  room: Room,
+  random: () => number,
+  bleed: number,
+) {
   const time = period(room)
   if (time === 'night') {
     const tint = g.createLinearGradient(0, 0, 0, h)
@@ -15,7 +22,7 @@ export function sky(g: CanvasRenderingContext2D, w: number, h: number, room: Roo
     tint.addColorStop(0.62, '#243d74c7')
     tint.addColorStop(1, '#0a254db6')
     g.fillStyle = tint
-    g.fillRect(0, 0, w, h)
+    g.fillRect(0, -bleed, w, h + 2 * bleed)
     g.fillStyle = '#fffadd'
     for (let i = 0; i < 134; i++) {
       g.globalAlpha = 0.36 + 0.62 * random()
@@ -42,11 +49,11 @@ export function sky(g: CanvasRenderingContext2D, w: number, h: number, room: Roo
     tint.addColorStop(0.55, '#ff975e88')
     tint.addColorStop(1, '#79384b52')
     g.fillStyle = tint
-    g.fillRect(0, 0, w, h)
+    g.fillRect(0, -bleed, w, h + 2 * bleed)
   }
   if (room.weather !== 'clear') {
     g.fillStyle = room.weather === 'snow' ? (time === 'night' ? '#dcf0fb20' : '#dcf0fb63') : '#30496554'
-    g.fillRect(0, 0, w, h)
+    g.fillRect(0, -bleed, w, h + 2 * bleed)
   }
 }
 

@@ -33,7 +33,10 @@ export class Lens {
   readonly eye = new T.PerspectiveCamera(55, 1, 0.038, 70)
   readonly target = new T.Vector3()
   readonly pose: Pose
-  private plan: Plan
+  private readonly centerZ: number
+  private readonly orbitDiameter: number
+  private readonly minimumWidth: number
+  private readonly minimumHeight: number
   private frameHeight = 8
   private frameWidth = 9
   private defaultPitch = 0.62
@@ -42,7 +45,15 @@ export class Lens {
   private pan = { x: 0, y: 0 }
   private aspect = 1
   constructor(plan: Plan) {
-    this.plan = plan
+    this.centerZ = 1.675 * (plan.rows - 1)
+    // A seat sweeps a circle about the pivot. Its projected horizontal
+    // excursion never exceeds this radius, regardless of yaw.
+    this.orbitDiameter =
+      2 * Math.max(0, ...plan.seats.map((seat) => Math.hypot(seat.x, seat.z - this.centerZ)))
+    const base = plan.columns === 3 ? 8.74 : plan.columns === 1 ? 4.83 : 6.83
+    this.minimumWidth = Math.max(base, this.orbitDiameter + 3.15)
+    // In multi-row layouts the far monitors face away from the pivot.
+    this.minimumHeight = this.orbitDiameter + (plan.rows > 1 ? 2.32 : 1.4)
     this.pose = homePose(plan)
   }
   resize(w: number, h: number) {
@@ -55,16 +66,10 @@ export class Lens {
     this.frame()
   }
   private frame() {
-    // Fit the rotated array of desks, padding the projected centres for the
-    // monitor, chair and label. Keep the original straight-on composition.
-    const spanX = this.plan.columns === 3 ? 5.44 : this.plan.columns === 1 ? 0.7 : 3
-    const spanZ = (this.plan.rows - 1) * 3.35
-    const c = Math.abs(Math.cos(this.yaw)),
-      s = Math.abs(Math.sin(this.yaw))
-    const base = this.plan.columns === 3 ? 8.74 : this.plan.columns === 1 ? 4.83 : 6.83
-    const minWidth = Math.max(base, spanX * c + spanZ * s + 3.3)
-    const minHeight = 3.98 + (spanZ * c + spanX * s) * Math.sin(this.pitch)
-    this.frameWidth = Math.max(minWidth, this.aspect * minHeight)
+    // Fit once per viewport. Leave room for chairs and labels at the default
+    // elevation, and for the full orbit of the seat centres at steep angles.
+    const minHeight = Math.max(3.72 + this.orbitDiameter * Math.sin(this.defaultPitch), this.minimumHeight)
+    this.frameWidth = Math.max(this.minimumWidth, this.aspect * minHeight)
     this.frameHeight = this.frameWidth / this.aspect
     Object.assign(this.ortho, {
       left: -this.frameWidth / 2,
@@ -80,7 +85,6 @@ export class Lens {
     this.yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
     if (Math.abs(this.yaw) < 1e-8) this.yaw = 0
     this.pitch = clamp(this.pitch + pitchDelta, 0.36, 1.29)
-    this.frame()
   }
   hasOrbit() {
     return (
@@ -121,9 +125,9 @@ export class Lens {
     }
   }
   overview() {
-    const { ortho: c, plan } = this
+    const c = this.ortho
     c.rotation.set(-this.pitch, this.yaw, 0, 'YXZ')
-    c.position.set(0, 1.218, 1.675 * (plan.rows - 1))
+    c.position.set(0, 1.218, this.centerZ)
     // Use camera axes so dragging remains screen-aligned behind the room too.
     c.translateX(this.pan.x * this.frameWidth)
     c.translateY(this.pan.y * this.frameHeight)

@@ -110,6 +110,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
   const arrow = joystick.firstElementChild as HTMLElement
   let dragged = false,
     controller: number | undefined
+  let levelY: number | undefined
   let hoverFrame = 0
   function clearHover() {
     if (hoverFrame) cancelAnimationFrame(hoverFrame)
@@ -175,6 +176,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       if (e.button !== 0 || settings().paused || points.size >= 2) return
       clearHover()
       canvas.focus({ preventScroll: true })
+      levelY = undefined
       if (!points.size) {
         pointer.x = e.clientX
         pointer.y = e.clientY
@@ -207,9 +209,20 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
         return
       }
       if (!dragged && Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) < 5) return
+      const dx = e.clientX - start.x
+      let dy = e.clientY - start.y
+      // A horizontal orbit should stay level through small hand movements.
+      // Intentional diagonal drags, panning and pinching remain one-to-one.
+      if (view === 'overview' && !e.shiftKey && points.size === 1) {
+        if (!dragged && Math.abs(dx) > 2.5 * Math.abs(dy)) levelY = start.y
+        if (levelY !== undefined) {
+          const offset = e.clientY - levelY
+          const slack = T.MathUtils.clamp(canvas.clientHeight * 0.016, 6, 14)
+          dy = offset - T.MathUtils.clamp(offset, -slack, slack)
+          if (dy) levelY = undefined
+        }
+      } else levelY = undefined
       dragged = true
-      const dx = e.clientX - start.x,
-        dy = e.clientY - start.y
       start.x = e.clientX
       start.y = e.clientY
       if (points.size === 2 && pinch) {

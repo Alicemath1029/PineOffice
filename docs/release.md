@@ -1,4 +1,14 @@
-# 松屿工作室 2.1.0 · 环绕视角与员工电脑
+# 松屿工作室 2.1.1 · 旋转视角修正
+
+2026 年 12 月 28 日 · [正面](../output/preview/v211/front.png) · [旋转 30°](../output/preview/v211/turn.png) · [侧面](../output/preview/v211/side.png) · [转角窗景](../output/preview/v211/windows.png)
+
+- 总览根据当前画布和工位绕中心旋转所需的空间确定取景范围。横向旋转和上下俯仰都保持当前缩放。原来展开后的正面取景较紧，新版在两侧预留了旋转空间。
+- 横向拖动时会过滤小幅上下偏移。明显的竖直或斜向拖动仍会调整俯仰。窗外远景随视角校正，太阳和月亮保持圆形，两侧湖面等高。
+- `tests/scene/orbit.test.ts` 覆盖一至六人工位、宽屏和竖屏、放大后旋转、显示器边界及窗外图像比例。`tests/browser/orbit.spec.ts` 覆盖展开后横拖、俯仰、平移、缩放、复位和点选。
+
+---
+
+## 松屿工作室 2.1.0 · 环绕视角与员工电脑
 
 2026 年 12 月 28 日 · [使用指南](../README.md) · [旋转总览](../output/preview/v21/orbit.png) · [反向视角](../output/preview/v21/back.png) · [工位特写](../output/preview/v21/desk.png) · [执行过程](../output/preview/v21/process.png) · [代码节选](../output/preview/v21/code.png) · [验证步骤](../output/preview/v21/check.png) · [页面截图](../output/preview/v21/page.png) · [手机端报告](../output/preview/v21/mobile.png)
 

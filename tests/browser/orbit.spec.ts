@@ -95,6 +95,31 @@ test('拖动画面环绕，平移、缩放和恢复正面，显示器正反两�
   await reset(page, start)
 })
 
+test('展开后横拖容忍小幅上下抖动，主动倾斜仍可调节俯角', async ({ page, studio }) => {
+  await studio.open(page)
+  const prior = await scene(page)
+  const original = await label(page)
+  await button(page, '展开场景').click()
+  await expect
+    .poll(() => page.locator('canvas.pine-world').evaluate((el) => el.clientWidth))
+    .toBeGreaterThan(prior.width)
+  await expect.poll(() => label(page)).not.toEqual(original)
+  const box = await scene(page)
+  const start = await label(page)
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 180, y + 5, { steps: 6 })
+  await expect.poll(() => label(page)).not.toEqual(start)
+  await page.mouse.move(x, y - 6, { steps: 6 })
+  await expect.poll(() => label(page)).toEqual(start)
+  await page.mouse.move(x, y + 100, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await label(page)).y).not.toEqual(start.y)
+  await reset(page, start)
+})
+
 test.describe('触控总览', () => {
   test.use({ viewport: { width: 390, height: 840 }, hasTouch: true, isMobile: true })
   test('单指拖动不误触工位，双指可平移和缩放', async ({ page, studio }) => {

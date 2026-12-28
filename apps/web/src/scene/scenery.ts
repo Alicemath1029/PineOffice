@@ -60,10 +60,17 @@ function gradient(g: CanvasRenderingContext2D, top: number, bottom: number, ...c
   return paint
 }
 
+const lakeWidth = 1920
+const lakeHeight = 560
+const bleed = 232
+const landscapeSpan = 9.44
+
 // A single illustrated panorama. Render the reflected shore and the small wavelets
 // into the texture once, so even close to the glass there is no extra render pass.
 function landscape(decor: Room) {
-  return canvas(1920, 560, (g, w, h) => {
+  return canvas(lakeWidth, lakeHeight + 2 * bleed, (g, w) => {
+    const h = lakeHeight
+    g.translate(0, bleed)
     const rand = generator(619)
     const boatX = 722,
       sunX = 680,
@@ -80,13 +87,13 @@ function landscape(decor: Room) {
       g.fill()
     }
     g.fillStyle = gradient(g, 0, shore, '#599bc6', '#8dccdc', '#c8e9e2', '#fff1c5')
-    g.fillRect(0, 0, w, shore)
+    g.fillRect(0, -bleed, w, shore + bleed)
     const halo = g.createRadialGradient(sunX, sunY, 30, sunX, sunY, 378)
     halo.addColorStop(0, '#fff8be')
     halo.addColorStop(0.28, '#fff1b5b0')
     halo.addColorStop(1, '#fffbd000')
     g.fillStyle = halo
-    g.fillRect(0, 0, w, shore)
+    g.fillRect(0, -bleed, w, shore + bleed)
 
     for (const [x, y, s] of [
       [346, 211, 1.2],
@@ -193,7 +200,7 @@ function landscape(decor: Room) {
 
     // Flip the shore into the water in progressively fainter, displaced strips.
     g.fillStyle = gradient(g, shore, h, '#bae4d6', '#82c8be', '#569fa1')
-    g.fillRect(0, shore, w, h - shore)
+    g.fillRect(0, shore, w, h + bleed - shore)
     const reflection = canvas(w, 132, (r) => {
       r.translate(0, 132)
       r.scale(1, -1)
@@ -251,8 +258,54 @@ function landscape(decor: Room) {
         pine(x, y, 110 + rand() * 77, ['#509887', '#377765', '#235e52'][i])
       }
     }
-    sky(g, w, h, decor, rand)
+    // At a grazing angle the visible slice extends well beyond the original
+    // crop. Finish both edges in a solid colour so clamping leaves no streaks.
+    g.fillStyle = gradient(g, h - 24, h + 94, '#235e5200', '#174b43')
+    g.fillRect(0, h - 24, w, bleed + 24)
+    sky(g, w, h, decor, rand, bleed)
   })
+}
+
+// A window is an aperture, not a framed print. In the orthographic view,
+// map the pane's local right and up vectors into camera space. Sampling at
+// one common density along both axes keeps the sun round and the water level.
+type Pane = ReturnType<typeof texture>
+
+function windowView(panel: Pane, side: boolean) {
+  const { width, height } = panel.geometry.parameters
+  const map = panel.material.map!
+  const right = v(1, 0, 0).applyQuaternion(panel.quaternion)
+  const projected = new T.Vector3()
+  const density = lakeWidth / landscapeSpan / (lakeHeight + 2 * bleed)
+  map.matrixAutoUpdate = false
+  return (camera: T.Camera, overview: boolean, rise: number) => {
+    projected.copy(right).transformDirection(camera.matrixWorldInverse)
+    const crop = side ? 0.519 : width / landscapeSpan
+    const u = overview ? (width * projected.x) / landscapeSpan : crop
+    const slope = overview ? width * projected.y * density : 0
+    const up = overview
+      ? height * camera.matrixWorldInverse.elements[5] * density
+      : lakeHeight / (lakeHeight + 2 * bleed)
+    const start = side ? 1 - u : (1 - u) / 2
+    map.matrix.set(u, 0, start, slope, up, 0.5 + rise * density - (slope + up) / 2, 0, 0, 1)
+  }
+}
+
+export function panorama(rear: Pane, east: Pane) {
+  const backView = windowView(rear, false)
+  const sideView = windowView(east, true)
+  const offset = east.position.clone().sub(rear.position)
+  const vertical = new T.Vector3()
+  return (camera: T.Camera, overview: boolean) => {
+    // Either window can leave the shot. Give the more face-on pane more
+    // weight so both shores stay at one height through the corner.
+    const dx = Math.max(0, camera.matrixWorldInverse.elements[8])
+    const dz = Math.max(0, camera.matrixWorldInverse.elements[0])
+    const gap = overview ? offset.dot(vertical.setFromMatrixColumn(camera.matrixWorld, 1)) : 0
+    const weight = (dx * dx) / (dx * dx + dz * dz || 1)
+    if (!overview || dz > 0) backView(camera, overview, -gap * weight)
+    if (!overview || dx > 0) sideView(camera, overview, gap * (1 - weight))
+  }
 }
 
 function print() {
@@ -551,10 +604,7 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
   // The east window looks onto a separate crop of the same shore. Slender
   // frames, a sill and wall-mounted fixtures stay clear of walkable space.
   const bay = Math.min(5.6, f - b - 2.54)
-  const sceneryMap = texture(rightWall, lake, x - 0.012, 2.39, centre, bay, 2.49, -Math.PI / 2).material
-    .map!
-  sceneryMap.repeat.x = 0.519
-  sceneryMap.offset.x = 0.481
+  const east = texture(rightWall, lake, x - 0.012, 2.39, centre, bay, 2.49, -Math.PI / 2)
   shapes(
     rightWall,
     (s) => {
@@ -603,11 +653,8 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     },
     false,
   )
-  const { map } = texture(backWall, lake, 0, 2.414, b - 0.117, 2 * x, 3.445).material
-  if (map) {
-    map.repeat.x = Math.min(1, x / 4.72)
-    map.offset.x = (1 - map.repeat.x) / 2
-  }
+  const rear = texture(backWall, lake, 0, 2.414, b - 0.117, 2 * x, 3.445)
+  const updatePanorama = panorama(rear, east)
   shapes(backWall, (s) => {
     const { box, rod, oval } = s
     box(wood, 0, 0.763, b + 0.16, 2 * x, 0.065, 0.56)
@@ -806,6 +853,7 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     backWall.visible = !overview || direction.z < -edge
     leftWall.visible = !overview || direction.x <= edge
     rightWall.visible = !overview || direction.x >= -edge
+    updatePanorama(camera, overview)
     return front !== backWall.visible || shelf !== leftWall.visible
   }
   return { cutaway, backWall, walls: [room, nearWall, backWall, leftWall, rightWall] }
