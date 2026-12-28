@@ -42,7 +42,7 @@ export type Corner = keyof Room['furniture']
 export type Furniture = Room['furniture'][Corner]
 export const defaultRoom = (): Room => ({
   version: 0,
-  time: 'day',
+  time: 'local',
   weather: 'clear',
   rug: 'sage',
   items: [],

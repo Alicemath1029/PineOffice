@@ -1,4 +1,14 @@
-# 松屿工作室 2.1.2 · 工位与镜头对齐
+# 松屿工作室 2.2.0 · 工位环绕与窗外天色
+
+2026 年 12 月 28 日 · [清晨](../output/preview/v22/dawn.png) · [白天](../output/preview/v22/day.png) · [黄昏](../output/preview/v22/sunset.png) · [夜晚](../output/preview/v22/night.png) · [走近工位](../output/preview/v22/defaultDesk.png) · [旋转后](../output/preview/v22/deskSide.png) · [夜间工位](../output/preview/v22/deskNight.png)
+
+- 点员工走近工位，左右拖动可环绕一整圈，上下拖动调节俯仰。滚轮或双指缩放，点击指南针复位。旋转后仍可点「查看电脑」，返回办公室时保留原来的总览角度和缩放。
+- 窗外和室内照明默认跟随电脑的本地时间。05:00–08:00 逐渐天亮，17:00–20:00 逐渐入夜。夜晚会出现星月、村舍灯火和湖面倒影。使用固定时段，无需定位。演示和截图在演练项目中模拟了不同时刻。
+- 在「项目中心 → 办公室装修 → 光线与氛围」可固定天色，之前保存的固定选项会保留。回到应用时会重新同步本地时间，天色变化不会重置镜头。
+
+---
+
+## 松屿工作室 2.1.2 · 工位与镜头对齐
 
 2026 年 12 月 28 日 · [正面](../output/preview/v212/front.png) · [侧面](../output/preview/v212/side.png) · [高俯角对正](../output/preview/v212/aligned.png) · [自由旋转](../output/preview/v212/turn.png)
 

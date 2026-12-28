@@ -59,3 +59,9 @@
     height: clamp(240px, 37dvh, 380px);
   }
 }
+.decor-daylight {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}

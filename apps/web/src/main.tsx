@@ -189,6 +189,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const extraPending = !owner ? [] : lobby.workspaces.filter((o) => o.id !== w.id && o.pending > 0)
   const inList = list || fallback
   const activeView = inList ? 'overview' : view
+  const atDesk = activeView === 'desk'
   const staffTask = (p: Employee) => {
     const job =
       s.runs.find((r) => r.employeeId === p.id && live(r) && r.status !== 'queued') ??
@@ -446,8 +447,8 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                   if (!label) return
                   label.textContent = percent + '%'
                   label.parentElement?.setAttribute('data-zoomed', String(percent > 100))
-                  if (zoomOut.current) zoomOut.current.disabled = percent <= 100
-                  if (zoomIn.current) zoomIn.current.disabled = percent >= 260
+                  if (zoomOut.current) zoomOut.current.disabled = percent <= (atDesk ? 75 : 100)
+                  if (zoomIn.current) zoomIn.current.disabled = percent >= (atDesk ? 170 : 260)
                 }}
               />
               {people.map((p) => (
@@ -517,11 +518,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               </div>
             )}
             <span className="grow" />
-            {!inList && activeView === 'overview' && (
+            {!inList && activeView !== 'walk' && (
               <>
-                <div className="float-group orbit-tools" role="group" aria-label="场景旋转">
+                <div
+                  className={'float-group orbit-tools' + (atDesk ? ' desk-orbit' : '')}
+                  role="group"
+                  aria-label={atDesk ? '工位旋转' : '场景旋转'}
+                >
                   <button
-                    aria-label="向左旋转"
+                    aria-label={atDesk ? '向左旋转工位' : '向左旋转'}
                     title="向左旋转 30°"
                     onClick={() => orbit.current?.rotate(-Math.PI / 6)}
                   >
@@ -530,29 +535,35 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                   <button
                     className="view-home"
                     data-changed={turned}
-                    aria-label="恢复正面视角"
-                    title="拖动场景旋转，上下调整俯仰。点此还原"
+                    aria-label={atDesk ? '还原工位视角' : '恢复正面视角'}
+                    title={
+                      atDesk
+                        ? '拖动环绕工位，滚轮或双指缩放。点此还原'
+                        : '拖动场景旋转，上下调整俯仰。点此还原'
+                    }
                     onClick={() => orbit.current?.resetView()}
                   >
                     <CompassIcon weight="duotone" />
-                    <span>{turned ? '回到正面' : '拖动旋转'}</span>
+                    <span>{turned ? (atDesk ? '还原工位' : '回到正面') : '拖动旋转'}</span>
                   </button>
                   <button
-                    aria-label="向右旋转"
+                    aria-label={atDesk ? '向右旋转工位' : '向右旋转'}
                     title="向右旋转 30°"
                     onClick={() => orbit.current?.rotate(Math.PI / 6)}
                   >
                     <ArrowClockwiseIcon weight="bold" />
                   </button>
-                  <button
-                    className="view-align"
-                    aria-label="对正视角"
-                    title="对齐最近的墙面，保留俯仰和缩放"
-                    onClick={() => orbit.current?.align()}
-                  >
-                    <CrosshairSimpleIcon weight="bold" />
-                    <span>对正</span>
-                  </button>
+                  {!atDesk && (
+                    <button
+                      className="view-align"
+                      aria-label="对正视角"
+                      title="对齐最近的墙面，保留俯仰和缩放"
+                      onClick={() => orbit.current?.align()}
+                    >
+                      <CrosshairSimpleIcon weight="bold" />
+                      <span>对正</span>
+                    </button>
+                  )}
                 </div>
                 <div className="float-group zoom-tools" role="group" aria-label="场景缩放">
                   <button
@@ -902,7 +913,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               Shift 拖动或双指拖动平移。点击指南针还原视角。
             </p>
             <p>
-              点员工的显示器，或工作台姓名旁的电脑图标，查看该员工每次执行的步骤、终端摘要、代码变化和验收截图。
+              走近员工后，左右拖动环绕工位，上下调节俯角，滚轮或双指缩放。点指南针恢复工位特写，返回办公室保留原来的总览视角。点员工的显示器，或工作台姓名旁的电脑图标，查看该员工每次执行的步骤、终端摘要、代码变化和验收截图。
             </p>
             <h3>巡视办公室</h3>
             <p>

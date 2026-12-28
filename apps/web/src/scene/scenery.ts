@@ -2,7 +2,7 @@ import * as T from 'three'
 import { canvas, contacts, groupAt, shapes, texture, v, type Shapes, type Paint } from './shapes.js'
 import { cornerPoint, type Plan } from './layout.js'
 import { defaultRoom, type Room, type Furniture } from '../../../../packages/shared/room.js'
-import { sky } from './weather.js'
+import { daylightMix, sky, type Daylight } from './weather.js'
 
 const wood = 0x9c6649,
   birch = 0xecbb84,
@@ -67,14 +67,21 @@ const landscapeSpan = 9.44
 
 // A single illustrated panorama. Render the reflected shore and the small wavelets
 // into the texture once, so even close to the glass there is no extra render pass.
-function landscape(decor: Room) {
+const cottages = [
+  [1188, 382, 0.8],
+  [1237, 375, 0.79],
+  [1272, 373, 1.07],
+  [1317, 382, 0.95],
+  [1424, 388, 1.04],
+  [1461, 387, 0.69],
+]
+
+function landscape() {
   return canvas(lakeWidth, lakeHeight + 2 * bleed, (g, w) => {
     const h = lakeHeight
     g.translate(0, bleed)
     const rand = generator(619)
     const boatX = 722,
-      sunX = 680,
-      sunY = 261,
       shore = 397
     const fill = (paint: string | CanvasGradient, path: string) => {
       g.fillStyle = paint
@@ -88,13 +95,6 @@ function landscape(decor: Room) {
     }
     g.fillStyle = gradient(g, 0, shore, '#599bc6', '#8dccdc', '#c8e9e2', '#fff1c5')
     g.fillRect(0, -bleed, w, shore + bleed)
-    const halo = g.createRadialGradient(sunX, sunY, 30, sunX, sunY, 378)
-    halo.addColorStop(0, '#fff8be')
-    halo.addColorStop(0.28, '#fff1b5b0')
-    halo.addColorStop(1, '#fffbd000')
-    g.fillStyle = halo
-    g.fillRect(0, -bleed, w, shore + bleed)
-
     for (const [x, y, s] of [
       [346, 211, 1.2],
       [530, 288, 0.79],
@@ -170,14 +170,7 @@ function landscape(decor: Room) {
       pine(x, shore - rise - 19 * rand(), 72, '#598e83')
     }
     fill('#8da978', 'M1117 399 Q1211 358 1402 381 T1610 398Z')
-    for (const [x, y, s] of [
-      [1188, 382, 0.8],
-      [1237, 375, 0.79],
-      [1272, 373, 1.07],
-      [1317, 382, 0.95],
-      [1424, 388, 1.04],
-      [1461, 387, 0.69],
-    ]) {
+    for (const [x, y, s] of cottages) {
       g.save()
       g.translate(x, y)
       g.scale(s, s)
@@ -191,32 +184,19 @@ function landscape(decor: Room) {
       pine(x, 355 + rand() * 18, 44, '#417c6b')
     fill('#417c6b', 'M0 394 Q195 370 375 393 Q665 398 877 393 T1343 388 T1752 383 L1920 366 V399 H0Z')
 
-    const mist = g.createRadialGradient(sunX, sunY, 48, sunX, sunY, 340)
-    mist.addColorStop(0, '#ffdf9180')
-    mist.addColorStop(1, '#fff6c300')
-    g.fillStyle = mist
-    g.fillRect(0, 0, w, shore)
-    oval('#fffee3', sunX, sunY, 48, 48)
-
     // Flip the shore into the water in progressively fainter, displaced strips.
     g.fillStyle = gradient(g, shore, h, '#bae4d6', '#82c8be', '#569fa1')
     g.fillRect(0, shore, w, h + bleed - shore)
     const reflection = canvas(w, 132, (r) => {
       r.translate(0, 132)
       r.scale(1, -1)
-      r.drawImage(g.canvas, 0, shore - 132, w, 132, 0, 0, w, 132)
+      r.drawImage(g.canvas, 0, bleed + shore - 132, w, 132, 0, 0, w, 132)
     })
     for (let i = 0; i < 33; i++) {
       g.globalAlpha = 0.48 * (1 - i / 33)
       g.drawImage(reflection, 0, i * 4, w, 4, (rand() - 0.5) * i, shore + 2 * i, w, 2)
     }
     g.globalAlpha = 1
-    const glow = g.createLinearGradient(sunX - 240, 0, sunX + 240, 0)
-    glow.addColorStop(0, '#fffec500')
-    glow.addColorStop(0.5, '#fff4aeae')
-    glow.addColorStop(1, '#fffec500')
-    g.fillStyle = glow
-    g.fillRect(0, shore, w, h - shore)
     for (let i = 0; i < 440; i++) {
       oval(
         i % 4 ? '#f4ffe568' : '#42868342',
@@ -224,16 +204,6 @@ function landscape(decor: Room) {
         shore + rand() * 130,
         3 + rand() * 24,
         0.45 + rand() * 1.1,
-      )
-    }
-    for (let i = 0; i < 110; i++) {
-      const dy = rand() * 131
-      oval(
-        i % 2 ? '#fffdddde' : '#ffdc84bf',
-        sunX + (rand() - rand()) * (56 + dy * 0.67),
-        shore + dy,
-        3 + rand() * 17,
-        0.6 + rand() * 1.45,
       )
     }
     // A tiny cutter skims the edge of the sunlight.
@@ -262,7 +232,6 @@ function landscape(decor: Room) {
     // crop. Finish both edges in a solid colour so clamping leaves no streaks.
     g.fillStyle = gradient(g, h - 24, h + 94, '#235e5200', '#174b43')
     g.fillRect(0, h - 24, w, bleed + 24)
-    sky(g, w, h, decor, rand, bleed)
   })
 }
 
@@ -600,7 +569,9 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     false,
   )
   // Crop both ends equally in narrow rooms so the sun, boat and cabins retain their proportions.
-  const lake = landscape(decor)
+  const shoreline = landscape()
+  const lake = canvas(shoreline.width, shoreline.height)
+  const context = lake.getContext('2d')!
   // The east window looks onto a separate crop of the same shore. Slender
   // frames, a sill and wall-mounted fixtures stay clear of walkable space.
   const bay = Math.min(5.6, f - b - 2.54)
@@ -655,6 +626,24 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
   )
   const rear = texture(backWall, lake, 0, 2.414, b - 0.117, 2 * x, 3.445)
   const updatePanorama = panorama(rear, east)
+  // The panes use separate UV matrices and share one drawing and one GPU source.
+  east.material.map!.source = rear.material.map!.source
+  let last: Daylight | undefined
+  function updateSky(mix: Daylight) {
+    if (
+      last &&
+      last.dawn === mix.dawn &&
+      last.day === mix.day &&
+      last.night === mix.night &&
+      last.sunset === mix.sunset
+    )
+      return
+    sky(context, shoreline, bleed, decor.weather, mix, cottages, generator(3729))
+    last = mix
+    rear.material.map!.needsUpdate = true
+    east.material.map!.needsUpdate = true
+  }
+  updateSky(daylightMix(decor))
   shapes(backWall, (s) => {
     const { box, rod, oval } = s
     box(wood, 0, 0.763, b + 0.16, 2 * x, 0.065, 0.56)
@@ -856,5 +845,5 @@ export function scenery(scene: T.Scene, plan: Plan, decor: Room = defaultRoom())
     updatePanorama(camera, overview)
     return front !== backWall.visible || shelf !== leftWall.visible
   }
-  return { cutaway, backWall, walls: [room, nearWall, backWall, leftWall, rightWall] }
+  return { cutaway, updateSky, backWall, walls: [room, nearWall, backWall, leftWall, rightWall] }
 }

@@ -9,26 +9,10 @@ import { station } from './station.js'
 import { Effects } from './props.js'
 import { defaultRoom, type Room } from '../../../../packages/shared/room.js'
 import { motion } from './motion.js'
-import { weather, period } from './weather.js'
+import { weather, daylightMix } from './weather.js'
 
 function daylight(scene: T.Scene, depth: number, decor: Room) {
-  const time = period(decor)
-  // A softly lit backdrop below the model keeps open corners legible from any angle.
-  const backdrop = new T.CanvasTexture(
-    paintCanvas(256, 256, (ctx, w, h) => {
-      const palette =
-        time === 'night'
-          ? ['#5f7591', '#243447']
-          : time === 'sunset'
-            ? ['#fff3cb', '#dfad99']
-            : ['#f1f2d9', '#a7c9c0']
-      const light = ctx.createRadialGradient(w * 0.5, h * 0.46, 0, w * 0.5, h * 0.46, w * 0.76)
-      light.addColorStop(0, palette[0])
-      light.addColorStop(1, palette[1])
-      ctx.fillStyle = light
-      ctx.fillRect(0, 0, w, h)
-    }),
-  )
+  const backdrop = new T.CanvasTexture(paintCanvas(256, 256))
   backdrop.colorSpace = T.SRGBColorSpace
   scene.background = backdrop
   scene.fog = new T.Fog(0xf4efdb, 20, 44)
@@ -52,32 +36,43 @@ function daylight(scene: T.Scene, depth: number, decor: Room) {
   sun.shadow.radius = 3
   const fill = new T.DirectionalLight(0xe0f5ff, 1.21)
   fill.position.set(2.5, 4.5, 6)
-  if (time === 'night') {
-    hemi.color.set(0xaec3ff)
-    hemi.groundColor.set(0xfead80)
-    hemi.intensity = 1.22
-    sun.position.set(-4, 6.7, -3.5)
-    sun.color.set(0xa6bcff)
-    sun.intensity = 0.8
-    fill.color.set(0xffcf94)
-    fill.intensity = 1.48
-    const ambient = new T.PointLight(0xffbd76, 9, 9, 1.42)
-    ambient.position.set(0.45, 3.13, depth * 0.5 + 0.31)
-    scene.add(ambient)
-  } else if (time === 'sunset') {
-    hemi.color.set(0xf9d2ae)
-    hemi.intensity = 1.57
-    sun.color.set(0xffb875)
-    sun.intensity = 2.57
-    sun.position.y = 3.85
-    fill.color.set(0xffdfd2)
+  const ambient = new T.PointLight(0xffbd76, 0, 9, 1.42)
+  ambient.position.set(0.45, 3.13, depth * 0.5 + 0.31)
+  scene.add(hemi, sun, sun.target, fill, ambient)
+
+  // Keep the same lights and shadow camera at dusk and dawn. Interpolate in
+  // linear space using exactly the weights that colour the window panorama.
+  const temp = new T.Color()
+  const color = new T.Color()
+  const sky = (backdrop.image as HTMLCanvasElement).getContext('2d')!
+  return ({ day, dawn, sunset, night }: ReturnType<typeof daylightMix>) => {
+    const blend = (a: number, b: number, c: number, d: number) => {
+      color.set(a).multiplyScalar(day)
+      color.add(temp.set(b).multiplyScalar(dawn))
+      color.add(temp.set(c).multiplyScalar(sunset))
+      return color.add(temp.set(d).multiplyScalar(night))
+    }
+    const halo = sky.createRadialGradient(128, 118, 0, 128, 118, 195)
+    halo.addColorStop(0, blend(0xf1f2d9, 0xffebd7, 0xfff3cb, 0x5f7591).getStyle())
+    halo.addColorStop(1, blend(0xa7c9c0, 0xbbc9db, 0xdfad99, 0x243447).getStyle())
+    sky.fillStyle = halo
+    sky.fillRect(0, 0, 256, 256)
+    backdrop.needsUpdate = true
+    hemi.color.copy(blend(0xfff8ef, 0xffe0ce, 0xf9d2ae, 0xaec3ff))
+    hemi.groundColor.copy(blend(0xffe5d1, 0xffd5c1, 0xffe5d1, 0xfead80))
+    hemi.intensity = 1.88 * day + 1.56 * dawn + 1.57 * sunset + 1.22 * night
+    sun.position.set(-5 + night, 5.6 * day + 4.15 * dawn + 3.85 * sunset + 6.7 * night, -7 + 3.5 * night)
+    sun.color.copy(blend(0xffecbe, 0xffc99d, 0xffb875, 0xa6bcff))
+    sun.intensity = 2.27 * day + 2.2 * dawn + 2.57 * sunset + 0.8 * night
+    fill.color.copy(blend(0xe0f5ff, 0xffe5e0, 0xffdfd2, 0xffcf94))
+    fill.intensity = 1.21 + 0.27 * night
+    ambient.intensity = 9 * night
+    if (decor.weather !== 'clear') {
+      sun.intensity *= decor.weather === 'rain' ? 0.39 : 0.65
+      hemi.color.lerp(temp.set(0xcde4ff), 0.38)
+      fill.intensity *= 1.11
+    }
   }
-  if (decor.weather !== 'clear') {
-    sun.intensity *= decor.weather === 'rain' ? 0.39 : 0.65
-    hemi.color.lerp(new T.Color(0xcde4ff), 0.38)
-    fill.intensity *= 1.11
-  }
-  scene.add(hemi, sun, sun.target, fill)
 }
 
 // Only reposition anchored HTML controls when projection, labels or viewport change.
@@ -154,8 +149,11 @@ export function engine(
   renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.needsUpdate = true
   const scene = new T.Scene()
-  daylight(scene, 3.35 * (plan.rows - 1), decor)
-  const { walls, backWall, cutaway } = scenery(scene, plan, decor)
+  const illuminate = daylight(scene, 3.35 * (plan.rows - 1), decor)
+  const { walls, backWall, cutaway, updateSky } = scenery(scene, plan, decor)
+  let lightMix = daylightMix(decor)
+  illuminate(lightMix)
+  updateSky(lightMix)
   const precipitation = weather(backWall, plan, decor)
   const overlay = labels(host)
   const effects = new Effects()
@@ -214,17 +212,19 @@ export function engine(
   const zoomControl = initial.zoomControl
   let lastZoom = 0,
     lastOrbit = false
-  const allowOrbit = () => !settings.paused && settings.view === 'overview' && !disposed && !failed
+  const allowOrbit = () => !settings.paused && settings.view !== 'walk' && !disposed && !failed
   function rotate(radians: number) {
     if (!allowOrbit()) return
     input.reset()
-    lens.rotate(radians)
+    if (settings.view === 'desk') lens.rotateDesk(radians)
+    else lens.rotate(radians)
     invalidate()
   }
   function resetView() {
     if (!allowOrbit()) return
     input.reset()
-    lens.resetView()
+    if (settings.view === 'desk') lens.resetDesk()
+    else lens.resetView()
     invalidate()
   }
   const adjust = (action: 'in' | 'out' | 'fit') => {
@@ -232,7 +232,8 @@ export function engine(
     if (action === 'fit') return resetView()
     const value = lens.ortho.zoom
     const next = value + (action === 'in' ? 0.2 : -0.2)
-    lens.zoom(next / value)
+    if (settings.view === 'desk') lens.deskZoom += action === 'in' ? 0.15 : -0.15
+    else lens.zoom(next / value)
     invalidate()
   }
   if (zoomControl) zoomControl.current = adjust
@@ -254,7 +255,9 @@ export function engine(
   function refresh(next: OfficeSceneProps) {
     if (next.people.length !== stations.length) return
     if (next.view !== settings.view || next.paused !== settings.paused) input.reset()
+    if (next.view !== settings.view) lastZoom = 0
     if (next.view === 'desk' && (settings.view !== 'desk' || settings.selectedId !== next.selectedId)) {
+      lens.resetDesk()
       approach = next.reducedMotion ? 0 : 0.31
     }
     if (next.view !== 'desk' || next.reducedMotion || next.paused) approach = 0
@@ -299,17 +302,17 @@ export function engine(
       if (cutaway(camera, wide)) renderer.shadowMap.needsUpdate = true
       // A steep view projects the last row under the usual bottom toolbar.
       canvas.toggleAttribute('data-overhead', wide && -camera.rotation.x > 0.94)
-      if (wide) {
-        const orbit = lens.hasOrbit()
+      if (wide || desk) {
+        const orbit = desk ? lens.deskChanged() : lens.hasOrbit()
         if (orbit !== lastOrbit) settings.onOrbitChange?.(orbit)
         lastOrbit = orbit
         camera.getWorldDirection(facing)
         facing.y = 0
         facing.normalize()
       }
-      const percent = wide ? Math.round(lens.ortho.zoom * 100) : 0
+      const percent = Math.round((wide ? lens.ortho.zoom : desk ? lens.deskZoom : 0) * 100)
       if (lastZoom !== percent) {
-        if (wide) settings.onZoom?.(percent)
+        if (wide || desk) settings.onZoom?.(percent)
         lastZoom = percent
       }
       if (desk) overlay.hide()
@@ -366,7 +369,11 @@ export function engine(
       const dx = camera.position.x - seat.x,
         dz = camera.position.z - seat.z
       const near = view === 'walk' && Math.hypot(dx, dz) < 2.09
-      const direction = desk ? 1 : Math.sign(dx * Math.cos(seat.yaw) - dz * Math.sin(seat.yaw)) || 1
+      const lateral = dx * Math.cos(seat.yaw) - dz * Math.sin(seat.yaw)
+      const direction = desk
+        ? T.MathUtils.clamp(lateral / 0.72, -1, 1) *
+          T.MathUtils.clamp((1 + dz / Math.max(0.001, Math.hypot(dx, dz))) * 0.82, 0, 1)
+        : Math.sign(lateral) || 1
       const attending = (desk && chosen === index) || near || (wide && hovered === index)
       const attention =
         attending ||
@@ -405,6 +412,25 @@ export function engine(
       fail()
     }
   }
+  function syncTime() {
+    if (disposed || failed || document.hidden || decor.time !== 'local') return
+    const mix = daylightMix(decor)
+    if (
+      mix.day === lightMix.day &&
+      mix.night === lightMix.night &&
+      mix.dawn === lightMix.dawn &&
+      mix.sunset === lightMix.sunset
+    )
+      return
+    lightMix = mix
+    updateSky(mix)
+    illuminate(mix)
+    renderer.shadowMap.needsUpdate = true
+    invalidate()
+  }
+  const clock = decor.time === 'local' ? window.setInterval(syncTime, 60000) : undefined
+  window.addEventListener('focus', syncTime)
+  document.addEventListener('visibilitychange', syncTime)
   const sizeObserver = new ResizeObserver(resize)
   const viewObserver = new IntersectionObserver((entries) => {
     visible = entries[entries.length - 1].isIntersecting
@@ -428,7 +454,7 @@ export function engine(
       invalidate()
     },
     resetView,
-    hasOrbit: () => lens.hasOrbit(),
+    hasOrbit: () => (settings.view === 'desk' ? lens.deskChanged() : lens.hasOrbit()),
     dispose() {
       disposed = true
       if (zoomControl?.current === adjust) zoomControl.current = null
@@ -437,6 +463,9 @@ export function engine(
       input.dispose()
       sizeObserver.disconnect()
       viewObserver.disconnect()
+      window.clearInterval(clock)
+      window.removeEventListener('focus', syncTime)
+      document.removeEventListener('visibilitychange', syncTime)
       window.removeEventListener('resize', resize)
       document.removeEventListener('visibilitychange', invalidate)
       canvas.removeEventListener('webglcontextlost', fail)

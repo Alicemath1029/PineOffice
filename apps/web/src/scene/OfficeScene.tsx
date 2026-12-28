@@ -1,9 +1,8 @@
 /// <reference types="vite/client" />
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { engine } from './engine.js'
 import type { OfficeSceneProps } from './types.js'
 import './scene.css'
-import { period } from './weather.js'
 
 export type { ScenePerson, OfficeSceneProps, PickKind } from './types.js'
 
@@ -11,23 +10,8 @@ export default function OfficeScene(props: OfficeSceneProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const stick = useRef<HTMLDivElement>(null)
   const world = useRef<ReturnType<typeof engine> | null>(null)
-  const [hour, setHour] = useState(() => new Date().getHours())
-  useLayoutEffect(() => {
-    if (props.room?.time !== 'local') return
-    const sync = () => setHour(new Date().getHours())
-    sync()
-    const timer = window.setInterval(sync, 60000)
-    document.addEventListener('visibilitychange', sync)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', sync)
-    }
-  }, [props.room?.time])
-  const roster = JSON.stringify([
-    props.people.map((p) => [p.id, p.seatKey, p.appearance]),
-    props.room,
-    props.room && period(props.room, hour),
-  ])
+  // The engine updates local time in place, without recreating the camera.
+  const roster = JSON.stringify([props.people.map((p) => [p.id, p.seatKey, p.appearance]), props.room])
   const latest = useRef(props)
   useLayoutEffect(() => {
     latest.current = props
@@ -72,7 +56,9 @@ export default function OfficeScene(props: OfficeSceneProps) {
         aria-label={
           props.view === 'walk'
             ? '巡视办公室。用 WASD 移动，拖动环视，靠近后按 E 查看，Esc 返回。'
-            : '三维办公室。拖动旋转与俯仰，滚轮或双指缩放。点击电脑查看员工的处理过程。'
+            : props.view === 'desk'
+              ? '员工工位。拖动环绕与俯仰，滚轮或双指缩放。点击显示器查看电脑。'
+              : '三维办公室。拖动旋转与俯仰，滚轮或双指缩放。点击电脑查看员工的处理过程。'
         }
         tabIndex={props.view === 'walk' && !props.paused ? 0 : -1}
       />

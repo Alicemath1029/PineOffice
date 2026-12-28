@@ -337,6 +337,11 @@ export function Decorate({ s, close }: { s: Snapshot; close: () => void }) {
                 onChange={(weather) => change({ weather })}
               />
             </div>
+            {room.time === 'local' && (
+              <p className="decor-daylight">
+                窗景和室内灯光随本机时间变化，清晨 5 点开始亮起，傍晚 5 点开始入夜。
+              </p>
+            )}
             <Choice
               label="地毯颜色"
               value={room.rug}

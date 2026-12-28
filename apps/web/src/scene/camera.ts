@@ -28,10 +28,12 @@ export function walk(
   return true
 }
 
+const deskStart = { yaw: 0.83, pitch: 0.38 }
 export class Lens {
+  private readonly closeup = new T.PerspectiveCamera(37, 1, 0.1, 70)
+  private readonly station = { ...deskStart }
   readonly ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0.05, 96)
   readonly eye = new T.PerspectiveCamera(55, 1, 0.038, 70)
-  readonly target = new T.Vector3()
   readonly pose: Pose
   private readonly centerZ: number
   private readonly orbitDiameter: number
@@ -59,7 +61,7 @@ export class Lens {
   }
   resize(w: number, h: number) {
     const a = (this.aspect = w / h)
-    this.eye.aspect = a
+    this.closeup.aspect = this.eye.aspect = a
     const offset = this.pitch - this.defaultPitch
     this.defaultPitch = clamp(0.62 + 0.18 * (1.26 - a), 0.425, 0.72)
     this.pitch = clamp(this.defaultPitch + offset, 0.36, 1.29)
@@ -167,15 +169,40 @@ export class Lens {
     c.updateMatrixWorld()
     return c
   }
+  rotateDesk(yaw: number, pitch = 0) {
+    if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return
+    const next = this.station.yaw - deskStart.yaw + yaw
+    this.station.yaw = deskStart.yaw + Math.atan2(Math.sin(next), Math.cos(next))
+    this.station.pitch = clamp(this.station.pitch + pitch, 0.12, 1.28)
+  }
+  resetDesk() {
+    Object.assign(this.station, deskStart)
+    this.closeup.zoom = 1
+  }
+  deskChanged() {
+    return (
+      Math.abs(this.station.yaw - deskStart.yaw) > 1e-6 ||
+      Math.abs(this.station.pitch - deskStart.pitch) > 1e-6 ||
+      Math.abs(this.closeup.zoom - 1) > 1e-6
+    )
+  }
+  get deskZoom() {
+    return this.closeup.zoom
+  }
+  set deskZoom(value: number) {
+    if (Number.isFinite(value)) this.closeup.zoom = clamp(value, 0.75, 1.7)
+  }
   desk(seat: Seat, pull = 0) {
-    const c = this.eye
-    // Look from above the right aisle. The sightline to the left bezel
-    // clears even the widest headset, without crossing the next desk.
-    const eye = localToWorld(seat, 1.51, 0.82)
-    const center = localToWorld(seat, 0.052, -0.484)
-    c.position.set(eye.x, 1.844, eye.z)
-    c.lookAt(this.target.set(center.x, 1.151, center.z))
-    c.fov = clamp(T.MathUtils.radToDeg(2 * Math.atan(0.474 / this.aspect)), 38, 90) + pull * 10
+    // Orbit the space between employee and monitor. The near plane cuts away
+    // foreground furniture without pushing the camera in or changing its FOV.
+    const c = this.closeup
+    const center = localToWorld(seat, 0, -0.414)
+    const distance = 2.72 + pull * 0.31
+    c.rotation.set(-this.station.pitch, seat.yaw + this.station.yaw, 0, 'YXZ')
+    c.position.set(center.x, 1.127, center.z)
+    c.translateZ(distance)
+    c.near = distance - 1.43
+    c.fov = clamp(T.MathUtils.radToDeg(2 * Math.atan(0.405 / this.aspect)), 36.5, 91)
     c.updateProjectionMatrix()
     c.updateMatrixWorld()
     return c

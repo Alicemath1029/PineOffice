@@ -47,6 +47,10 @@ export function picking(stations: Station[], walls: T.Group[]) {
   return (camera: T.Camera, view: OfficeSceneProps['view'], x: number, y: number, keyboard = false) => {
     caster.far = view === 'walk' ? 2.61 : 65
     caster.setFromCamera(new T.Vector2(x, y), camera)
+    caster.near =
+      view === 'desk' && camera instanceof T.PerspectiveCamera
+        ? camera.near / caster.ray.direction.dot(camera.getWorldDirection(face))
+        : 0
     const hit = caster.intersectObjects(furniture, true).find(visiblePart)
     let distance = hit?.distance ?? caster.far
     let picked = hit && parts.get(hit.object)
@@ -59,10 +63,12 @@ export function picking(stations: Station[], walls: T.Group[]) {
       picked = { index: picked.index, kind: 'screen' }
     for (let index = 0; index < stations.length; index++) {
       for (const { model, id } of stations[index].objects.bugs) {
-        if (!model.visible) continue
+        if (!model.visible || !stations[index].group.visible) continue
         sphere.radius = 0.21 * model.scale.x
         model.getWorldPosition(sphere.center)
-        if (caster.ray.intersectSphere(sphere, target) && target.distanceTo(caster.ray.origin) < distance) {
+        if (!caster.ray.intersectSphere(sphere, target)) continue
+        const range = target.distanceTo(caster.ray.origin)
+        if (range >= caster.near && range < distance) {
           distance = target.distanceTo(caster.ray.origin)
           picked = { index, kind: 'bug', defectId: id }
         }
@@ -188,6 +194,12 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       canvas.setPointerCapture(e.pointerId)
       points.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (points.size === 2 && settings().view === 'overview') pinch = lens.pinch(...pair())
+      if (points.size === 2 && settings().view === 'desk') {
+        const scale = lens.deskZoom / pair()[2]
+        pinch = (_x, _y, distance) => {
+          lens.deskZoom = distance * scale
+        }
+      }
     },
     { signal },
   )
@@ -216,7 +228,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       let dy = e.clientY - start.y
       // A horizontal orbit should stay level through small hand movements.
       // Intentional diagonal drags, panning and pinching remain one-to-one.
-      if (view === 'overview' && !e.shiftKey && points.size === 1) {
+      if (view !== 'walk' && !e.shiftKey && points.size === 1) {
         if (!dragged && Math.abs(dx) > 2.5 * Math.abs(dy)) levelY = start.y
         if (levelY !== undefined) {
           const offset = e.clientY - levelY
@@ -233,6 +245,11 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       } else if (view === 'walk') {
         lens.pose.yaw += dx * 0.00453
         lens.pose.pitch = T.MathUtils.clamp(lens.pose.pitch + dy * 0.00378, -1.02, 0.696)
+      } else if (view === 'desk') {
+        lens.rotateDesk(
+          (-dx * Math.PI) / Math.max(240, canvas.clientWidth * 0.67),
+          (dy * 1.68) / canvas.clientHeight,
+        )
       } else if (view === 'overview') {
         if (e.shiftKey) lens.nudge(dx / canvas.clientWidth, dy / canvas.clientHeight)
         else {
@@ -270,11 +287,13 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
   canvas.addEventListener(
     'wheel',
     (e) => {
-      if (settings().paused || settings().view !== 'overview' || e.metaKey || e.ctrlKey) return
+      if (settings().paused || settings().view === 'walk' || e.metaKey || e.ctrlKey) return
       e.preventDefault()
       clearHover()
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1
-      lens.zoom(Math.exp(-e.deltaY * unit * 0.00137))
+      const factor = Math.exp(-e.deltaY * unit * 0.00137)
+      if (settings().view === 'desk') lens.deskZoom *= factor
+      else lens.zoom(factor)
       invalidate()
     },
     { passive: false, signal },
