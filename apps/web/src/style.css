@@ -666,6 +666,24 @@ aside {
     0 4px 16px #11322238,
     0 0 0 2px #ffffffa3;
 }
+.nameplate[data-edge='left'] {
+  transform: translate(-100%, -50%);
+}
+.nameplate[data-edge='right'] {
+  transform: translate(0, -50%);
+}
+.nameplate[data-edge='left']:after,
+.nameplate[data-edge='right']:after {
+  bottom: calc(50% - 3px);
+}
+.nameplate[data-edge='left']:after {
+  left: calc(100% - 3px);
+  transform: rotate(-90deg);
+}
+.nameplate[data-edge='right']:after {
+  left: -9px;
+  transform: rotate(90deg);
+}
 .nameplate i {
   width: 6px;
   height: 6px;
@@ -2529,6 +2547,7 @@ details > .timeline {
   width: 34px;
   padding: 0;
 }
+.stage-top .orbit-tools button.view-align,
 .stage-top .orbit-tools button.view-home {
   width: auto;
   padding: 0 7px;
@@ -2544,6 +2563,26 @@ details > .timeline {
 }
 .orbit-tools .view-home svg {
   transition: transform 0.18s ease;
+}
+.pine-world[data-overhead] ~ .stage-bottom {
+  justify-content: flex-end;
+}
+.pine-world[data-overhead] ~ .stage-bottom .toys {
+  flex-direction: column;
+  width: 48px;
+  height: auto;
+  padding: 5px;
+  gap: 4px;
+  border-radius: 16px;
+}
+.pine-world[data-overhead] ~ .stage-bottom .toys button {
+  padding: 0;
+  width: 38px;
+  height: 38px;
+}
+.pine-world[data-overhead] ~ .stage-bottom .toys span,
+.pine-world[data-overhead] ~ .stage-bottom .toys button + button::before {
+  display: none;
 }
 .stage-bottom .desk-open {
   background: var(--green);
@@ -2614,7 +2653,14 @@ details > .timeline {
     height: 16px;
   }
 }
-@container (max-width:710px) {
+@container (max-width:755px) {
+  .stage-top .orbit-tools button.view-align span {
+    display: none;
+  }
+  .stage-top .orbit-tools button.view-align {
+    width: 32px;
+    padding: 0;
+  }
   .stage-top .orbit-tools button.view-home span {
     display: none;
   }
@@ -2627,7 +2673,7 @@ details > .timeline {
     width: 32px;
   }
 }
-@container (max-width:604px) {
+@container (max-width:644px) {
   .stage-top .orbit-tools {
     position: absolute;
     top: 53px;
@@ -2657,21 +2703,21 @@ details > .timeline {
   }
   .stage-top .zoom-tools[data-zoomed='true'] {
     top: 46px;
-    right: 102px;
+    right: 134px;
   }
 }
 @container (max-width:396px) {
   .stage-bottom.at-station .toys {
     display: none;
   }
-  .stage-top .float-group.orbit-tools button:not(.view-home) {
+  .stage-top .float-group.orbit-tools button:not(.view-home):not(.view-align) {
     display: none;
   }
   .stage-top .float-group.orbit-tools {
     top: 45px;
   }
   .stage-top .zoom-tools[data-zoomed='true'] {
-    right: 42px;
+    right: 74px;
     top: 45px;
   }
 }

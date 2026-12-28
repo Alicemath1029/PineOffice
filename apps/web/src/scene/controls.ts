@@ -111,6 +111,7 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
   let dragged = false,
     controller: number | undefined
   let levelY: number | undefined
+  let rotated = false
   let hoverFrame = 0
   function clearHover() {
     if (hoverFrame) cancelAnimationFrame(hoverFrame)
@@ -176,6 +177,8 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
       if (e.button !== 0 || settings().paused || points.size >= 2) return
       clearHover()
       canvas.focus({ preventScroll: true })
+      lens.cancelAlignment()
+      rotated = false
       levelY = undefined
       if (!points.size) {
         pointer.x = e.clientX
@@ -232,11 +235,13 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
         lens.pose.pitch = T.MathUtils.clamp(lens.pose.pitch + dy * 0.00378, -1.02, 0.696)
       } else if (view === 'overview') {
         if (e.shiftKey) lens.nudge(dx / canvas.clientWidth, dy / canvas.clientHeight)
-        else
+        else {
+          rotated = true
           lens.rotate(
             (-dx * Math.PI) / Math.max(255, canvas.clientWidth * 0.67),
             (dy * 1.68) / canvas.clientHeight,
           )
+        }
       }
       invalidate()
     },
@@ -247,6 +252,10 @@ export function controls(canvas: HTMLCanvasElement, joystick: HTMLDivElement, co
     (e) => {
       if (!points.delete(e.pointerId)) return
       pinch = undefined
+      if (rotated && !points.size && !settings().paused && settings().view === 'overview') {
+        lens.align()
+        invalidate()
+      }
       if (dragged || settings().paused) return
       const b = canvas.getBoundingClientRect()
       pick(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2)

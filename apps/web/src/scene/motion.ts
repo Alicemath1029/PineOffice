@@ -12,6 +12,13 @@ const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 const delta = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 
+// In a grid, neighbouring seats feed the same narrow aisle. Let the first
+// walker clear the crossing before the next one enters, in either direction.
+function departure(plan: Plan, index: number) {
+  const spacing = plan.rows > 1 && plan.columns > 1 ? 0.75 : 0.16
+  return spacing * (plan.seats.length - 1 - index)
+}
+
 function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finish: () => number) {
   const pose: Posture = { rise: 0, stride: 0, phase: 0, meeting: false, drink: 0 }
   const position = { x: seat.x, z: seat.z, yaw: seat.yaw }
@@ -36,7 +43,7 @@ function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finis
     if (meeting) coffee = false
     if (meeting !== lastMeeting) {
       // Exit the narrow aisles in reverse arrival order.
-      const stagger = 0.16 * (plan.seats.length - 1 - index)
+      const stagger = departure(plan, index)
       delay = meeting ? stagger : Math.max(0, finish() - travel / 1.48 - stagger)
       lastMeeting = meeting
     }
@@ -118,7 +125,7 @@ export function motion(plan: Plan) {
           get(i).reduce(
             (sum, p, j, path) =>
               sum + (j ? Math.hypot(p.x - path[j - 1].x, p.z - path[j - 1].z) / 1.48 : 0),
-            0.16 * (plan.seats.length - 1 - i),
+            departure(plan, i),
           ),
         ),
       )

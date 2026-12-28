@@ -102,13 +102,16 @@ function labels(host: HTMLElement) {
     z: number,
     width: number,
     height: number,
+    edge = 0,
   ) {
     const el = entries.get(id)
     if (!el) return
     anchor.set(x, y, z).project(camera)
-    const px = ((1 + anchor.x) * width) / 2,
+    const px = ((1 + anchor.x) * width) / 2 + edge,
       py = ((1 - anchor.y) * height) / 2
-    const margin = Math.min(62, width * 0.113)
+    const margin = Math.min(62, width * 0.113) * (edge ? 2 : 1)
+    const align = edge < 0 ? 'left' : edge > 0 ? 'right' : ''
+    if (el.dataset.edge !== align) el.dataset.edge = align
     const visible =
       anchor.z >= -1 && anchor.z < 1 && px >= margin && px <= width - margin && py > 43 && py < height - 12
     el.style.visibility = visible ? 'visible' : 'hidden'
@@ -285,7 +288,8 @@ export function engine(
     const chosen = people.findIndex((p) => p.id === selectedId)
     const desk = view === 'desk' && chosen >= 0
     const wide = !desk && view !== 'walk'
-    if (dirty || driving || approach > 0) {
+    const aligning = wide && !paused && lens.advanceAlignment(Math.min(0.04, elapsed), reducedMotion)
+    if (dirty || driving || approach > 0 || aligning) {
       approach = Math.max(0, approach - Math.min(0.045, elapsed))
       camera = wide
         ? lens.overview()
@@ -293,6 +297,8 @@ export function engine(
           ? lens.desk(plan.seats[chosen], (approach / 0.31) ** 3)
           : lens.firstPerson()
       if (cutaway(camera, wide)) renderer.shadowMap.needsUpdate = true
+      // A steep view projects the last row under the usual bottom toolbar.
+      canvas.toggleAttribute('data-overhead', wide && -camera.rotation.x > 0.94)
       if (wide) {
         const orbit = lens.hasOrbit()
         if (orbit !== lastOrbit) settings.onOrbitChange?.(orbit)
@@ -309,6 +315,22 @@ export function engine(
       if (desk) overlay.hide()
       else
         stations.forEach(({ seat }, i) => {
+          // Seen side-on, rows project into columns. Place names beside the
+          // chairs, clear of the other desks and the camera toolbar.
+          if (wide && Math.abs(facing.x) > 0.95 && plan.columns > 1) {
+            const gap = (0.7 * width * lens.ortho.zoom) / (lens.ortho.right - lens.ortho.left)
+            overlay.place(
+              people[i].id,
+              camera,
+              seat.x,
+              1.26,
+              seat.z,
+              width,
+              height,
+              Math.sign(facing.x) * gap,
+            )
+            return
+          }
           const anchor = localToWorld(seat, 0, -0.421)
           // Keep labels above heads even when the back of each monitor faces us.
           const side = wide ? 1 - Math.max(0, -facing.z) : 0
@@ -372,7 +394,7 @@ export function engine(
         resize()
       }
     }
-    if (!paused && (animated || driving || approach > 0)) schedule()
+    if (!paused && (animated || driving || approach > 0 || aligning)) schedule()
   }
   function frame(now: number) {
     raf = 0
@@ -399,6 +421,12 @@ export function engine(
   return {
     refresh,
     rotate,
+    align() {
+      if (!allowOrbit()) return
+      input.reset()
+      lens.align(true)
+      invalidate()
+    },
     resetView,
     hasOrbit: () => lens.hasOrbit(),
     dispose() {

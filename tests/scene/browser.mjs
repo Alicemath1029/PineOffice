@@ -9,15 +9,16 @@ const settle = () =>
   )
 const center = () => page.locator('[data-seat-id="seat1"]').evaluate((el) => [el.style.left, el.style.top])
 try {
-  // Pick actual projected geometry. Invisible shell walls must not obstruct side seats.
+  // The three desks now form a single row. Probe the same screen and
+  // employee heights across the row, including the two outer seats.
   for (const [x, y] of [
-    [582, 318],
-    [440, 317],
-    [500, 310],
-    [510, 386],
-    [200, 494],
-    [790, 411],
-    [837, 476],
+    [582, 356],
+    [440, 355],
+    [500, 348],
+    [510, 424],
+    [200, 424],
+    [820, 348],
+    [837, 424],
   ])
     await page.mouse.click(x, y)
   assert.deepEqual(await page.evaluate(() => window.picks), [
@@ -56,7 +57,7 @@ try {
   assert.deepEqual(await center(), moved)
   await page.keyboard.press('Escape')
   assert.equal(await page.evaluate(() => window.sceneState.view), 'overview')
-  await page.mouse.move(205, 463)
+  await page.mouse.move(205, 424)
   await settle()
   assert.equal(await page.locator('canvas').evaluate((c) => c.style.cursor), 'pointer')
   const first = await center()

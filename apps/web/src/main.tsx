@@ -37,6 +37,7 @@ import {
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
   CompassIcon,
+  CrosshairSimpleIcon,
   BellIcon,
   ArrowRightIcon,
   KeyboardIcon,
@@ -543,6 +544,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                   >
                     <ArrowClockwiseIcon weight="bold" />
                   </button>
+                  <button
+                    className="view-align"
+                    aria-label="对正视角"
+                    title="对齐最近的墙面，保留俯仰和缩放"
+                    onClick={() => orbit.current?.align()}
+                  >
+                    <CrosshairSimpleIcon weight="bold" />
+                    <span>对正</span>
+                  </button>
                 </div>
                 <div className="float-group zoom-tools" role="group" aria-label="场景缩放">
                   <button
@@ -888,8 +898,8 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           <div className="pad stack">
             <h3>旋转与查看电脑</h3>
             <p>
-              在总览里直接拖动旋转，上下拖动调整俯仰。用滚轮或双指缩放，按住 Shift
-              拖动或双指拖动平移。点击指南针还原视角。
+              拖动旋转，接近正面、侧面或背面时松手自动对齐。点「对正」可随时对齐最近的墙面，上下拖动调整俯仰。用滚轮或双指缩放，按住
+              Shift 拖动或双指拖动平移。点击指南针还原视角。
             </p>
             <p>
               点员工的显示器，或工作台姓名旁的电脑图标，查看该员工每次执行的步骤、终端摘要、代码变化和验收截图。

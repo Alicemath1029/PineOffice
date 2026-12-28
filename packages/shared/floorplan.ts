@@ -40,11 +40,12 @@ export function layout(n: number, portrait = false, decor?: Room): Plan {
     const row = Math.floor(i / columns)
     const count = Math.min(columns, n - row * columns)
     const column = (i % columns) - (count - 1) / 2
-    const side = columns === 1 ? (row % 2 === 0 ? -1 : 1) : Math.sign(column)
+    // Keep desk fronts parallel to the room axes. Rendering, picking,
+    // walking and the floor planner all use these same transforms.
     const seat = {
-      x: columns === 1 ? side * 0.35 : column * (columns === 2 ? 3 : 2.72),
-      z: row * 3.35 + (rows === 1 ? (column === 0 ? -0.56 : 0.56) : 0),
-      yaw: side * (columns === 2 ? 0.5 : 0.41),
+      x: column * (columns === 2 ? 3 : 2.72),
+      z: row * 3.35,
+      yaw: 0,
     }
     seats.push(seat)
     const middle = localToWorld(seat, 0, -0.72)

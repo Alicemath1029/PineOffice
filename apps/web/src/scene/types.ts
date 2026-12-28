@@ -31,7 +31,7 @@ export interface OfficeSceneProps {
   paused: boolean
   muted?: boolean
   zoomControl?: { current: ((action: 'in' | 'out' | 'fit') => void) | null }
-  orbitControl?: { current: { rotate(radians: number): void; resetView(): void } | null }
+  orbitControl?: { current: { rotate(radians: number): void; resetView(): void; align(): void } | null }
   onOrbitChange?: (changed: boolean) => void
   onZoom?: (percent: number) => void
 }

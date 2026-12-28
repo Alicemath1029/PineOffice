@@ -42,6 +42,7 @@ export class Lens {
   private defaultPitch = 0.62
   private pitch = this.defaultPitch
   private yaw = 0
+  private alignment: { target: number; delta: number; remaining: number } | undefined
   private pan = { x: 0, y: 0 }
   private aspect = 1
   constructor(plan: Plan) {
@@ -81,10 +82,31 @@ export class Lens {
   }
   rotate(radians: number, pitchDelta = 0) {
     if (!Number.isFinite(radians) || !Number.isFinite(pitchDelta)) return
+    this.cancelAlignment()
     const angle = this.yaw + radians
     this.yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
     if (Math.abs(this.yaw) < 1e-8) this.yaw = 0
     this.pitch = clamp(this.pitch + pitchDelta, 0.36, 1.29)
+  }
+  // Snap on release only. Keeping yaw continuous during a drag lets the
+  // user sweep through a quarter turn without a repeated sticking point.
+  align(force = false) {
+    const quarter = Math.PI / 2
+    const target = Math.round(this.yaw / quarter) * quarter
+    const delta = target - this.yaw
+    if (!force && Math.abs(delta) > T.MathUtils.degToRad(8)) return
+    this.alignment = { target, delta, remaining: 1 }
+  }
+  cancelAlignment() {
+    this.alignment = undefined
+  }
+  advanceAlignment(dt: number, reducedMotion: boolean) {
+    const move = this.alignment
+    if (!move) return false
+    move.remaining = reducedMotion ? 0 : Math.max(0, move.remaining - dt / 0.16)
+    this.yaw = move.target - move.delta * move.remaining ** 3
+    if (move.remaining === 0) this.cancelAlignment()
+    return true
   }
   hasOrbit() {
     return (
@@ -95,6 +117,7 @@ export class Lens {
     )
   }
   resetView() {
+    this.cancelAlignment()
     this.pitch = this.defaultPitch
     this.yaw = this.pan.x = this.pan.y = 0
     this.ortho.zoom = 1

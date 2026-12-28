@@ -120,6 +120,36 @@ test('展开后横拖容忍小幅上下抖动，主动倾斜仍可调节俯角',
   await reset(page, start)
 })
 
+test('高俯角停在 85° 自动对正侧面，自由转动后可以手动对正', async ({ page, studio }) => {
+  await studio.open(page)
+  const box = await scene(page)
+  const x = box.x + box.width * 0.66,
+    y = box.y + box.height * 0.27
+  async function drag(degrees: number, dy: number) {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - (box.width * 0.67 * degrees) / 180, y + dy * box.height, { steps: 10 })
+    await page.mouse.up()
+  }
+  const columns = () =>
+    page
+      .locator('[data-seat-id]')
+      .evaluateAll((els) => new Set(els.map((el) => (el as HTMLElement).style.left)).size)
+  await drag(85, 0.43)
+  await expect.poll(columns).toBe(1)
+  const aligned = await label(page)
+  await expect(page.locator('[data-seat-id]:visible')).toHaveCount(3)
+  const upper = await page.locator('[data-seat-id]').first().boundingBox()
+  const bar = await page.locator('.stage-top').boundingBox()
+  expect(upper!.y).toBeGreaterThan(bar!.y + bar!.height)
+  await drag(26, 0)
+  await expect.poll(columns).toBeGreaterThan(1)
+  await button(page, '对正视角').click()
+  await expect.poll(() => label(page)).toEqual(aligned)
+  await expect.poll(columns).toBe(1)
+  await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).toHaveText('100%')
+})
+
 test.describe('触控总览', () => {
   test.use({ viewport: { width: 390, height: 840 }, hasTouch: true, isMobile: true })
   test('单指拖动不误触工位，双指可平移和缩放', async ({ page, studio }) => {

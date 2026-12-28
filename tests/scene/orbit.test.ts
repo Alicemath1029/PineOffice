@@ -61,6 +61,39 @@ test('环绕与俯仰保持单位长度、中心点和用户缩放，默认比�
   }
 })
 
+test('工位和房间平行，接近四个正方向时对齐，保持俯仰与缩放', () => {
+  for (const portrait of [false, true])
+    for (let n = 1; n <= 6; n++) {
+      const plan = layout(n, portrait)
+      for (const [i, seat] of plan.seats.entries()) {
+        assert.equal(seat.yaw, 0)
+        assert.equal(seat.z, Math.floor(i / plan.columns) * 3.35)
+      }
+    }
+  const lens = new Lens(layout(3))
+  lens.resize(782, 706)
+  for (const axis of [-180, -90, 0, 90, 180]) {
+    for (const offset of [-5, 5, 16]) {
+      lens.resetView()
+      lens.zoom(1.2)
+      lens.rotate(((axis + offset) * Math.PI) / 180, 0.7)
+      const initial = lens.overview().matrixWorld.clone()
+      lens.align()
+      for (let i = 0; i < 12; i++) lens.advanceAlignment(1 / 60, false)
+      if (offset === 16) {
+        assert.ok(lens.overview().matrixWorld.equals(initial))
+        lens.align(true)
+        lens.advanceAlignment(0, true)
+      }
+      const camera = lens.overview()
+      close(camera.rotation.x, -1.29)
+      close(camera.zoom, 1.2)
+      close(Math.cos(camera.rotation.y), Math.cos((axis * Math.PI) / 180))
+      close(Math.sin(camera.rotation.y), Math.sin((axis * Math.PI) / 180))
+    }
+  }
+})
+
 test('斜看转角的两扇窗，湖面等高、圆形等宽高，退出总览后恢复巡视贴图', () => {
   const pane = (w: number, h: number) =>
     new Mesh(new PlaneGeometry(w, h), new MeshBasicMaterial({ map: new Texture() }))
