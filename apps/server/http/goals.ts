@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { identifier } from '../../../packages/shared/index.js'
 import {
   createGoal,
+  previewContinuation,
+  continueGoal,
   approveGoal,
   changeGoal,
   replanGoal,
@@ -19,6 +21,14 @@ export function registerGoals(api: FastifyInstance, goals: Goals) {
   api.post(base + '/:id/replan', async (q) => {
     const { workspaceId, id } = item.parse(q.params)
     return goals.save(workspaceId, replanGoal.parse(q.body), id)
+  })
+  api.post(base + '/:id/continue/preview', async (q) => {
+    const { workspaceId, id } = item.parse(q.params)
+    return goals.preview(workspaceId, id, previewContinuation.parse(q.body))
+  })
+  api.post(base + '/:id/continue', async (q) => {
+    const { workspaceId, id } = item.parse(q.params)
+    return goals.continue(workspaceId, id, continueGoal.parse(q.body))
   })
   api.post(base + '/:id/approve', async (q) => {
     const { workspaceId, id } = item.parse(q.params)

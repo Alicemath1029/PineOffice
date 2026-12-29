@@ -50,6 +50,19 @@ export class GoalStore {
     const nodes = plan.nodes.map((step) => {
       const current = steps.find((n) => n.key === step.key)
       ensure(current, '目标步骤不完整。')
+      const ref = plan.continuation?.retained.find((r) => r.key === step.key)
+      if (ref) {
+        ensure(
+          current.status === 'passed' &&
+            !current.taskId &&
+            current.attempts === 0 &&
+            current.runId === ref.runId &&
+            current.outputDigest === ref.digest &&
+            current.revisionId === ref.revisionId,
+          '复用记录不一致。',
+        )
+        current.taskId = ref.taskId
+      }
       return { ...step, ...current, delivery: isDelivery(plan, step) }
     })
     return {
@@ -70,6 +83,40 @@ export class GoalStore {
     const row = this.row(w, id)
     return { ...row, ...this.generation(id, row.generation) }
   }
+  private metrics(row: GoalRow, data: GoalGeneration) {
+    const active = data.generation === row.generation && row.status === 'running'
+    const { at } = this.s.need<{ at: number }>(
+      'SELECT max(at) at FROM goal_events WHERE goal_id=? AND generation=?',
+      row.id,
+      data.generation,
+    )
+    const { approvals } = this.s.need<{ approvals: number }>(
+      `SELECT count(*) approvals FROM approvals p JOIN goal_jobs j ON j.run_id=p.run_id JOIN goal_attempts a ON a.run_id=j.attempt_id WHERE a.goal_id=? AND a.generation=?`,
+      row.id,
+      data.generation,
+    )
+    const attempted = data.nodes.filter((n) => n.attempts > 0)
+    const writes = attempted.filter((n) => n.mode !== 'read')
+    const retried = (n: GoalNode) =>
+      n.attempts -
+      1 +
+      Number(
+        data.plan.continuation?.kind === 'repair' &&
+          data.plan.continuation.seeds.some((seed) => seed.key === n.key),
+      )
+    const passed = writes.filter((n) => n.status === 'passed')
+    return {
+      // Every successful engineering plan has a separate reviewer. Group by
+      // writers so even a completed solo implementation stays in that cohort.
+      members: new Set(writes.map((n) => n.employeeId)).size,
+      approvals,
+      elapsedMs: data.approvedAt ? Math.max(0, (active ? Date.now() : at) - data.approvedAt) : 0,
+      firstPass: passed.filter((n) => !retried(n)).length,
+      writes: writes.length,
+      reworks: writes.reduce((total, n) => total + retried(n), 0),
+      recovered: passed.filter(retried).length,
+    }
+  }
   list(w: string): Goal[] {
     this.s.office(w)
     return this.s
@@ -77,7 +124,7 @@ export class GoalStore {
       .map(({ workspaceId, ...row }) => {
         const view = (n: number) => {
           const { scope, ...data } = this.generation(row.id, n)
-          return data
+          return { ...data, metrics: this.metrics({ workspaceId, ...row }, data) }
         }
         return {
           ...row,

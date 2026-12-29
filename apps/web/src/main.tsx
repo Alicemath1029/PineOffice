@@ -48,6 +48,7 @@ import { Avatar, Empty, Modal, Timeline, Logo, peopleFor, live, prettyTime, useP
 import { unresolvedBugs, type SceneDefect } from './scene/bugs.js'
 import type { OfficeSceneProps, ScenePerson } from './scene/types.js'
 import { Progress, TaskRow, useCompact, useTaskBack } from './task-list.js'
+import { GlobalSearch } from './task-search.js'
 
 const Notes = lazy(() => import('./notes.js').then((m) => ({ default: m.Notes })))
 const TaskDialog = lazy(() => import('./tasks.js').then((m) => ({ default: m.TaskDialog })))
@@ -673,6 +674,7 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             <div className="aside-title">
               <h1>工作台</h1>
               <span className="grow" />
+              <GlobalSearch s={s} open={open} />
               {!viewer && (
                 <button
                   className="primary"

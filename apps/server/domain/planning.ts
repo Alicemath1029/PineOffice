@@ -235,6 +235,7 @@ export class Planning {
             repository: repository && { ...repository, rootId: brief.rootId },
             index: snapshot?.index,
             engineering: !!engineering,
+            includeNewTests: engineering?.includeNewTests,
             local:
               source === 'local' ||
               (source === 'handoff' &&

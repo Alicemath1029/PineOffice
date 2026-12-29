@@ -83,7 +83,10 @@ export function scopeFor(o: Offices, w: string, plan: GoalPlan, base: string) {
       final.length === 1 && plan.nodes.some((n) => n.review && n.dependsOn[0] === final[0].key),
       '工程写入必须合成一个最终版本并安排独立审查。',
     )
-    ensure(plan.limits.attempts >= plan.nodes.length, '目标尝试次数不足以完成全部工程步骤。')
+    ensure(
+      plan.limits.attempts >= plan.nodes.length - (plan.continuation?.retained.length ?? 0),
+      '目标尝试次数不足以完成全部工程步骤。',
+    )
   } else if (!sample && writes(plan))
     ensure(
       cfg.enabled && cfg.pages.length && !cfg.build && !cfg.test && !cfg.renderScripts,

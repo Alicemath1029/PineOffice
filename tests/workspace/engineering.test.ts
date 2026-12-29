@@ -224,6 +224,32 @@ test('工程规划 · 索引只能由规划器生成，编辑不得替换来源�
   assert.equal(f.behavior.launches, 0)
 })
 
+test('工程规划 · 启用新增 Node 测试后在固定实现上补测并独立审查', async (t) => {
+  const { f, w, path, save, connect, query, planning, command } = await studio(t)
+  const { s, goals } = f.app.queue
+  const c = await connect()
+  const enabled = { ...engineering, includeNewTests: true }
+  await c.json(c.write(path, { ...save, config: { ...save.config, engineering: enabled } }))
+  s.transaction(() => setIsolation(s, w, { ...defaultIsolation(), ai: 'container' }))
+  const { id } = await planning.start(w, await command(query))
+  const draft = goals.current(w, id)
+  assert.equal(draft.status, 'draft')
+  assert.deepEqual(draft.engineering, enabled)
+  const { nodes } = draft.plan
+  const [read, impl, tests, review] = nodes
+  assert.equal(nodes.length, 4)
+  assert.deepEqual(
+    nodes.map((n) => n.writeScope),
+    [undefined, 'source', 'tests', undefined],
+  )
+  assert.deepEqual(impl.dependsOn, [read.key])
+  assert.deepEqual(tests.dependsOn, [impl.key])
+  assert.deepEqual(review.dependsOn, [tests.key])
+  assert.equal(review.review, true)
+  assert.equal(new Set([impl.employeeId, tests.employeeId, review.employeeId]).size, 3)
+  assert.equal(f.behavior.launches, 0)
+})
+
 test('索引交接 · 模型拟案、文字返工和已验收方案只关联同一项目与基线', async (t) => {
   const { f, w, rootId, connect, path, save, query, planning, preview, command } = await studio(t)
   const { queue } = f.app

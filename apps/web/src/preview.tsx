@@ -271,6 +271,11 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
                       node --import tsx scripts/prepare-engineering.mjs ./trusted-snapshot --checks
                       typecheck,build,test
                     </code>
+                    <p>
+                      如需先运行指定的基线测试，再运行新增 Node.js 测试，请追加
+                      <code> --test tests/example.test.ts --include-new-tests</code>
+                      ，并替换为基线中的实际测试路径。
+                    </p>
                     <p>准备时可能访问公开 npm 源。只粘贴脚本输出的配置，不要粘贴凭据。</p>
                   </details>
                 )}

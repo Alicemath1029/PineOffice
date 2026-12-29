@@ -494,6 +494,11 @@ test('目标 · HTTP 拒绝成员查看和授权，禁止注入范围或跳过�
   const endpoint = scope(f.w) + '/goals'
   const approve = endpoint + '/' + id + '/approve'
   const body = approval(id)
+  const next = endpoint + '/' + id + '/continue'
+  const query = { kind: 'repair', key: 'a', note: '核对需求', expectedVersion: body.expectedVersion }
+  await denied(c.write(next + '/preview', query), 409)
+  await denied(c.write(next, { ...query, ...body, confirmed: false }), 400)
+  await denied(c.write(next + '/preview', { ...query, seeds: [] }), 400)
   await denied(c.write(approve, { ...body, confirmed: false }), 400)
   await denied(c.write(endpoint, { commandId: uid(), plan: { ...p, tools: ['shell'] } }), 400)
   await denied(c.write(approve, body, 'POST', { 'x-pine-csrf': 'bad' }), 403)
@@ -508,6 +513,8 @@ test('目标 · HTTP 拒绝成员查看和授权，禁止注入范围或跳过�
     await denied(member.get(endpoint), 403)
     await denied(member.write(endpoint, { commandId: uid(), plan: p }), 403)
     await denied(member.write(approve, body), 403)
+    await denied(member.write(next + '/preview', query), 403)
+    await denied(member.write(next, { ...query, ...body }), 403)
   }
   assert.equal(f.behavior.launches, 0)
 })

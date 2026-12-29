@@ -69,6 +69,13 @@ const requiredTests = [
   'tests/browser/engineering.spec.ts',
   'tests/browser/mobile-search-coverage.spec.ts',
   'tests/browser/mobile-progress-search.spec.ts',
+  'tests/domain/source-edits.test.ts',
+  'tests/domain/goal-continuation.test.ts',
+  'tests/http/task-search.test.ts',
+  'tests/browser/goal-continuation.spec.ts',
+  'tests/browser/global-search-control.spec.ts',
+  'tests/domain/task-search.test.ts',
+  'tests/browser/task-search.spec.ts',
   'tests/workspace/planning.test.ts',
   'tests/domain/planning-engine.test.ts',
   'tests/domain/plan-benchmark.test.ts',
@@ -199,7 +206,8 @@ export function capture(source, controller = control) {
     add(source, 'deploy/' + name, product)
   for (const name of ['deploy/smoke.mjs', 'deploy/mobile-smoke.mjs', '.github/workflows/deployment.yml'])
     add(controller, name, policy)
-  for (const name of ['bridge.test.mjs', 'docs/contracts/schema.test.mjs']) add(controller, name, tests)
+  for (const name of ['playwright.config.ts', 'bridge.test.mjs', 'docs/contracts/schema.test.mjs'])
+    add(controller, name, tests)
   tree(controller, 'tests', tests)
   for (const name of requiredTests) assert.ok(files.has(name), '缺少控制端测试 ' + name)
   for (const name of policyFiles) add(controller, name, policy)

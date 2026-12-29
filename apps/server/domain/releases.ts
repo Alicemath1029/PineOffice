@@ -106,6 +106,7 @@ export class Releases {
         '工程交付缺少对应的独立审查。',
       )
       const evidence = new GoalEvidence(s, this.vault)
+      evidence.validateContinuation(g)
       for (const review of reviews) evidence.output(g, review)
     }
   }

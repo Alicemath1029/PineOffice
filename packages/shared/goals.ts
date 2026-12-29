@@ -35,6 +35,24 @@ const step = z.strictObject({
   review: z.literal(true).optional(),
   writeScope: z.enum(['source', 'tests']).optional(),
 })
+const reference = z.strictObject({
+  key,
+  taskId: identifier,
+  runId: identifier,
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  revisionId: identifier.nullable(),
+})
+const continuation = z.strictObject({
+  kind: z.enum(['repair', 'extend']),
+  generation: z.int().positive(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  key: key.optional(),
+  note: text(1000).min(1),
+  retained: z.array(reference).max(12),
+  seeds: z.array(reference).max(12),
+})
+export type GoalReference = z.infer<typeof reference>
+export type GoalContinuation = z.infer<typeof continuation>
 export const goalPlan = z.strictObject({
   title: text(100).min(1),
   requirement: text(2400).min(1),
@@ -50,6 +68,7 @@ export const goalPlan = z.strictObject({
     })
     .optional(),
   limits: limitsSchema,
+  continuation: continuation.optional(),
   nodes: z.array(step).min(1).max(12),
 })
 export type GoalStep = z.infer<typeof step>
@@ -59,6 +78,15 @@ export const changeGoal = z.strictObject({ ...command, expectedVersion: z.int().
 export const replanGoal = changeGoal.extend({ plan: goalPlan })
 export const completeGoal = changeGoal.extend({ confirmed: z.literal(true) })
 export const approveGoal = completeGoal.extend({ digest: z.string().regex(/^[a-f0-9]{64}$/) })
+export const previewContinuation = continuation.pick({ kind: true, key: true, note: true }).extend({
+  expectedVersion: z.int().nonnegative(),
+})
+export const continueGoal = previewContinuation.extend({
+  ...command,
+  confirmed: z.literal(true),
+  digest: continuation.shape.digest,
+})
+export type ContinuationPreview = { plan: GoalPlan; digest: string }
 export type GoalStatus = 'draft' | 'running' | 'blocked' | 'review' | 'cancelled' | 'completed'
 export type GoalNode = GoalStep & {
   status: 'waiting' | 'ready' | 'running' | 'passed' | 'blocked' | 'cancelled'
@@ -71,6 +99,15 @@ export type GoalNode = GoalStep & {
   delivery: boolean
 }
 export type GoalGeneration = {
+  metrics?: {
+    members: number
+    approvals: number
+    elapsedMs: number
+    firstPass: number
+    writes: number
+    reworks: number
+    recovered: number
+  }
   engineering?: import('./project.js').EngineeringConfig
   generation: number
   plan: GoalPlan

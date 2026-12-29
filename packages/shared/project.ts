@@ -49,6 +49,7 @@ export const engineeringConfig = z.strictObject({
       (xs) => new Set(xs).size === xs.length && xs.includes('test') && xs.includes('build'),
       '工程验收必须包含构建与测试，各项不能重复。',
     ),
+  includeNewTests: z.literal(true).optional(),
 })
 export type EngineeringConfig = z.infer<typeof engineeringConfig>
 export const projectSchema = z

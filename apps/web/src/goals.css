@@ -214,6 +214,53 @@
   border-top: 1px solid var(--line);
   padding-top: 17px;
 }
+.goal-next {
+  margin-top: 12px;
+}
+.goal-round .description {
+  white-space: pre-wrap;
+}
+.goal-round code,
+.goal-path code {
+  font-size: 12px;
+  user-select: all;
+}
+.goal-path details p {
+  margin-top: 6px;
+}
+.goal-keep {
+  color: var(--green);
+}
+.goal-redo {
+  color: #825018;
+}
+.goal-comparison > summary {
+  font-size: 14px;
+  font-weight: 600;
+}
+.goal-comparison table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.goal-comparison th,
+.goal-comparison td {
+  padding: 7px 2px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.goal-comparison tr > :first-child {
+  text-align: left;
+}
+.goal-comparison tbody th {
+  font-weight: 500;
+}
+.goal-comparison p + p {
+  margin-top: 6px;
+}
 .goal-footer .goal-cancel {
   align-self: center;
   color: #923921;

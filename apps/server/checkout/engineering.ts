@@ -12,6 +12,10 @@ import {
   engineeringFiles,
   encodeFiles,
   checkEngineeringFiles,
+  addedTestFile,
+  literalTestPath,
+  newNodeTests,
+  newTestsVersion,
   digest,
   label,
   version,
@@ -38,39 +42,61 @@ const r=spawnSync(program,args,{
 })
 if(r.error||r.signal||r.status===137)process.exit(2)
 if(r.status!==0){
-  fs.writeSync(2,Buffer.concat([r.stdout,r.stderr]).subarray(0,64000))
+  const log=Buffer.concat([r.stdout,Buffer.from('\n'),r.stderr])
+  // Type errors typically start the log, while Node prints test failures near the end.
+  fs.writeSync(2,log.length<=64000?log:Buffer.concat([log.subarray(0,32000),Buffer.from('\n'),log.subarray(-32000)]))
   process.exit(1)
 }
 `
 
 // Present only recognized diagnostic codes and candidate locations. Never reflect arbitrary
 // output, environment fragments, credentials or test-generated instructions into a rework prompt.
-function diagnostic(log: string, files: Map<string, Buffer>) {
-  const items = new Set<string>()
+const hints = new Map([
+  ['TS2305', '模块缺少导出'],
+  ['TS2307', '无法解析模块'],
+  ['TS2322', '赋值类型不匹配'],
+  ['TS2339', '属性不存在'],
+  ['TS2345', '参数类型不匹配'],
+  ['TS2393', '重复的函数实现'],
+  ['TS2554', '参数个数不匹配'],
+  ['TS6133', '未使用的声明'],
+  ['ERR_ASSERTION', '断言失败'],
+  ['ERR_MODULE_NOT_FOUND', '模块未找到'],
+  ['MODULE_NOT_FOUND', '模块未找到'],
+  ['SyntaxError', '语法错误'],
+  ['TypeError', '类型错误'],
+])
+
+export function engineeringDiagnostic(log: string, files: Map<string, Buffer>, tests: string[] = []) {
+  const points = new Map<string, string>()
+  const reasons = new Set<string>()
+  const precise = new Set<string>()
+  const visible = (path: string) =>
+    files.has(path) &&
+    /^[\p{L}\p{N}_@./-]{1,160}$/u.test(path) &&
+    !/(?:token|secret|password|credential|api[_-]?key|\bsk-|gh[pousr]_|[a-z\d_-]{48})/i.test(path)
   const lines = log.replace(/\x1b\[[\d;]*m/g, '').split('\n')
   for (const line of lines) {
     const type = line.match(/\berror (TS\d{3,6})\b/)?.[1]
+    const code =
+      type ??
+      line.match(/\b(ERR_ASSERTION|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|SyntaxError|TypeError)\b/)?.[1]
+    if (code && reasons.size < 2) reasons.add(hints.get(code) ?? code)
     const location = line.match(
-      /(?:^|\s|\()(?:file:\/\/)?(?:\/work\/)?([\p{L}\p{N}_@./-]+\.[cm]?[jt]sx?)(?:\((\d+),(\d+)\)|:(\d+)(?::(\d+))?)/u,
+      /(?:^|[\s('"])(?:file:\/\/)?(?:\/work\/|\.\/)?([\p{L}\p{N}_@./-]{1,160}\.[cm]?[jt]sx?)(?:\((\d{1,8}),(\d{1,8})\)|:(\d{1,8})(?::(\d{1,8}))?)(?!\d)/u,
     )
-    if (
-      location &&
-      files.has(location[1]) &&
-      !/(?:token|secret|password|api[_-]?key|\bsk-|gh[pousr]_)/i.test(location[1])
-    )
-      items.add(
-        (type ? type + ' ' : '') +
-          location[1] +
-          ':' +
-          (location[2] ?? location[4]) +
-          ':' +
-          (location[3] ?? location[5] ?? '1'),
-      )
-    else if (type) items.add(type)
-    else if (/\bERR_ASSERTION\b/.test(line)) items.add('断言失败')
-    if (items.size >= 4) break
+    if (!location || !visible(location[1])) continue
+    const [, path, row, col, stackRow, stackCol] = location
+    const point = path + ':' + (row ?? stackRow) + ':' + (col ?? stackCol ?? '1')
+    // Prefer an assertion stack over the test declaration printed first by the runner.
+    const exact = type || /^\s*(?:#\s*)?at\s/.test(line)
+    if (!points.has(path) || (exact && !precise.has(path)))
+      points.set(path, (type ? type + ' ' : '') + point)
+    if (exact) precise.add(path)
+    if (points.size >= 4) break
   }
-  return Array.from(items).join('，').slice(0, 380)
+  if (tests.length === 1 && visible(tests[0]) && !points.has(tests[0])) reasons.add('测试入口 ' + tests[0])
+  return [...points.values(), ...reasons].join('，').slice(0, 380)
 }
 
 async function pinned(docker: Docker, config: EngineeringConfig, signal?: AbortSignal) {
@@ -97,24 +123,30 @@ async function pinned(docker: Docker, config: EngineeringConfig, signal?: AbortS
   if (digest(bytes) !== config.digest) throw new Error('工程指纹已变化。')
   const p: EngineeringProfile = JSON.parse(bytes.toString())
   if (
-    p.version !== version ||
-    p.image !== projectNodeImage ||
-    JSON.stringify(p.checks) !== JSON.stringify(config.checks)
+    p.includeNewTests !== config.includeNewTests ||
+    (!(p.version === version && p.includeNewTests === undefined) &&
+      !(p.version === newTestsVersion && p.includeNewTests === true && p.tests.length > 0))
   )
+    throw new Error('工程验收版本或新增测试策略不匹配。')
+  if (p.image !== projectNodeImage || JSON.stringify(p.checks) !== JSON.stringify(config.checks))
     throw new Error('工程检查不匹配。')
   return p
 }
 
+function nodeTests(tests: string[], tsx = true) {
+  return {
+    program: '/usr/local/bin/node',
+    args: [
+      ...(tsx && tests.some((t) => /\.[cm]?ts$/.test(t)) ? ['--import', 'tsx'] : []),
+      '--test',
+      '--',
+      ...tests,
+    ],
+  }
+}
+
 function command(profile: EngineeringProfile, check: string) {
-  if (check === 'test' && profile.tests.length)
-    return {
-      program: '/usr/local/bin/node',
-      args: [
-        ...(profile.tests.some((t) => /\.[cm]?ts$/.test(t)) ? ['--import', 'tsx'] : []),
-        '--test',
-        ...profile.tests,
-      ],
-    }
+  if (check === 'test' && profile.tests.length) return nodeTests(profile.tests)
   return {
     program: profile.manager === 'npm' ? '/usr/local/bin/npm' : '/home/node/pm/node_modules/.bin/pnpm',
     args: ['run', check],
@@ -142,13 +174,9 @@ export async function verifyEngineering(
       if (!checkEngineeringFiles(files, profile))
         return fail('基线清单、依赖锁、验收配置、脚本或已有测试已改变。请核对并重新准备。')
       const input = encodeFiles(files, false)
-      const results: Result[] = []
-      for (const check of c.checks) {
-        signal?.throwIfAborted()
-        const name = 'engineering.' + check
-        progress?.(name)
-        const started = Date.now()
-        const run = await withContainer(
+      const added = newNodeTests(files, profile)
+      const execute = (files: typeof input, cmd: ReturnType<typeof command>, timeout = policy.timeoutSec) =>
+        withContainer(
           docker,
           [
             '--network=none',
@@ -161,7 +189,7 @@ export async function verifyEngineering(
             c.image,
             '-k',
             '1',
-            String(policy.timeoutSec),
+            String(timeout),
             '/usr/local/bin/node',
             '--input-type=commonjs',
             '-e',
@@ -169,8 +197,8 @@ export async function verifyEngineering(
           ],
           async (container) => {
             const run = await docker(['start', '-ai', container], {
-              input: JSON.stringify({ files: input, ...command(profile, check) }),
-              ms: (policy.timeoutSec + 7) * 1000,
+              input: JSON.stringify({ files, ...cmd }),
+              ms: Math.ceil((timeout + 7) * 1000),
               signal,
             })
             // A Docker client/daemon error must not be classified as a project failure eligible for rework.
@@ -191,18 +219,71 @@ export async function verifyEngineering(
           },
           signal,
         )
+      const results: Result[] = []
+      for (const check of c.checks) {
         signal?.throwIfAborted()
-        const metrics = { ms: Date.now() - started, exit: run.code, digest: c.digest, image: c.image }
-        const result: Result = { name, metrics, status: 'passed', message: check + ' · 独立断网容器通过' }
-        if (run.code === 1) {
-          const note = diagnostic(run.err, files)
+        const name = 'engineering.' + check
+        progress?.(name)
+        const started = Date.now()
+        const split = check === 'test' && profile.includeNewTests
+        // The trusted selection runs first and never sees candidate test files. Only the
+        // controller can start the second container, with a new copy and the remaining budget.
+        const fixed = split ? input.filter(([path]) => !addedTestFile(profile, path)) : input
+        let run = await execute(fixed, command(profile, check))
+        const fixedExit = run.code
+        let stage = split ? '固定测试' : check
+        let invalid = false
+        if (split && fixedExit === 0 && added.length) {
+          signal?.throwIfAborted()
+          stage = '新增测试'
+          invalid = added.length > 80 || !added.every(literalTestPath)
+          if (!invalid) {
+            const pkg = JSON.parse(files.get('package.json')!.toString())
+            const tsx = Boolean(pkg.devDependencies?.tsx || pkg.dependencies?.tsx)
+            const remaining = policy.timeoutSec - (Date.now() - started) / 1000
+            run =
+              remaining > 0
+                ? await execute(input, nodeTests(added, tsx), remaining)
+                : { code: 124, err: '', out: '' }
+          }
+        }
+        signal?.throwIfAborted()
+        const metrics = {
+          ms: Date.now() - started,
+          exit: invalid ? null : run.code,
+          digest: c.digest,
+          image: c.image,
+          ...(split
+            ? {
+                fixedFiles: profile.tests.length,
+                fixedExit,
+                addedFiles: added.length,
+                addedExit: fixedExit === 0 && added.length && !invalid ? run.code : null,
+              }
+            : {}),
+        }
+        const message = split
+          ? '固定测试通过 ' +
+            profile.tests.length +
+            ' 个文件，' +
+            (added.length ? '新增测试通过 ' + added.length + ' 个文件' : '无新增 Node 测试')
+          : check + ' · 独立断网容器通过'
+        const result: Result = { name, metrics, status: 'passed', message }
+        if (invalid) {
           result.status = 'failed'
-          result.message = check + ' · 检查未通过' + (note ? '，' + note : '')
+          result.message = '新增测试超过 80 个文件或路径含选项、通配符等特殊字符，请拆分或改名。'
+        } else if (run.code === 1) {
+          const entries = check === 'test' ? (split && fixedExit === 0 ? added : profile.tests) : []
+          const note = engineeringDiagnostic(run.err, files, entries)
+          result.status = 'failed'
+          result.message = stage + ' · 检查未通过' + (note ? '，' + note : '')
         } else if (run.code !== 0) {
           result.status = 'error'
           result.cause = run.code === 124 ? 'timeout' : 'environment'
           result.message =
-            run.code === 124 ? '工程验收超时。' : '工程容器异常，请核对依赖、内存和工作区容量。'
+            stage +
+            ' · ' +
+            (run.code === 124 ? '工程验收超时。' : '工程容器异常，请核对依赖、内存和工作区容量。')
         }
         progress?.(name, result.status)
         results.push(result)

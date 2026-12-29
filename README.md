@@ -69,7 +69,7 @@ pnpm start --storage git --open
 - 如果版本中心提示保留挂载，先确认运行已停止，使用 `LAYERFS_ROOT="$HOME/.pine-office-v3/layerfs" LAYERFS_CALLER=pine_office layerfs workspace list --detail` 查看记录。自定义数据目录时相应修改路径。不要强制卸载或删除目录。保全文件并正常卸载后，在本机「版本中心 → 核对保留工作区」复核分支和内容，填写依据并关闭租约。具体步骤见[工作区恢复](docs/architecture/offline-backup.md#处理保留的工作区)。发布响应不明时在版本中心核对。人工关闭异常意图后，原候选不可重发。只有确认没有其他进程直接写版本库时，才可审批清理无引用的空分支。
 - 参照[完整离线备份与还原](docs/architecture/offline-backup.md)停服、备份并验签。应用内快照不含版本存储，版本记录不一致会拒绝恢复。重要版本另存源码包并验证可读性。
 - `node --import tsx --test tests/workspace/*.test.ts` 运行本地契约测试。Mac 安装依赖、Chromium 和匹配的 LayerFS 后，在受信任的源码目录运行 `./verify-host.command`，验证真实存储、挂载、并发、恢复、浏览器交付及严格回环回归。日志保存在 `test-results/host.*/`。挂载测试保留独立临时目录，确认没有活动挂载和写入者后再清理。
-- 对 PineOffice 本身进行发布前检查，请参照[人工验收矩阵](docs/architecture/self-validation.md)。本机测试从独立目录运行，涵盖构建、真实挂载、浏览器、3D、性能和隔离实例故障回退。最新回归见[第十一阶段验收记录](docs/architecture/phase-eleven-validation.md)，此前的桌面打包与服务器部署验证见[第九阶段](docs/architecture/phase-nine-validation.md)和[第八阶段](docs/architecture/phase-eight-validation.md)。
+- 对 PineOffice 本身进行发布前检查，请参照[人工验收矩阵](docs/architecture/self-validation.md)。本机测试从独立目录运行，涵盖构建、真实挂载、浏览器、3D、性能和隔离实例故障回退。最新回归见[第十二阶段验收记录](docs/architecture/phase-twelve-validation.md)，此前的桌面打包与服务器部署验证见[第九阶段](docs/architecture/phase-nine-validation.md)和[第八阶段](docs/architecture/phase-eight-validation.md)。
 - 未提交文件仍有丢失风险。不要把临时工作区当作备份。保留重要版本的独立副本，升级前按目标平台复验。详见 [宿主验证记录和复测步骤](docs/architecture/layerfs-validation.md)。
 - 现有 Docker Compose 参考镜像显式使用旧版模式，没有为挂载授予额外宿主权限。
 
@@ -109,6 +109,17 @@ node --import tsx scripts/prepare-engineering.mjs /path/to/reviewed-source --che
 ```
 
 如完整测试依赖宿主浏览器、Docker 或真实文件系统挂载，可重复传入 `--test tests/已有文件.test.ts` 指定容器内的 Node 测试子集。此时须单独验证未执行的部分。依赖、检查脚本、受保护配置或既有测试变化后，应重新审核并准备工程配置。详见[工程研发与实战验收](docs/architecture/phase-eleven-validation.md)。
+
+### 工单全局搜索
+
+在桌面或手机的工作台点放大镜，按「关键词」查标题和说明。可同时选择负责人、状态和更新时间的开始及结束日期。结束日期包含本地时间的全天。点「查询」搜索当前工作室全部可见工单，每次返回 20 条，按创建顺序从新到旧排列。「加载更多」继续查询，点工单可打开详情。「重置」清空条件。手机进度页原有的搜索仍用于快速过滤已加载的工单。
+
+### 增量开发与返工
+
+- 在工程任务中点名路径或 `路径#符号名` 有助于定位代码。大文件可以只提交已展示片段的局部替换。文件变更仍须审批。
+- 如需自动执行新增 Node 测试，准备镜像时在一项或多项 `--test` 后追加 `--include-new-tests`。现有镜像不变。配置时保留工具输出的 `includeNewTests` 标记。本地规划先实现再补测。固定测试通过后另开独立容器执行本轮新增的 Node 测试，浏览器用例另行验收。
+- 在「研发目标」选择已阻断或待复核的工程目标，点「精准返工」，指定写入步骤并填写意见。核对复用清单与重跑范围后保存新草稿，再授权。待复核或完成后也可点「继续开发」，在上一轮交付上追加需求。每轮仍需独立审查和人工验收。版本不会自动发布。
+- 同一工作室可比较单人和多人写入的首轮通过、返工、用量、审批与耗时。独立审查不增加写入人数。详见[增量开发架构](docs/architecture/autonomous-evolution.md#第十二阶段的增量开发精准返工与持续交付)。
 
 ## 已发布的 2.2 桌面包与兼容模式
 

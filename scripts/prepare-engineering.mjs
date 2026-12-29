@@ -77,14 +77,20 @@ async function main() {
     options: {
       checks: { type: 'string', default: 'build,test' },
       test: { type: 'string', multiple: true, default: [] },
+      'include-new-tests': { type: 'boolean', default: false },
     },
   })
   if (positionals.length !== 1)
     throw new Error(
-      '用法 node --import tsx scripts/prepare-engineering.mjs 受信源码目录 [--checks typecheck,build,test] [--test tests/指定.test.ts]',
+      '用法 node --import tsx scripts/prepare-engineering.mjs 受信源码目录 [--checks typecheck,build,test] [--test tests/指定.test.ts [--include-new-tests]]',
     )
   const files = await engineeringFiles(resolve(positionals[0]))
-  const profile = engineeringProfile(files, values.checks.split(','), values.test)
+  const profile = engineeringProfile(
+    files,
+    values.checks.split(','),
+    values.test,
+    values['include-new-tests'],
+  )
   publicPackages(files)
   const contract = JSON.stringify(profile)
   const packed = gzipSync(contract).toString('base64url')
@@ -129,7 +135,14 @@ async function main() {
       },
     ),
   )
-  console.log(JSON.stringify({ image, digest: digest(contract), checks: profile.checks }))
+  console.log(
+    JSON.stringify({
+      image,
+      digest: digest(contract),
+      checks: profile.checks,
+      ...(profile.includeNewTests ? { includeNewTests: true } : {}),
+    }),
+  )
 }
 main().catch((error) => {
   console.error(error instanceof SyntaxError ? '依赖清单格式无效。' : error.message)

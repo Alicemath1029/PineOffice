@@ -11,6 +11,8 @@ import { fixedFile, MiB, realDir, validateName } from './io.js'
 export const digest = (data: Buffer | string) => createHash('sha256').update(data).digest('hex')
 export const label = 'io.pineoffice.engineering'
 export const version = 'pine-engineering/1'
+// A v1-only verifier must reject this image instead of silently skipping candidate tests.
+export const newTestsVersion = 'pine-engineering/2'
 type Check = EngineeringConfig['checks'][number]
 export type Files = Map<string, Buffer>
 
@@ -66,9 +68,16 @@ export function encodeFiles(files: Files, dependenciesOnly: boolean) {
     .map(([name, bytes]) => [name, bytes.toString('base64')])
 }
 
-export function engineeringProfile(files: Files, checks: Check[], tests: string[]) {
+export function engineeringProfile(
+  files: Files,
+  checks: Check[],
+  tests: string[],
+  includeNewTests = false,
+) {
   if (!engineeringConfig.shape.checks.safeParse(checks).success)
     throw new Error('工程验收至少需要 build 和 test，不允许重复或未知检查。')
+  if (includeNewTests && !tests.length)
+    throw new Error('--include-new-tests 需要至少一个 --test 固定基线测试。')
   const pkg = files.get('package.json')
   if (!pkg) throw new Error('缺少根目录 package.json。')
   const { scripts, packageManager } = JSON.parse(pkg.toString())
@@ -85,7 +94,7 @@ export function engineeringProfile(files: Files, checks: Check[], tests: string[
   if (tests.length > 80 || new Set(tests).size !== tests.length) throw new Error('测试文件过多或重复。')
   for (const test of tests) {
     validateName(test)
-    if (test.startsWith('-') || !testPath.test(test) || !files.has(test) || !/\.[cm]?[jt]s$/.test(test))
+    if (!literalTestPath(test) || !testPath.test(test) || !files.has(test) || !/\.[cm]?[jt]s$/.test(test))
       throw new Error('请指定基线中已有的 JS 或 TS 测试文件。')
   }
   const policies: Record<string, string> = Object.create(null),
@@ -95,7 +104,8 @@ export function engineeringProfile(files: Files, checks: Check[], tests: string[
     else if (testPath.test(name)) baseline[name] = digest(files.get(name)!)
   }
   return {
-    version,
+    version: includeNewTests ? newTestsVersion : version,
+    ...(includeNewTests ? { includeNewTests: true } : {}),
     image: projectNodeImage,
     checks,
     tests,
@@ -105,6 +115,70 @@ export function engineeringProfile(files: Files, checks: Check[], tests: string[
   }
 }
 export type EngineeringProfile = ReturnType<typeof engineeringProfile>
+
+export function addedTestFile(profile: EngineeringProfile, name: string) {
+  return (
+    testPath.test(name) && !Object.hasOwn(profile.baseline, name) && !Object.hasOwn(profile.policies, name)
+  )
+}
+
+// Only explicit Node entry points are executable. Browser suites have a separate runner.
+const browserTest = /(?:^|\/)(?:browser|playwright|e2e)\/|\.(?:playwright|e2e)\.test\./i
+const browserModules = new Set(['@playwright/test', 'playwright', 'playwright/test'])
+
+// Test fixtures often contain entire example programs. Skip comments and
+// quoted text, and inspect only literals in an import/require position.
+function browserEntry(content: Buffer) {
+  if (!content.includes('playwright')) return false
+  const text = content.toString('utf8')
+  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|[\w$]+|\S/g
+  let prior = '',
+    last = '',
+    browser = false
+  for (let match; (match = tokens.exec(text));) {
+    const word = match[0]
+    if (word.startsWith('//') || word.startsWith('/*')) continue
+    if (word === "'" || word === '"' || word === '`') {
+      const start = tokens.lastIndex
+      let end = start
+      while (end < text.length && text[end] !== word) end += text[end] === '\\' ? 2 : 1
+      tokens.lastIndex = end + 1
+      if (
+        last === 'from' ||
+        last === 'import' ||
+        (last === '(' && (prior === 'require' || prior === 'import'))
+      ) {
+        const name = text.slice(start, end)
+        // A Node suite may also import browser types or shared helpers.
+        if (name === 'node:test') return false
+        if (browserModules.has(name)) browser = true
+      }
+    }
+    prior = last
+    last = word
+  }
+  return browser
+}
+
+export function newNodeTests(files: Files, profile: EngineeringProfile) {
+  if (!profile.includeNewTests) return []
+  const tests: string[] = []
+  for (const [name, content] of files) {
+    if (
+      addedTestFile(profile, name) &&
+      /\.test\.[jt]s$/.test(name) &&
+      !browserTest.test(name) &&
+      !browserEntry(content)
+    )
+      tests.push(name)
+  }
+  return tests.sort()
+}
+
+// The Node test runner accepts glob expressions as well as literal paths.
+export function literalTestPath(name: string) {
+  return !name.startsWith('-') && !/[?*{}[\]()!]/.test(name)
+}
 
 // A candidate may add tests but cannot alter the authorized check set or remove existing coverage.
 export function checkEngineeringFiles(files: Files, profile: EngineeringProfile) {

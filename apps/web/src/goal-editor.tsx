@@ -10,6 +10,7 @@ import {
 } from '../../../packages/shared/goals.js'
 import { client, useAction } from './client.js'
 import { Warning } from './ui.js'
+import { RoundSummary } from './goal-continuation.js'
 import type { ProjectConfig } from '../../../packages/shared/project.js'
 import { RepositoryDetails, ScopeNote, writeScopeLabel } from './engineering.js'
 
@@ -123,7 +124,9 @@ export function GoalEditor({
   )
   const needWrite = nodes.some((n) => n.mode !== 'read')
   const writableId =
-    !sample && needWrite && root?.available && root.accessMode === 'write' ? root.id : undefined
+    !plan.continuation && !sample && needWrite && root?.available && root.accessMode === 'write'
+      ? root.id
+      : undefined
   const [profile, setProfile] = useState<{ id: string; engineering?: boolean }>()
   useEffect(() => {
     if (!writableId) return
@@ -150,38 +153,56 @@ export function GoalEditor({
     !root?.available ||
     (needWrite && root.accessMode !== 'write') ||
     nodes.some((n) => !s.employees.some((p) => p.id === n.employeeId))
+  const budget = (
+    <fieldset>
+      <legend>本版执行上限</legend>
+      <div className="goal-limits">
+        {limits
+          .filter(([key]) => !sample || !['tokens', 'dollars'].includes(key))
+          .map(([key, name, min, max]) => (
+            <label key={key}>
+              {name}
+              <input
+                required
+                type="number"
+                min={min}
+                max={max}
+                step={key === 'dollars' ? 'any' : 1}
+                value={Number.isNaN(plan.limits[key]) ? '' : plan.limits[key]}
+                onChange={(e) =>
+                  patch({ limits: { ...plan.limits, [key]: e.currentTarget.valueAsNumber } })
+                }
+              />
+            </label>
+          ))}
+      </div>
+      <p className="sub goal-note">
+        返工也计入总尝试次数，达到上限后转人工。
+        {!sample && '费用填 0 时沿用项目预算。模型自动返工需要费用上限和项目重试额度。'}
+      </p>
+      {plan.limits.attempts < nodes.length - (plan.continuation?.retained.length ?? 0) && (
+        <Warning text="总尝试次数少于步骤数，本版无法自动执行全部步骤。" />
+      )}
+    </fieldset>
+  )
   const complete =
     plan.title.trim() &&
     plan.requirement.trim() &&
     plan.criteria.trim() &&
     nodes.every((n) => n.title.trim())
-  return (
-    <form
-      className="pad stack goal-view"
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!complete || unavailable || invalidRead || issue || busy) return
-        void act(async () => {
-          const id = original
-            ? await client.command('/goals/' + original.id + '/replan', {
-                expectedVersion: original.version,
-                plan,
-              })
-            : await client.command('/goals', { plan })
-          saved(id)
-        })
-      }}
-    >
-      <div className="goal-heading">
-        <button type="button" className="link" onClick={back} disabled={busy}>
-          <ArrowLeftIcon />
-          返回
-        </button>
-        <h2>{original ? '重新规划 · 第 ' + (original.generation + 1) + ' 版' : '新建目标'}</h2>
-      </div>
-      {original && (
-        <Warning text="保存新版将停止旧计划并取消尚未开始的步骤。旧记录和交付物保留，新计划需重新授权。" />
-      )}
+  function fields() {
+    if (plan.continuation)
+      return (
+        <div className="goal-grid">
+          <div className="stack">
+            <h3>{plan.title}</h3>
+            <RoundSummary plan={plan} />
+            <p className="sub">仅调整本版预算。项目、来源、成员和步骤均保持不变。</p>
+          </div>
+          {budget}
+        </div>
+      )
+    return (
       <div className="goal-grid">
         <fieldset className="stack">
           <label>
@@ -274,36 +295,7 @@ export function GoalEditor({
               onChange={(e) => patch({ constraints: e.target.value })}
             />
           </label>
-          <fieldset>
-            <legend>本版执行上限</legend>
-            <div className="goal-limits">
-              {limits
-                .filter(([key]) => !sample || !['tokens', 'dollars'].includes(key))
-                .map(([key, name, min, max]) => (
-                  <label key={key}>
-                    {name}
-                    <input
-                      required
-                      type="number"
-                      min={min}
-                      max={max}
-                      step={key === 'dollars' ? 'any' : 1}
-                      value={Number.isNaN(plan.limits[key]) ? '' : plan.limits[key]}
-                      onChange={(e) =>
-                        patch({ limits: { ...plan.limits, [key]: e.currentTarget.valueAsNumber } })
-                      }
-                    />
-                  </label>
-                ))}
-            </div>
-            <p className="sub goal-note">
-              返工也计入总尝试次数，达到上限后转人工。
-              {!sample && '费用填 0 时沿用项目预算。模型自动返工需要费用上限和项目重试额度。'}
-            </p>
-            {plan.limits.attempts < nodes.length && (
-              <Warning text="总尝试次数少于步骤数，本版无法自动执行全部步骤。" />
-            )}
-          </fieldset>
+          {budget}
         </fieldset>
         <fieldset className="stack tight">
           <legend>执行步骤 · {nodes.length} / 12</legend>
@@ -485,6 +477,41 @@ export function GoalEditor({
           )}
         </fieldset>
       </div>
+    )
+  }
+
+  return (
+    <form
+      className="pad stack goal-view"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!complete || unavailable || invalidRead || issue || busy) return
+        void act(async () => {
+          const id = original
+            ? await client.command('/goals/' + original.id + '/replan', {
+                expectedVersion: original.version,
+                plan,
+              })
+            : await client.command('/goals', { plan })
+          saved(id)
+        })
+      }}
+    >
+      <div className="goal-heading">
+        <button type="button" className="link" onClick={back} disabled={busy}>
+          <ArrowLeftIcon />
+          返回
+        </button>
+        <h2>
+          {original
+            ? (plan.continuation ? '调整预算' : '重新规划') + ' · 第 ' + (original.generation + 1) + ' 版'
+            : '新建目标'}
+        </h2>
+      </div>
+      {original && (
+        <Warning text="保存新版将停止旧计划并取消尚未开始的步骤。旧记录和交付物保留，新计划需重新授权。" />
+      )}
+      {fields()}
       <Warning
         text={
           error ||

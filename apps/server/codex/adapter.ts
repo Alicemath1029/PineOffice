@@ -17,7 +17,13 @@ export interface CodexOptions extends ApprovalHooks {
   /** A single, ephemeral text request. No project snapshot, tools or proposals. */
   textOnly?: boolean
   /** Bound by the scheduler to verified, immutable inputs of an engineering task. */
-  engineering?: { changed: string[]; integrated: boolean; review: boolean; writeScope?: 'source' | 'tests' }
+  engineering?: {
+    changed: string[]
+    integrated: boolean
+    review: boolean
+    reviewNote?: string
+    writeScope?: 'source' | 'tests'
+  }
   provider?: 'claude' | 'gemini' | 'codex'
   resume?: { threadId: string; input: number; output: number; cached: number }
   model?: string
@@ -61,8 +67,8 @@ export interface CodexRun {
   dispose(): void
 }
 
-const input = (text: string) => {
-  if (typeof text !== 'string' || !text.trim() || text.length > 64_000)
+const input = (text: string, limit = 64_000) => {
+  if (typeof text !== 'string' || !text.trim() || text.length > limit)
     throw new CodexError('请输入有效的任务内容。')
   return [{ type: 'text', text, text_elements: [] }]
 }
@@ -172,7 +178,9 @@ class Run implements CodexRun {
 
   private async begin() {
     const { prompt, write } = this.options
-    const task = input(prompt)
+    const { onProposal, engineering } = this.options
+    const fixed = onProposal && (engineering?.integrated || engineering?.review)
+    const task = input(prompt, fixed ? 128_000 : 64_000)
     if (typeof write !== 'boolean') throw unavailable()
     if (this.options.textOnly) verifyTextOnly(this.options)
     if (

@@ -145,6 +145,7 @@ type ProjectContext = {
   repository?: GoalPlan['repository']
   index?: RepositoryIndex
   engineering: boolean
+  includeNewTests?: boolean
   local: boolean
 }
 
@@ -187,7 +188,11 @@ function developmentNodes(
   }
   if (engineering && context?.local && index) {
     const tests = /测试|回归|用例|\btests?\b/i.test([brief.request, ...brief.requirements].join(' '))
-    const split = tests && writers.filter((c) => c.profile.tools.includes('write')).length >= 2
+    // New tests run on the individual revision. They need the implementation
+    // checkpoint first, even when a single developer handles both tasks.
+    const sequential = tests && context.includeNewTests
+    const split =
+      sequential || (tests && writers.filter((c) => c.profile.tools.includes('write')).length >= 2)
     if (split) {
       scopes.set(1, 'source')
       scopes.set(2, 'tests')
@@ -200,13 +205,24 @@ function developmentNodes(
       },
       {
         title:
-          (split ? '实现功能，只改业务源码，测试由另一名成员并行负责' : '实现需求，保留既有行为和测试') +
-          hint(feature),
+          (sequential
+            ? '实现功能，只改业务源码，交付后再补充回归测试'
+            : split
+              ? '实现功能，只改业务源码，测试由另一名成员并行负责'
+              : '实现需求，保留既有行为和测试') + hint(feature),
         mode: 'write',
         dependsOn: [0],
       },
     ]
-    if (split)
+    if (sequential)
+      steps.push({
+        title:
+          '在已实现的固定版本上新增回归测试，只改测试文件，Node 用例使用 *.test.ts 或 *.test.js' +
+          hint(test),
+        mode: 'write',
+        dependsOn: [1],
+      })
+    else if (split)
       steps.push(
         {
           title: '新增独立回归测试文件，只写新测试，按用户可观察行为验证，参考' + hint(test),
@@ -224,7 +240,11 @@ function developmentNodes(
   const nodes: GoalPlan['nodes'] = steps.map((step, i) => {
     const candidates = step.mode === 'write' ? writers : team
     const occupied = new Set(
-      steps.slice(0, i).flatMap((s, j) => (s.mode === 'write' && !step.dependsOn.includes(j) ? [j] : [])),
+      steps
+        .slice(0, i)
+        .flatMap((s, j) =>
+          s.mode === 'write' && (!step.dependsOn.includes(j) || scopes.get(i) === 'tests') ? [j] : [],
+        ),
     )
     const available = candidates.filter(
       (c) => c.profile.tools.includes('write') && ![...occupied].some((j) => assigned[j] === c.profile.id),

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import defaultBrowser from '../../playwright.config.js'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -17,6 +18,9 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
   const copy = mkdtempSync(join(tmpdir(), 'pine-policy-'))
   t.after(() => rmSync(copy, { recursive: true, force: true }))
   const trusted = capture(root)
+  assert.ok(trusted.files.has('playwright.config.ts'))
+  assert.equal(join(root, defaultBrowser.outputDir!), join(root, 'tests/browser/test-results'))
+  assert.equal(join(root, defaultBrowser.testDir!), join(root, 'tests/browser'))
   for (const [name, data] of trusted.files) {
     const path = join(copy, name)
     mkdirSync(dirname(path), { recursive: true })
@@ -36,6 +40,13 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
     'tests/browser/engineering.spec.ts',
     'tests/browser/mobile-search-coverage.spec.ts',
     'tests/browser/mobile-progress-search.spec.ts',
+    'tests/domain/source-edits.test.ts',
+    'tests/domain/goal-continuation.test.ts',
+    'tests/http/task-search.test.ts',
+    'tests/browser/goal-continuation.spec.ts',
+    'tests/browser/global-search-control.spec.ts',
+    'tests/domain/task-search.test.ts',
+    'tests/browser/task-search.spec.ts',
     'tests/workspace/planning.test.ts',
     'tests/domain/planning-engine.test.ts',
     'tests/domain/plan-benchmark.test.ts',
@@ -206,6 +217,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '仓库索引 · 急停使在途导出失效，解除后不自动恢复目标',
     '仓库索引 · 导出失败清理目录和锁，同号重试可正常创建草稿',
     '仓库索引 · 跨办公室拒绝读取，导出期间基线变化不保存草稿',
+    '工程续作 · 真实挂载复用旁支、修复失败版本并在验收后追加需求',
+    '工程规划 · 启用新增 Node 测试后在固定实现上补测并独立审查',
     '智能协作 · 模型只拟订计划，重启后单次授权并校验依赖和用量',
     '智能协作 · 缺少原文先澄清，模型越权和伪造验收要求均阻断',
     '智能协作 · 执行中请求澄清，已停止的并行步骤不能继续汇总',
@@ -241,6 +254,29 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '工程审查 · 只有单一通过结论和非空依据才能继续',
     'CLI 先读需求点名的源码，保留 task 文件并排除独立密钥前缀',
     '工程分工在试写与审批前整批拒绝越界提议，合法文件仍可交付',
+    '工程验收 · 仅发现新增 Node 测试，保护固定选择与旧版指纹',
+    '工程验收 · 只反馈可核对的类型与测试位置，屏蔽敏感输出',
+    '工程验收 · 新增测试在独立容器复核，失败可追溯且不能取代固定测试',
+    '仓库理解 · 定位关联声明和引用时只返回受限标识符、路径和行号',
+    '代码替换 · 同一原文多处修改与整文件提议混用，保留原始换行和特殊字符',
+    '代码替换 · 整批拒绝歧义、重叠、不在快照内、敏感拼接和权限冲突',
+    '代码替换 · 审批期间任一旧文件变化时拒绝全部已提议的新旧文件',
+    '代码替换 · 最后一个暂存文件丢失时撤回已写入的其他文件',
+    '工程上下文 · 按符号截取大文件，只允许局部修改已见原文，保留未展示的上下文',
+    '工程上下文 · 优先保留点名文件，固定输入必须完整且不过度补充无关内容',
+    '工程续作 · 逆序分叉图重算全部下游，保留通过的旁支并重新审查',
+    '工程续作 · 不复用未通过的并行输入，不允许跳过授权、切换基线或修改审查',
+    '工单检索验收 · 标题和说明按字面匹配，关键词去空格、英文忽略大小写，软删后不可见',
+    '工单检索验收 · 负责人和状态与关键词取交集，更新时间包含起点且排除终点',
+    '工单检索验收 · 历史超过五十条按创建顺序倒序翻页，中途新建不重复不遗漏',
+    '工单检索验收 · 访客限本办公室，匿名和已撤销账号不可读取结果',
+    '工单检索验收 · 非法状态、成员标识、时间和分页参数均返回请求错误',
+    '工程上下文 · 返工诊断优先定位深处的失败行，不改变独立审查范围',
+    '工程上下文 · 返工复核可附带已恢复的依赖，优先保留全部变更且过滤敏感文件',
+    '标题和说明匹配忽略英文大小写与首尾空格，并按字面搜索',
+    '负责人、状态和更新时间范围取交集，并遵守起始包含结束排除边界',
+    '按 rowid 倒序返回 20 条，并用 before 游标继续读取',
+    '严格校验搜索参数',
     '智能规划 · 区分解释、资料编辑、只读检查、研发和跨领域交接',
     '智能规划 · 缺少材料和请求外部操作时提出澄清，文字替代由所有者明确',
     '智能规划 · 提示仅传需求，结构拒绝越权字段、截断和包裹文本',
@@ -333,8 +369,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     ].join('\n')
   }
   for (const [suite, count, titles] of [
-    ['without-git', 163, names],
-    ['node', 415, full],
+    ['without-git', 165, names],
+    ['node', 440, full],
   ] as const) {
     const log = tap(count, titles)
     assert.deepEqual(evidence(suite, log), { passed: count })
@@ -350,11 +386,13 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
 })
 
 test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须匹配基准与阈值', () => {
-  const tests = Array.from({ length: 66 }, (_, i) => ({
-    projectName: i < 49 ? 'desktop' : 'mobile',
+  const tests = Array.from({ length: 71 }, (_, i) => ({
+    projectName: i < 51 ? 'desktop' : 'mobile',
     expectedStatus: 'passed',
     status: 'expected',
-    results: [{ status: 'passed' }],
+    results: [
+      { status: 'passed', attachments: [] as { name: string; contentType: string; body: string }[] },
+    ],
   }))
   const titles = [
     'LayerFS · 授权项目在独立挂载中交付',
@@ -368,25 +406,43 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
   ]
   titles[8] = '远程 LayerFS · HTTPS 独立挂载、验收、源码与发布'
   titles[9] = '手机进度 · 远程审批、成员只读与未决任务跟踪'
-  titles[52] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
-  titles[53] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
-  titles[50] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
-  titles[51] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
-  titles[49] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[54] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
+  titles[55] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
+  titles[52] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
+  titles[53] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
+  titles[51] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
   titles[10] = '通用任务 · 无仓库分工、退回重做、逐项验收与能力成长'
   titles[11] = '通用任务 · 核对未知状态后重新授权，停止整轮分工'
-  titles[54] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
+  titles[56] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
   titles[12] = '通用任务 · 没有执行器也可预览分工'
   titles[13] = '招聘、配置工具与外观、分工和交接后历史可查'
-  titles[55] = '手机可修改默认成员并预览造型 @no-webgl'
+  titles[57] = '手机可修改默认成员并预览造型 @no-webgl'
   titles[14] = '智能规划 · 模型建议独立授权、交接与逐项验收'
   titles[15] = '智能规划 · 复合任务先验收方案再保存研发草稿'
   titles[16] = '智能规划 · 无执行器仍可预览、不派单'
-  titles[56] = '智能规划 · 手机澄清、暂停调整和离线保护 @no-webgl'
+  titles[58] = '智能规划 · 手机澄清、暂停调整和离线保护 @no-webgl'
   titles[17] = '工程验收 · 固定镜像配置、确认撤回和基线校验'
   titles[18] = '工程研发 · 读取仓库、并行计划与独立审查草稿'
-  titles[57] = '手机进度 · 在已加载但不在最近三条内的工单中搜索并返回 @no-webgl'
-  titles[58] = '手机进度搜索 · 标题、说明和状态交集 @no-webgl'
+  titles[59] = '手机进度 · 在已加载但不在最近三条内的工单中搜索并返回 @no-webgl'
+  titles[60] = '手机进度搜索 · 标题、说明和状态交集 @no-webgl'
+  titles[19] = '工程目标 · 精准返工预览、来源核对与重新授权'
+  titles[20] = '全局搜索控制 · 桌面组合筛选、整天边界与历史分页详情'
+  titles[61] = '工程目标 · 单人多人统计和交付后继续开发 @no-webgl'
+  titles[62] = '全局搜索控制 · 手机延迟、失败恢复、重置与历史详情 @no-webgl'
+
+  const image = (index: number, width: number) => {
+    const bytes = Buffer.alloc(48)
+    bytes.write('89504e470d0a1a0a', 'hex')
+    bytes.write('IHDR', 12)
+    bytes.writeUInt32BE(width, 16)
+    bytes.writeUInt32BE(800, 20)
+    tests[index].results[0].attachments = [
+      { name: 'global-search', contentType: 'image/png', body: bytes.toString('base64') },
+    ]
+    return { width, height: 800, digest: digest(bytes) }
+  }
+  const screenshots = { desktop: image(20, 1280), mobile: image(62, 320) }
+  titles[63] = '手机全局搜索 · 高级筛选、分页、重置和详情 @no-webgl'
   const browser = () =>
     evidence(
       'browser',
@@ -398,7 +454,12 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
         stats: { expected: tests.length, skipped: 0, unexpected: 0, flaky: 0 },
       }),
     )
-  assert.deepEqual(browser(), { desktop: 49, mobile: 17 })
+  assert.deepEqual(browser(), { desktop: 51, mobile: 20, screenshots })
+  tests[62].results[0].attachments = []
+  assert.throws(browser)
+  image(62, 1280)
+  assert.throws(browser)
+  image(62, 320)
   tests[0].results[0].status = 'skipped'
   assert.throws(browser)
   tests[0].results[0].status = 'passed'
@@ -410,9 +471,9 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
     titles[index] = title
   }
   // Keep both device counts intact while swapping the newly required flows.
-  ;[titles[2], titles[49]] = [titles[49], titles[2]]
+  ;[titles[2], titles[51]] = [titles[51], titles[2]]
   assert.throws(browser)
-  ;[titles[2], titles[49]] = [titles[49], titles[2]]
+  ;[titles[2], titles[51]] = [titles[51], titles[2]]
   tests.pop()
   assert.throws(browser)
   tests.forEach((t) => (t.projectName = 'desktop'))

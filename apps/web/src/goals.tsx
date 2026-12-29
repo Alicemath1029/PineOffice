@@ -12,9 +12,17 @@ import type { Snapshot } from '../../../packages/shared/index.js'
 import type { Goal, GoalGeneration, GoalNode, GoalStatus } from '../../../packages/shared/goals.js'
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
-import { client, useAction } from './client.js'
+import { client, useAction, useStudio } from './client.js'
 import { Avatar, Modal, Warning } from './ui.js'
 import { GoalEditor } from './goal-editor.js'
+import {
+  ContinuationActions,
+  ContinuationEditor,
+  RoundSummary,
+  StepOrigin,
+  type NextRound,
+} from './goal-continuation.js'
+import { GoalComparison, GoalMetrics } from './goal-metrics.js'
 import { EngineeringSummary, RepositoryDetails, writeScopeLabel } from './engineering.js'
 import './goals.css'
 
@@ -44,6 +52,8 @@ const when = (at: number) =>
   })
 type ViewProps = { s: Snapshot; open: (id: string) => void }
 type Details = ViewProps & { g: GoalGeneration }
+const mayEdit = (goal: Goal) =>
+  !goal.plan.continuation || (goal.status === 'draft' && goal.approvedAt === null)
 
 function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
   return (
@@ -63,6 +73,10 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
           const waiting = run?.status === 'waiting_approval'
           const task = s.tasks.find((t) => t.id === n.taskId)
           const revision = s.revisions.find((r) => r.id === n.revisionId)
+          const round = g.plan.continuation
+          const retained = round?.retained.some((item) => item.key === n.key)
+          const repair = round?.kind === 'repair' && round.seeds.some((item) => item.key === n.key)
+          const reworks = n.attempts - 1 + Number(repair)
           const accepted = task?.status === 'accepted' && task.currentRevisionId === n.revisionId
           return (
             <li key={n.key}>
@@ -76,7 +90,9 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                     {accepted
                       ? '已验收'
                       : current === 'draft'
-                        ? '待授权'
+                        ? retained
+                          ? '已保留'
+                          : '待授权'
                         : waiting
                           ? '待审批'
                           : nodeStatus[n.status]}
@@ -95,7 +111,7 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                   </span>
                   {n.attempts > 0 && (
                     <span>
-                      尝试 {n.attempts} 次{n.attempts > 1 ? ' · 返工 ' + (n.attempts - 1) + ' 次' : ''}
+                      尝试 {n.attempts} 次{reworks > 0 ? ' · 返工 ' + reworks + ' 次' : ''}
                     </span>
                   )}
                 </div>
@@ -107,6 +123,7 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                   </div>
                 )}
                 {n.mode === 'sample' && n.sampleFix === false && <small>首轮使用不完整修复</small>}
+                {round && <StepOrigin round={round} step={n.key} />}
                 {n.mode === 'write' && (
                   <small>
                     {g.engineering && '写入范围 · ' + writeScopeLabel(n.writeScope) + ' · '}
@@ -165,6 +182,7 @@ function Plan({ g, s }: Pick<Details, 's' | 'g'>) {
   const sample = plan.nodes.every((n) => n.mode === 'sample')
   return (
     <section className="stack">
+      <RoundSummary plan={plan} />
       <div className="goal-info">
         <h3>原始需求</h3>
         <p>{plan.requirement}</p>
@@ -177,6 +195,7 @@ function Plan({ g, s }: Pick<Details, 's' | 'g'>) {
           </>
         )}
       </div>
+      <GoalMetrics g={g} />
       <div className="goal-budget">
         <h3>执行预算</h3>
         <div className="goal-usage">
@@ -347,7 +366,15 @@ function GoalActions({
           )}
           {review &&
             (changed ? (
-              <Warning text="有工单已退回或结果发生变化。请核对工单后重新规划，再按新版计划复核。" />
+              <Warning
+                text={
+                  plan.continuation
+                    ? '有工单已退回或结果发生变化。请核对工单后选择精准返工。'
+                    : goal.engineering
+                      ? '有工单已退回或结果发生变化。请核对工单后选择精准返工或重新规划。'
+                      : '有工单已退回或结果发生变化。请核对工单后重新规划，再按新版计划复核。'
+                }
+              />
             ) : pending.length ? (
               <p className="hint">请打开步骤中的「复核交付」，逐项验收剩余 {pending.length} 份交付。</p>
             ) : (
@@ -363,9 +390,11 @@ function GoalActions({
             ))}
           <div className="goal-footer">
             <div className="repo-tools">
-              <button className="secondary" disabled={busy || locked} onClick={edit}>
-                重新规划
-              </button>
+              {mayEdit(goal) && (
+                <button className="secondary" disabled={busy || locked} onClick={edit}>
+                  {plan.continuation ? '调整预算' : '重新规划'}
+                </button>
+              )}
               <button className="link goal-cancel" disabled={busy} onClick={() => cancel(true)}>
                 取消目标
               </button>
@@ -393,12 +422,14 @@ function GoalDetail({
   open,
   back,
   edit,
+  next,
   halted,
   refresh,
 }: ViewProps & {
   goal: Goal
   back: () => void
   edit: () => void
+  next: (round: NextRound) => void
   halted?: boolean
   refresh: () => void
 }) {
@@ -434,6 +465,13 @@ function GoalDetail({
         </div>
         {current && goal.reason && <p className="goal-reason">{goal.reason}</p>}
         {!current && <p className="hint">这是历史计划，仅供追溯。请切换到当前版本继续。</p>}
+        {current && (
+          <ContinuationActions
+            goal={goal}
+            disabled={!!halted || s.workspace.status !== 'active'}
+            choose={next}
+          />
+        )}
       </div>
       <div className="goal-grid">
         <Plan s={s} g={g} />
@@ -468,10 +506,11 @@ export function Goals({
   const [goals, list] = useState<Goal[]>()
   const [problem, warn] = useState('')
   const [selected, select] = useState(initialGoalId ?? s.tasks.find((t) => t.id === initialTaskId)?.goalId)
-  const [editor, edit] = useState<{ original?: Goal; example: boolean }>()
+  const [editor, edit] = useState<{ original?: Goal; example: boolean } | NextRound>()
   const [tick, reload] = useState(0)
   const refresh = () => reload((n) => n + 1)
-  const enabled = s.workspace.status === 'active' && !halted
+  const { network } = useStudio()
+  const enabled = s.workspace.status === 'active' && !halted && network === 'online'
   const example = s.roots.some((r) => r.sample && r.available)
   useEffect(() => {
     let active = true
@@ -491,19 +530,33 @@ export function Goals({
     }
   }, [tick, s.cursor])
   const goal = goals?.find((item) => item.id === selected)
+  function saved(id: string) {
+    edit(undefined)
+    select(id)
+    refresh()
+  }
   return (
     <Modal key={editor ? 'editor' : (selected ?? 'list')} title="研发目标" close={close} wide>
-      {editor ? (
-        <GoalEditor
+      {editor && 'source' in editor ? (
+        <ContinuationEditor
           s={s}
           {...editor}
+          locked={!enabled || !!problem}
+          stale={goal?.version !== editor.source.version}
           back={() => edit(undefined)}
-          saved={(id) => {
-            edit(undefined)
-            select(id)
-            refresh()
-          }}
+          saved={saved}
         />
+      ) : editor?.original &&
+        (editor.original.plan.continuation || goal?.plan.continuation) &&
+        (!goal || !mayEdit(goal) || goal.version !== editor.original.version) ? (
+        <div className="pad stack">
+          <Warning text="续作计划已更新。仅未授权的续作草稿可调整预算，请返回目标核对。" />
+          <button className="secondary" onClick={() => edit(undefined)}>
+            返回目标
+          </button>
+        </div>
+      ) : editor ? (
+        <GoalEditor s={s} {...editor} back={() => edit(undefined)} saved={saved} />
       ) : (
         <div className="pad stack goal-view">
           {problem && (
@@ -520,9 +573,10 @@ export function Goals({
               key={goal.id + goal.generation}
               goal={goal}
               open={open}
-              halted={halted || !!problem}
+              halted={halted || !!problem || network !== 'online'}
               back={() => select(undefined)}
               edit={() => edit({ example: false, original: goal })}
+              next={edit}
               refresh={refresh}
             />
           ) : (
@@ -543,6 +597,7 @@ export function Goals({
                 />
               )}
               {!goals && !problem && <p className="sub">正在加载目标…</p>}
+              {goals && <GoalComparison goals={goals} />}
               {goals?.length === 0 && (
                 <div className="goal-empty">
                   <TargetIcon weight="duotone" />

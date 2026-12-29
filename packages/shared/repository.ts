@@ -11,6 +11,7 @@ export type RepositoryIndex = {
   truncated: boolean
   impact: { path: string; imports: string[]; dependents: string[] }[]
   tests: string[]
+  symbols?: { name: string; path: string; line: number; references: { path: string; line: number }[] }[]
 }
 
 export function repositorySummary(index: RepositoryIndex): string {
@@ -21,6 +22,11 @@ export function repositorySummary(index: RepositoryIndex): string {
     '技术栈 ' + stack.join('、'),
     '相关源码 ' + JSON.stringify(impact.map((i) => i.path)),
     '相关测试 ' + JSON.stringify(tests),
+    ...(index.symbols ?? []).map(
+      (s) =>
+        '可能的声明和引用 ' +
+        JSON.stringify([s.path + '#' + s.name, s.line, ...s.references.map((r) => r.path + ':' + r.line)]),
+    ),
     '规范文档 ' + JSON.stringify(guides),
     '根脚本名称 ' + JSON.stringify(scripts),
     '包目录 ' + JSON.stringify(packages),

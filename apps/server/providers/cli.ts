@@ -180,7 +180,8 @@ function geminiUsage(stats: Row) {
 function parseOutput(o: CodexOptions, provider: Provider, data: Buffer, key: string, ctx: Context) {
   const invalid = () => new CliError(title[provider] + ' 未返回可验证的交付，请检查 CLI 版本、账号或模型。')
   function delivery(value: unknown): Proposal {
-    if (!o.textOnly) return parseProposal(value, ctx)
+    // Preserve original anchors for the independent isolated validation.
+    if (!o.textOnly) return parseProposal(value, ctx, o.onProposal)
     if (typeof value !== 'string' || !value.trim() || value.length > 8000 || value.includes(key))
       throw invalid()
     return { summary: value, files: [] }
@@ -386,7 +387,9 @@ class CliRun implements CodexRun {
       if (!tools?.includes('read') || typeof o.write !== 'boolean' || (o.write && !tools.includes('write')))
         throw new CliError('成员缺少本次请求所需的读取或修改权限。')
       if (o.model && !/^[\w][\w.-]{0,119}$/.test(o.model)) throw new CliError('模型名称格式不正确。')
-      if (!o.prompt.trim() || o.prompt.length > 64000) throw new CliError('任务内容为空或过长。')
+      const fixed = this.snapshot && o.onProposal && (o.engineering?.integrated || o.engineering?.review)
+      if (!o.prompt.trim() || o.prompt.length > (fixed ? 128_000 : 64_000))
+        throw new CliError('任务内容为空或过长。')
       let ctx: Context
       if (o.textOnly) {
         verifyTextOnly(o)

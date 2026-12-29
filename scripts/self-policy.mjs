@@ -86,7 +86,7 @@ function tap(id, output) {
   const names = [...output.matchAll(/^ok (\d+) - (.+)$/gm)]
   const count = Number(match[2])
   assert.ok(
-    count >= (id === 'node' ? 415 : 163) &&
+    count >= (id === 'node' ? 440 : 165) &&
       names.length === Number(match[1]) &&
       count === output.match(/^ *ok \d+ - /gm)?.length,
     '缺少测试',
@@ -172,6 +172,8 @@ function tap(id, output) {
     '仓库索引 · 急停使在途导出失效，解除后不自动恢复目标',
     '仓库索引 · 导出失败清理目录和锁，同号重试可正常创建草稿',
     '仓库索引 · 跨办公室拒绝读取，导出期间基线变化不保存草稿',
+    '工程续作 · 真实挂载复用旁支、修复失败版本并在验收后追加需求',
+    '工程规划 · 启用新增 Node 测试后在固定实现上补测并独立审查',
     '智能协作 · 模型只拟订计划，重启后单次授权并校验依赖和用量',
     '智能协作 · 缺少原文先澄清，模型越权和伪造验收要求均阻断',
     '智能协作 · 执行中请求澄清，已停止的并行步骤不能继续汇总',
@@ -207,6 +209,29 @@ function tap(id, output) {
       '工程审查 · 只有单一通过结论和非空依据才能继续',
       'CLI 先读需求点名的源码，保留 task 文件并排除独立密钥前缀',
       '工程分工在试写与审批前整批拒绝越界提议，合法文件仍可交付',
+      '工程验收 · 仅发现新增 Node 测试，保护固定选择与旧版指纹',
+      '工程验收 · 只反馈可核对的类型与测试位置，屏蔽敏感输出',
+      '工程验收 · 新增测试在独立容器复核，失败可追溯且不能取代固定测试',
+      '仓库理解 · 定位关联声明和引用时只返回受限标识符、路径和行号',
+      '代码替换 · 同一原文多处修改与整文件提议混用，保留原始换行和特殊字符',
+      '代码替换 · 整批拒绝歧义、重叠、不在快照内、敏感拼接和权限冲突',
+      '代码替换 · 审批期间任一旧文件变化时拒绝全部已提议的新旧文件',
+      '代码替换 · 最后一个暂存文件丢失时撤回已写入的其他文件',
+      '工程上下文 · 按符号截取大文件，只允许局部修改已见原文，保留未展示的上下文',
+      '工程上下文 · 优先保留点名文件，固定输入必须完整且不过度补充无关内容',
+      '工程续作 · 逆序分叉图重算全部下游，保留通过的旁支并重新审查',
+      '工程续作 · 不复用未通过的并行输入，不允许跳过授权、切换基线或修改审查',
+      '工单检索验收 · 标题和说明按字面匹配，关键词去空格、英文忽略大小写，软删后不可见',
+      '工单检索验收 · 负责人和状态与关键词取交集，更新时间包含起点且排除终点',
+      '工单检索验收 · 历史超过五十条按创建顺序倒序翻页，中途新建不重复不遗漏',
+      '工单检索验收 · 访客限本办公室，匿名和已撤销账号不可读取结果',
+      '工单检索验收 · 非法状态、成员标识、时间和分页参数均返回请求错误',
+      '工程上下文 · 返工诊断优先定位深处的失败行，不改变独立审查范围',
+      '工程上下文 · 返工复核可附带已恢复的依赖，优先保留全部变更且过滤敏感文件',
+      '标题和说明匹配忽略英文大小写与首尾空格，并按字面搜索',
+      '负责人、状态和更新时间范围取交集，并遵守起始包含结束排除边界',
+      '按 rowid 倒序返回 20 条，并用 before 游标继续读取',
+      '严格校验搜索参数',
       '智能规划 · 区分解释、资料编辑、只读检查、研发和跨领域交接',
       '智能规划 · 缺少材料和请求外部操作时提出澄清，文字替代由所有者明确',
       '智能规划 · 提示仅传需求，结构拒绝越权字段、截断和包裹文本',
@@ -291,11 +316,17 @@ function tap(id, output) {
 function playwright(output) {
   const report = JSON.parse(output)
   const counts = { desktop: 0, mobile: 0 }
+  const screenshots = {}
   const required = new Map([
     ['工程验收 · 固定镜像配置、确认撤回和基线校验', 'desktop'],
     ['工程研发 · 读取仓库、并行计划与独立审查草稿', 'desktop'],
     ['手机进度 · 在已加载但不在最近三条内的工单中搜索并返回', 'mobile'],
     ['手机进度搜索 · 标题、说明和状态交集', 'mobile'],
+    ['工程目标 · 精准返工预览、来源核对与重新授权', 'desktop'],
+    ['全局搜索控制 · 桌面组合筛选、整天边界与历史分页详情', 'desktop'],
+    ['工程目标 · 单人多人统计和交付后继续开发', 'mobile'],
+    ['全局搜索控制 · 手机延迟、失败恢复、重置与历史详情', 'mobile'],
+    ['手机全局搜索 · 高级筛选、分页、重置和详情', 'mobile'],
     ['智能规划 · 模型建议独立授权、交接与逐项验收', 'desktop'],
     ['智能规划 · 复合任务先验收方案再保存研发草稿', 'desktop'],
     ['智能规划 · 无执行器仍可预览、不派单', 'desktop'],
@@ -336,6 +367,27 @@ function playwright(output) {
         )
         for (const [title, project] of required)
           if (test.projectName === project && spec.title.startsWith(title)) required.delete(title)
+        if (spec.title.startsWith('全局搜索控制 · ')) {
+          const files = test.results[0].attachments?.filter(
+            (a) => a.name === 'global-search' && a.contentType === 'image/png',
+          )
+          assert.equal(files?.length, 1, '缺少搜索页面截图')
+          const bytes = Buffer.from(files[0].body, 'base64')
+          assert.ok(
+            bytes.length > 32 &&
+              bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+              bytes.toString('ascii', 12, 16) === 'IHDR',
+            '截图格式错误',
+          )
+          const width = bytes.readUInt32BE(16),
+            height = bytes.readUInt32BE(20)
+          assert.ok(
+            (test.projectName === 'mobile' ? width === 320 : width >= 1024) && height >= 600,
+            '截图视口不匹配',
+          )
+          assert.ok(!Object.hasOwn(screenshots, test.projectName))
+          screenshots[test.projectName] = { width, height, digest: digest(bytes) }
+        }
         counts[test.projectName]++
       }
     }
@@ -346,11 +398,12 @@ function playwright(output) {
   assert.ok(!report.errors.length && skipped === 0 && unexpected === 0 && flaky === 0)
   assert.ok(
     required.size === 0 &&
-      counts.desktop >= 49 &&
-      counts.mobile >= 17 &&
+      counts.desktop >= 51 &&
+      counts.mobile >= 20 &&
       expected === counts.desktop + counts.mobile,
   )
-  return counts
+  assert.ok(screenshots.desktop && screenshots.mobile)
+  return { ...counts, screenshots }
 }
 
 // Validate actual evidence, both on capture and on offline review. An exit code alone is insufficient.

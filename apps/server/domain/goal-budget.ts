@@ -56,15 +56,18 @@ export function goalBinding(s: Store, id: string) {
     id,
   )
 }
+// Snapshots, deltas and write guards must agree, even for a checkpoint
+// whose task_id belongs to a completed or blocked generation.
+export const managedTasksSql = `
+  SELECT g.workspace_id,n.task_id id FROM goals g JOIN goal_nodes n ON n.goal_id=g.id AND n.generation=g.generation
+    WHERE g.status='running' AND n.task_id IS NOT NULL
+  UNION ALL
+  SELECT g.workspace_id,json_extract(r.value,'$.taskId') id FROM goals g
+    JOIN goal_plans p ON p.goal_id=g.id AND p.generation=g.generation
+    JOIN json_each(p.plan_json,'$.continuation') c JOIN json_each(CASE WHEN c.type='array' THEN c.value ELSE '[]' END) r
+    WHERE g.status='running' AND c.key IN ('retained','seeds')`
 export function managed(s: Store, id: string) {
-  return (
-    s.version >= 13 &&
-    !!s.one(
-      `SELECT 1 FROM goals g JOIN goal_nodes n ON n.goal_id=g.id AND n.generation=g.generation
-    WHERE n.task_id=? AND g.status='running'`,
-      id,
-    )
-  )
+  return s.version >= 13 && !!s.one(`SELECT 1 FROM (${managedTasksSql}) WHERE id=?`, id)
 }
 export function checkGoalCall(s: Store, r: DbRun) {
   const row = goalBinding(s, r.id)

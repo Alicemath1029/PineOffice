@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { z } from 'zod'
 import type {
   createGoal,
+  previewContinuation,
+  continueGoal,
   changeGoal,
   replanGoal,
   approveGoal,
@@ -11,6 +13,7 @@ import type {
 import { ensure, uid, activeSql } from '../store/index.js'
 import { requireRunning } from './emergency.js'
 import { writes, scopeFor, planDigest, validateGraph } from './goal-plan.js'
+import { continuationPlan } from './goal-continuation.js'
 import { GoalStore } from './goal-store.js'
 import { Orchestrator } from './orchestrator.js'
 import type { Scheduler } from './scheduler.js'
@@ -48,13 +51,21 @@ export class Goals extends GoalStore {
     const epoch = requireRunning(s)
     validateGraph(plan)
     if (target) this.checked(w, target, (input as z.infer<typeof replanGoal>).expectedVersion)
-    if (plan.repository) {
-      const previousPlan = target && this.current(w, target).plan
+    const original = target ? this.current(w, target) : undefined
+    const prev = original?.plan
+    if (plan.continuation || prev?.continuation) {
+      ensure(original?.status === 'draft', '已执行的续作须先生成返工或继续开发草案。')
       ensure(
-        previousPlan &&
-          previousPlan.rootId === plan.rootId &&
-          previousPlan.requirement === plan.requirement &&
-          isDeepStrictEqual(previousPlan.repository, plan.repository),
+        prev && isDeepStrictEqual({ ...prev, limits: plan.limits }, plan),
+        '续作只能调整预算，引用须由控制面生成。',
+      )
+    }
+    if (plan.repository) {
+      ensure(
+        prev &&
+          prev.rootId === plan.rootId &&
+          prev.requirement === plan.requirement &&
+          isDeepStrictEqual(prev.repository, plan.repository),
         '手工计划不能指定或替换仓库索引，需求变更请重新规划。',
       )
     }
@@ -77,9 +88,60 @@ export class Goals extends GoalStore {
   // Never grant execution authority from a planner request.
   newDraft(w: string, plan: GoalPlan, base: string) {
     validateGraph(plan)
+    ensure(!plan.continuation, '新目标不能指定续作引用。')
     return this.saveDraft(w, plan, base)
   }
-  private saveDraft(w: string, plan: GoalPlan, base: string, target?: string, expectedVersion?: number) {
+  private assertSettled(id: string) {
+    ensure(
+      !this.s.one(
+        `SELECT 1 FROM goal_attempts a JOIN goal_jobs j ON j.attempt_id=a.run_id JOIN runs r ON r.id=j.run_id
+        WHERE a.goal_id=? AND (r.status IN ${activeSql} OR r.followup IS NOT NULL)`,
+        id,
+      ),
+      '请先等待旧计划停止并核对未知运行。',
+    )
+  }
+  private prepare(w: string, id: string, input: z.infer<typeof previewContinuation>, base: string) {
+    const g = this.current(w, id)
+    ensure(
+      g.version === input.expectedVersion && this.s.office(w).status === 'active',
+      '目标已变更或办公室已暂停。',
+    )
+    this.orchestrator.assertProject(g)
+    this.assertSettled(id)
+    const evidence = this.orchestrator.evidence
+    const plan = continuationPlan(g, input, base, evidence)
+    validateGraph(plan)
+    const scope = scopeFor(this.queue.offices, w, plan, base)
+    evidence.validateContinuation({ ...g, generation: g.generation + 1, scope, plan, base })
+    return { plan, digest: planDigest(id, g.generation + 1, plan, scope) }
+  }
+  async preview(w: string, id: string, input: z.infer<typeof previewContinuation>) {
+    const base = await this.head(w, this.current(w, id).plan)
+    return this.prepare(w, id, input, base)
+  }
+  async continue(w: string, id: string, input: z.infer<typeof continueGoal>) {
+    const name = 'goal.continue/' + id,
+      s = this.s
+    const prior = s.replay<{ id: string }>(w, name, input)
+    if (prior) return prior
+    const epoch = requireRunning(s)
+    const base = await this.head(w, this.current(w, id).plan)
+    return s.command(w, name, input, () => {
+      requireRunning(s, epoch)
+      const { plan, digest } = this.prepare(w, id, input, base)
+      ensure(input.confirmed && input.digest === digest, '续作计划或授权范围已变化，请重新预览。')
+      return this.saveDraft(w, plan, base, id, input.expectedVersion, true)
+    }).data
+  }
+  private saveDraft(
+    w: string,
+    plan: GoalPlan,
+    base: string,
+    target?: string,
+    expectedVersion?: number,
+    continuing = false,
+  ) {
     const s = this.s
     const scope = scopeFor(this.queue.offices, w, plan, base)
     const now = Date.now(),
@@ -87,8 +149,9 @@ export class Goals extends GoalStore {
     let generation = 1
     if (target) {
       ensure(expectedVersion !== undefined, '缺少原目标版本。')
-      const old = this.checked(w, id, expectedVersion)
-      this.halt(old, '计划已被下一代取代。', 'cancelled')
+      const old = continuing ? this.row(w, id) : this.checked(w, id, expectedVersion)
+      ensure(old.version === expectedVersion, '目标版本已变更。')
+      if (!continuing) this.halt(old, '计划已被下一代取代。', 'cancelled')
       generation = old.generation + 1
       s.run("UPDATE goals SET generation=?,status='draft',reason='' WHERE id=?", generation, id)
     } else {
@@ -108,14 +171,21 @@ export class Goals extends GoalStore {
       JSON.stringify(scope),
       planDigest(id, generation, plan, scope),
     )
-    for (const step of plan.nodes)
+    for (const step of plan.nodes) {
+      const ref = plan.continuation?.retained.find((r) => r.key === step.key)
       s.run(
-        `INSERT INTO goal_nodes(goal_id,generation,node_key,status,reason)
-        VALUES(?,?,?,'waiting','等待所有者授权。')`,
+        `INSERT INTO goal_nodes(goal_id,generation,node_key,status,reason,run_id,revision_id,output_digest)
+        VALUES(?,?,?,?,?,?,?,?)`,
         id,
         generation,
         step.key,
+        ref ? 'passed' : 'waiting',
+        ref ? '复用已核验的上游成果。' : '等待所有者授权。',
+        ref?.runId ?? null,
+        ref?.revisionId ?? null,
+        ref?.digest ?? null,
       )
+    }
     this.log(
       { id, generation, workspaceId: w },
       '已保存第 ' + generation + ' 版计划 · ' + plan.title,
@@ -142,15 +212,9 @@ export class Goals extends GoalStore {
         g.digest === input.digest && g.digest === planDigest(id, g.generation, g.plan, scope),
         '计划、基线或权限已变化，请重新规划。',
       )
-      ensure(
-        !s.one(
-          `SELECT 1 FROM goal_attempts a JOIN goal_jobs j ON j.attempt_id=a.run_id JOIN runs r ON r.id=j.run_id
-        WHERE a.goal_id=? AND (r.status IN ${activeSql} OR r.followup IS NOT NULL)`,
-          id,
-        ),
-        '请先等待旧计划停止并核对未知运行。',
-      )
+      this.assertSettled(id)
       this.orchestrator.assertProject(g)
+      this.orchestrator.evidence.validateContinuation(g)
       const now = Date.now()
       ensure(
         s.run(
@@ -164,7 +228,7 @@ export class Goals extends GoalStore {
         ).changes === 1,
         '本计划已授权。',
       )
-      for (const node of g.nodes)
+      for (const node of g.nodes.filter((n) => n.status !== 'passed'))
         s.run(
           'UPDATE goal_nodes SET status=?,reason=? WHERE goal_id=? AND generation=? AND node_key=?',
           node.dependsOn.length ? 'waiting' : 'ready',

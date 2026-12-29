@@ -7,12 +7,14 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { defaultIsolation } from '../../packages/shared/isolation.js'
 import { engineeringConfig, projectNodeImage } from '../../packages/shared/project.js'
-import { verifyEngineering } from '../../apps/server/checkout/engineering.js'
+import { engineeringDiagnostic, verifyEngineering } from '../../apps/server/checkout/engineering.js'
 import {
+  digest,
   engineeringProfile,
   checkEngineeringFiles,
   engineeringFiles,
   encodeFiles,
+  newNodeTests,
   permittedEngineeringPath,
 } from '../../apps/server/checkout/engineering-snapshot.js'
 
@@ -132,6 +134,101 @@ test('工程验收 · 冻结脚本、锁文件、已有测试和指定用例', a
   assert.ok(checkEngineeringFiles(files, profile))
 })
 
+test('工程验收 · 仅发现新增 Node 测试，保护固定选择与旧版指纹', async (t) => {
+  const { root } = await source(t)
+  const files = await engineeringFiles(root)
+  files.set('ignored.test.ts', Buffer.from('throw Error()'))
+  const checks = ['build', 'test'] as const
+  const tests = ['ok.test.js']
+  const legacy = engineeringProfile(files, [...checks], tests)
+  const enabled = engineeringProfile(files, [...checks], tests, true)
+  assert.equal(legacy.version, 'pine-engineering/1')
+  assert.equal(Object.hasOwn(legacy, 'includeNewTests'), false)
+  assert.deepEqual(legacy, engineeringProfile(files, [...checks], tests, false))
+  assert.notEqual(digest(JSON.stringify(legacy)), digest(JSON.stringify(enabled)))
+  assert.throws(() => engineeringProfile(files, [...checks], [], true), /--test/)
+  for (const path of ['--help.test.js', 'tests/[ab].test.js', 'tests/*.test.ts']) {
+    const unsafe = new Map(files).set(path, Buffer.alloc(0))
+    assert.throws(() => engineeringProfile(unsafe, [...checks], [path], true), /测试文件/)
+  }
+  for (const path of [
+    'src/unit.test.ts',
+    'feature.test.js',
+    'tests/browser/mobile.test.ts',
+    'tests/e2e/mobile.test.ts',
+    'tests/mobile.playwright.test.ts',
+    'tests/playwright/mobile.test.js',
+    'feature.spec.ts',
+    'tests/helper.ts',
+  ])
+    files.set(path, Buffer.from('throw Error()'))
+  files.set('ui.test.js', Buffer.from("const {test} = require('@playwright/test')"))
+  files.set('page.test.ts', Buffer.from("import { test } from 'playwright/test'"))
+  files.set('dynamic.test.ts', Buffer.from("await import(/* browser */ 'playwright')"))
+  files.set('example.test.js', Buffer.from('const src = "import {test} from \'@playwright/test\'"'))
+  files.set('template.test.ts', Buffer.from("const src = `require('playwright')`"))
+  files.set('notes.test.js', Buffer.from("/* from 'playwright' */\n// require('@playwright/test')"))
+  files.set(
+    'types.test.ts',
+    Buffer.from("import type {Page} from '@playwright/test'\nimport {test} from 'node:test'"),
+  )
+  files.set('comment.test.ts', Buffer.from("import 'playwright'\n// import 'node:test'"))
+  assert.deepEqual(newNodeTests(files, legacy), [])
+  assert.deepEqual(newNodeTests(files, enabled), [
+    'example.test.js',
+    'feature.test.js',
+    'notes.test.js',
+    'src/unit.test.ts',
+    'template.test.ts',
+    'types.test.ts',
+  ])
+})
+
+test('工程验收 · 只反馈可核对的类型与测试位置，屏蔽敏感输出', () => {
+  const files = new Map([
+    ['src/filter.ts', Buffer.alloc(0)],
+    ['src/field.tsx', Buffer.alloc(0)],
+    ['tests/filter.test.ts', Buffer.alloc(0)],
+    ['src/api-key.ts', Buffer.alloc(0)],
+  ])
+  assert.equal(
+    engineeringDiagnostic('src/filter.ts(40,9): error TS2393: private', files),
+    'TS2393 src/filter.ts:40:9，重复的函数实现',
+  )
+  const types = engineeringDiagnostic(
+    [
+      '\x1b[91msrc/field.tsx(14,3): error TS2322: DO_NOT_FORWARD\x1b[0m',
+      './src/filter.ts:6:12 - error TS2345: DO_NOT_FORWARD',
+      '/Users/test/project/src/field.tsx:2:9',
+      'src/api-key.ts:1:1',
+      'at file:///work/missing.ts:4:2',
+    ].join('\n'),
+    files,
+  )
+  assert.equal(
+    types,
+    'TS2322 src/field.tsx:14:3，TS2345 src/filter.ts:6:12，赋值类型不匹配，参数类型不匹配',
+  )
+  const stack = engineeringDiagnostic(
+    [
+      'test at tests/filter.test.ts:3:1',
+      'AssertionError [ERR_ASSERTION]: DO_NOT_FORWARD',
+      '    at match (/work/src/filter.ts:22:7)',
+      '    at TestContext.<anonymous> (file:///work/tests/filter.test.ts:9:5)',
+      'test at tests/filter.test.ts:1:1',
+      '    at internal (node:internal/test_runner/test:1:1)',
+    ].join('\n'),
+    files,
+    ['tests/filter.test.ts'],
+  )
+  assert.equal(stack, 'tests/filter.test.ts:9:5，src/filter.ts:22:7，断言失败')
+  assert.equal(
+    engineeringDiagnostic('DO_NOT_FORWARD', files, ['tests/filter.test.ts']),
+    '测试入口 tests/filter.test.ts',
+  )
+  assert.equal(engineeringDiagnostic('DO_NOT_FORWARD', files, ['src/api-key.ts']), '')
+})
+
 test('工程验收 · 排除凭据与依赖，拒绝未授权路径', async (t) => {
   const { root, put } = await source(t)
   await mkdir(join(root, 'node_modules'))
@@ -154,11 +251,16 @@ test('工程验收 · 排除凭据与依赖，拒绝未授权路径', async (t) 
   await assert.rejects(engineeringFiles(root), /链接/)
 })
 
-async function prepared(t: TestContext) {
+async function prepared(
+  t: TestContext,
+  flags: string[] = [],
+  setup?: (project: Awaited<ReturnType<typeof source>>) => Promise<void>,
+) {
   const project = await source(t)
+  await setup?.(project)
   const out = execFileSync(
     process.execPath,
-    ['--import', 'tsx', 'scripts/prepare-engineering.mjs', project.root],
+    ['--import', 'tsx', 'scripts/prepare-engineering.mjs', project.root, ...flags],
     { encoding: 'utf8', timeout: 30000 },
   )
   const config = engineeringConfig.parse(JSON.parse(out))
@@ -181,6 +283,9 @@ test('工程验收 · 真实断网构建、独立测试、失败定位和摘要�
     ],
   )
   await assert.rejects(readFile(join(root, 'output.txt')), /ENOENT/)
+  assert.equal(Object.hasOwn(config, 'includeNewTests'), false)
+  const mismatched = await verify({ ...config, includeNewTests: true })
+  assert.ok(mismatched.every((r) => r.status === 'error'))
   const [moved, reordered] = await Promise.all([
     verify({ ...config, digest: '0'.repeat(64) }),
     verify({ ...config, checks: ['test', 'build'] }),
@@ -198,6 +303,81 @@ test('工程验收 · 真实断网构建、独立测试、失败定位和摘要�
   assert.doesNotMatch(failed[0].message, /DO_NOT_FORWARD|passed|fake/)
   await put('ok.test.js', '')
   assert.ok((await verify()).every((r) => r.status === 'error' && r.cause === 'environment'))
+})
+
+test('工程验收 · 新增测试在独立容器复核，失败可追溯且不能取代固定测试', live, async (t) => {
+  const flags = ['--test', 'ok.test.js']
+  const { root, put, config } = await prepared(t, [...flags, '--include-new-tests'], async ({ put }) => {
+    await put(
+      'ok.test.js',
+      [
+        "const fs = require('node:fs'), assert = require('node:assert/strict')",
+        "require('node:test')('baseline', () => {",
+        "  assert.equal(fs.existsSync('candidate.test.js'), false)",
+        "  fs.writeFileSync('baseline-output', 'from fixed suite')",
+        "  assert.equal(require('./src.js'), 42)",
+        '})',
+      ].join('\n'),
+    )
+    await put('unselected.test.js', "throw Error('not selected')")
+  })
+  const verify = async () => (await verifyEngineering(root, config, defaultIsolation()))[1]
+  assert.equal(config.includeNewTests, true)
+  const missing = await verifyEngineering(
+    root,
+    { ...config, includeNewTests: undefined },
+    defaultIsolation(),
+  )
+  assert.ok(missing.every((r) => r.status === 'error'))
+  const baseline = await verify()
+  assert.equal(baseline.status, 'passed', baseline.message)
+  assert.match(baseline.message, /无新增 Node 测试/)
+
+  const candidate = [
+    "const fs = require('node:fs'), assert = require('node:assert/strict')",
+    "require('node:test')('DO_NOT_FORWARD', () => {",
+    "  assert.equal(fs.existsSync('baseline-output'), false)",
+    "  fs.writeFileSync('ok.test.js', 'candidate modified its own copy')",
+    "  assert.equal(require('./src.js'), 42)",
+    '})',
+  ].join('\n')
+  await put('candidate.test.js', candidate)
+  await put('page.test.ts', "import '@playwright/test'")
+  await put(
+    'feature.test.ts',
+    "const n: number = 42 // import '@playwright/test'\nrequire('node:assert/strict').equal(n, 41)",
+  )
+  const failed = await verify()
+  assert.equal(failed.status, 'failed', failed.message)
+  assert.match(failed.message, /新增测试.*feature\.test\.ts:2/)
+  assert.doesNotMatch(failed.message, /DO_NOT_FORWARD|\/work\//)
+  assert.partialDeepStrictEqual(failed.metrics, {
+    fixedFiles: 1,
+    fixedExit: 0,
+    addedFiles: 2,
+    addedExit: 1,
+  })
+  await put('feature.test.ts', 'const n: number = 42')
+  const passed = await verify()
+  assert.equal(passed.status, 'passed', passed.message)
+  assert.match(passed.message, /新增测试通过 2 个文件/)
+  assert.doesNotMatch(await readFile(join(root, 'ok.test.js'), 'utf8'), /candidate modified/)
+  await put('src.js', 'module.exports=43')
+  const fixed = await verify()
+  assert.equal(fixed.status, 'failed', fixed.message)
+  assert.match(fixed.message, /固定测试.*ok\.test\.js:5/)
+  assert.partialDeepStrictEqual(fixed.metrics, { fixedExit: 1, addedExit: null })
+  await put('src.js', 'module.exports=42')
+  await put('--skip.test.js', 'process.exit(0)')
+  const rejected = await verify()
+  assert.equal(rejected.status, 'failed')
+  assert.match(rejected.message, /特殊字符/)
+  assert.partialDeepStrictEqual(rejected.metrics, { fixedExit: 0, addedExit: null })
+
+  const legacy = await prepared(t, flags)
+  await legacy.put('candidate.test.js', 'throw Error()')
+  const old = await verifyEngineering(legacy.root, legacy.config, defaultIsolation())
+  assert.equal(old[1].status, 'passed', old[1].message)
 })
 
 test('工程验收 · 取消在途检查后清理容器', live, async (t) => {

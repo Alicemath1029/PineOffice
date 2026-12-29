@@ -221,6 +221,52 @@ function rank(files: Map<string, string>, sources: Map<string, Set<string>>, req
   return scores
 }
 
+// Bounded lexical hints over the selected graph. Only return identifiers and
+// line numbers, never the underlying declarations, comments or literals.
+function locateSymbols(files: Map<string, string>, impact: RepositoryIndex['impact'], request: string) {
+  const result: NonNullable<RepositoryIndex['symbols']> = []
+  const names = new Set(request.match(/[a-zA-Z_$][\w$]*/g))
+  for (const { path, dependents } of impact) {
+    if (!/\.[cm]?[jt]sx?$/.test(path)) continue
+    const candidates: { name: string; line: number; rank: number }[] = []
+    const lines = files.get(path)!.split('\n')
+    for (const [i, line] of lines.entries()) {
+      const m = line.match(
+        /^\s*(export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(function|class|interface|type|enum|const|let|var)\s+([A-Za-z_][A-Za-z_0-9]{1,59})\b/,
+      )
+      if (
+        !m ||
+        /secret|credential|password|token|key|auth|cookie|^gh[pousr]_|^github_pat_|^AKIA|^AIza|^eyJ/i.test(
+          m[3],
+        )
+      )
+        continue
+      candidates.push({
+        name: m[3],
+        line: i + 1,
+        rank: names.has(m[3]) ? 3 : m[1] ? 2 : m[2] === 'function' || m[2] === 'class' ? 1 : 0,
+      })
+      if (candidates.length >= 256) break
+    }
+    for (const { name, line } of candidates.sort((a, b) => b.rank - a.rank).slice(0, 2)) {
+      const references: { path: string; line: number }[] = []
+      const token = new RegExp('(?:^|[^\\w$])' + name + '(?![\\w$])')
+      for (const file of [...dependents, path]) {
+        const other = file === path ? lines : files.get(file)!.split('\n')
+        const at = other.findIndex(
+          (text, i) =>
+            (file !== path || i + 1 !== line) && !/^\s*(?:\/\/|\/\*|\*)/.test(text) && token.test(text),
+        )
+        if (at >= 0) references.push({ path: file, line: at + 1 })
+        if (references.length === 3) break
+      }
+      result.push({ path, name, line, references })
+      if (result.length === 8) return result
+    }
+  }
+  return result
+}
+
 export async function inspectRepository(cwd: string, request: string): Promise<RepositoryIndex> {
   const { files, truncated } = await collect(cwd)
   const digest = createHash('sha256').update(JSON.stringify(['repository/1', request]))
@@ -286,6 +332,7 @@ export async function inspectRepository(cwd: string, request: string): Promise<R
     files: files.size,
     truncated: incomplete || limited || dirs.length > 16 || guides.length > 10,
     impact,
+    symbols: locateSymbols(files, impact, request),
     tests: tests
       .filter((file) => scores.get(file)! > 0)
       .sort(order)

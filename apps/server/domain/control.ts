@@ -1,3 +1,4 @@
+import type { GoalPlan } from '../../../packages/shared/goals.js'
 import { managed, checkGoalCall, goalBinding } from './goal-budget.js'
 import { isStopped, requireRunning, requireSettledWorkspace } from './emergency.js'
 import { startIsolated, getIsolation } from './isolation.js'
@@ -171,9 +172,8 @@ export class Control {
     const binding = goalBinding(s, r.id)
     let engineering: Parameters<typeof startCodex>[0]['engineering']
     if (binding && JSON.parse(binding.scopeJson).project.engineering) {
-      const step = JSON.parse(binding.planJson).nodes.find(
-        (n: { key: string }) => n.key === binding.nodeKey,
-      )
+      const plan: GoalPlan = JSON.parse(binding.planJson)
+      const step = plan.nodes.find((n) => n.key === binding.nodeKey)
       const versions = s.all<{ filesJson: string }>(
         `SELECT v.files_json FROM revisions v JOIN run_inputs i ON i.revision_id=v.id WHERE i.run_id=? ORDER BY i.rowid`,
         r.id,
@@ -183,7 +183,13 @@ export class Control {
         versions.length > 1 &&
         r.mode === 'write' &&
         !!s.one('SELECT 1 FROM integration_versions WHERE run_id=?', r.id)
-      engineering = { changed, integrated, review: !!step?.review, writeScope: step?.writeScope }
+      engineering = {
+        changed,
+        integrated,
+        review: !!step?.review,
+        reviewNote: step?.review ? plan.continuation?.note : undefined,
+        writeScope: step?.writeScope,
+      }
     }
     const options: Parameters<typeof startCodex>[0] = {
       ...(engineering ? { engineering } : {}),

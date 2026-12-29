@@ -1,3 +1,4 @@
+import { managedTasksSql } from './goal-budget.js'
 import { z } from 'zod'
 import { identifier, type OfficeEvent } from '../../../packages/shared/index.js'
 import type { StatePage } from '../../../packages/shared/state.js'
@@ -76,11 +77,7 @@ export function statePage(o: Offices, w: string, input: unknown): StatePage {
   const managed =
     s.version >= 13 && events.some((e) => e.type.startsWith('goal.'))
       ? s
-          .all<{ id: string }>(
-            `SELECT n.task_id id FROM goal_nodes n JOIN goals g ON n.goal_id=g.id AND n.generation=g.generation
-      WHERE g.workspace_id=? AND g.status='running' AND n.task_id IS NOT NULL`,
-            w,
-          )
+          .all<{ id: string }>(`SELECT DISTINCT id FROM (${managedTasksSql}) WHERE workspace_id=?`, w)
           .map((t) => t.id)
       : undefined
   const { accepted } = s.need<{ accepted: number }>(

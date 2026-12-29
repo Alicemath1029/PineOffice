@@ -23,6 +23,7 @@ import {
   BuildingsIcon,
   UserPlusIcon,
   ArrowUpRightIcon,
+  MagnifyingGlassIcon,
 } from '@phosphor-icons/react'
 import {
   type Task,
@@ -140,6 +141,7 @@ const dialogIcons: Record<string, typeof ClipboardTextIcon> = {
   办公室设置: GearSixIcon,
   操作帮助: QuestionIcon,
   待处理: BellIcon,
+  全局搜索: MagnifyingGlassIcon,
   归档办公室: BuildingsIcon,
   切换办公室: BuildingsIcon,
   新建办公室: BuildingsIcon,

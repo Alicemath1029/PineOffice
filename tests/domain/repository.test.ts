@@ -86,6 +86,36 @@ test('仓库理解 · 需求、内容与索引摘要绑定，顺序和导出目�
   assert.deepEqual(await inspectRepository(b.root, q), second)
 })
 
+test('仓库理解 · 定位关联声明和引用时只返回受限标识符、路径和行号', async (t) => {
+  const { root, put } = await project(t)
+  await put(
+    'src/math.ts',
+    [
+      'export const label = "private sample text"',
+      'export const secretKey = "fixture"',
+      'export function roundAmount(value:number){return Math.round(value)}',
+      'export const rounded = roundAmount(42.9)',
+    ].join('\n'),
+  )
+  await put(
+    'src/bill.ts',
+    '// roundAmount\nimport {roundAmount} from "./math.js"\nexport const bill = roundAmount(5)',
+  )
+  const index = await inspectRepository(root, 'src/math.ts#roundAmount')
+  const symbol = index.symbols?.find((s) => s.name === 'roundAmount')
+  assert.deepEqual(symbol, {
+    path: 'src/math.ts',
+    line: 3,
+    name: 'roundAmount',
+    references: [
+      { path: 'src/bill.ts', line: 2 },
+      { path: 'src/math.ts', line: 4 },
+    ],
+  })
+  assert.match(repositorySummary(index), /math\.ts#roundAmount/)
+  assert.doesNotMatch(JSON.stringify(index), /secretKey|private sample text|fixture/)
+})
+
 test('仓库理解 · 排除敏感路径、隐藏目录、依赖、链接与生成物', async (t) => {
   const { root, put } = await project(t)
   await put('src/public.ts', 'export const marker = 0')

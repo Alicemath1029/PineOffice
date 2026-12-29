@@ -30,6 +30,7 @@ export function EngineeringSummary({
       {showChecks && (
         <strong>{config.checks.map((name) => projectCaseLabel('engineering.' + name)).join(' → ')}</strong>
       )}
+      {config.includeNewTests && <p className="sub">固定测试通过后，独立运行新增的 Node.js 测试。</p>}
       <details className="sub">
         <summary>
           镜像 {config.image.slice(7, 19)} · 工程摘要 {config.digest.slice(0, 12)}

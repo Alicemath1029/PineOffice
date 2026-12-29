@@ -1,3 +1,4 @@
+import { managedTasksSql } from './goal-budget.js'
 import { roomSchema, defaultRoom, canArrange, type Room } from '../../../packages/shared/room.js'
 import { profiles } from './staff.js'
 import { directory, freshFile } from '../checkout/io.js'
@@ -673,8 +674,7 @@ export class Offices {
           ? `SELECT tasks.*,
           ${s.version >= 15 ? `(SELECT json_patch(json_object('round',round,'size',json_extract(plan_json,'$.input.size'),'format',json_extract(plan_json,'$.input.format')),json_object('planning',json_extract(plan_json,'$.planning.kind'))) FROM general_rounds g WHERE g.task_id=tasks.id ORDER BY round DESC LIMIT 1) general_summary,` : ''}
           (SELECT goal_id FROM goal_nodes n WHERE n.task_id=tasks.id) goal_id,
-          EXISTS (SELECT 1 FROM goal_nodes n JOIN goals g ON n.goal_id=g.id AND n.generation=g.generation
-           WHERE n.task_id=tasks.id AND g.status='running') goal_managed
+          tasks.id IN (SELECT id FROM (${managedTasksSql})) goal_managed
           FROM tasks WHERE workspace_id=?`
           : 'SELECT * FROM tasks WHERE workspace_id=?') +
           s.visibleTasks +
