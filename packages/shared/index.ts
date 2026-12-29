@@ -121,6 +121,7 @@ export interface Directory {
 }
 export interface Lobby {
   generalEnabled?: boolean
+  planningEnabled?: boolean
   learningEnabled?: boolean
   storage?: 'git' | 'layerfs'
   account?: import('./access.js').Access

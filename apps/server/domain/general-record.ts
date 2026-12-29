@@ -18,9 +18,15 @@ export interface Scope {
   people: string[]
   feedback: string
   prior: string | null
+  priorFeedback?: string
 }
 export function planDigest(plan: Omit<GeneralPlan, 'digest'>, scope: Scope) {
-  return sha(JSON.stringify(['general-v1', plan.input, plan.steps, plan.available, scope]))
+  // Preserve historical v15 proofs byte-for-byte. Planning rounds additionally
+  // sign the originating request, upstream decision and proposed assignments.
+  const fields = [plan.input, plan.steps, plan.available, scope]
+  return sha(
+    JSON.stringify(plan.planning ? ['planned-v1', ...fields, plan.planning] : ['general-v1', ...fields]),
+  )
 }
 export type StepRecord = DbRun & {
   slot: number

@@ -1,3 +1,4 @@
+import { registerPlanning } from './planning.js'
 import { registerGeneral } from './general.js'
 import { statePage } from '../domain/state.js'
 import { ManagedControl } from './managed.js'
@@ -313,7 +314,10 @@ export async function createApp(config: Config) {
   })
   const lifetime = new AbortController()
   const reason = analyst(offices, queue, lifetime.signal)
-  if (!managed && db.version >= 15) registerGeneral(api, queue)
+  if (!managed && db.version >= 15) {
+    registerGeneral(api, queue)
+    registerPlanning(api, queue, !!remote)
+  }
   registerCollab(api, offices, queue, reason)
   registerMeetings(api, offices, reason)
   registerGrowth(api, offices)
@@ -358,7 +362,10 @@ export async function createApp(config: Config) {
   api.get('/api/workspaces', async (q) => {
     if (managed) return managed.lobby(q.query)
     const { account } = session(q),
-      lobby = { ...offices.lobby(), ...(db.version >= 15 ? { generalEnabled: true } : {}) }
+      lobby = {
+        ...offices.lobby(),
+        ...(db.version >= 15 ? { generalEnabled: true, planningEnabled: true } : {}),
+      }
     if (!account)
       return remote
         ? { ...lobby, remote: true }

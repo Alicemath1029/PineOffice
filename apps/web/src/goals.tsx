@@ -436,11 +436,12 @@ export function Goals({
   close,
   open,
   initialTaskId,
+  initialGoalId,
   halted,
-}: ViewProps & { close: () => void; initialTaskId?: string; halted?: boolean }) {
+}: ViewProps & { close: () => void; initialTaskId?: string; initialGoalId?: string; halted?: boolean }) {
   const [goals, list] = useState<Goal[]>()
   const [problem, warn] = useState('')
-  const [selected, select] = useState(s.tasks.find((t) => t.id === initialTaskId)?.goalId)
+  const [selected, select] = useState(initialGoalId ?? s.tasks.find((t) => t.id === initialTaskId)?.goalId)
   const [editor, edit] = useState<{ original?: Goal; example: boolean }>()
   const [tick, reload] = useState(0)
   const refresh = () => reload((n) => n + 1)

@@ -22,6 +22,17 @@ PineOffice 是一个多 Agent 工作台。你可以让团队回答问题、整�
 
 详见[自主研发与自进化架构](docs/architecture/autonomous-evolution.md)、[交付记录](docs/release.md)和 [V1.2–V2.0 功能清单](docs/roadmap.md)。
 
+## 从一句需求开始
+
+在普通工作室里，所有者打开「新建工单 → 智能规划」。可以直接写“先评估校园二手平台的可行性，确认后再开发首页”，再填上已有材料和验收标准，例如“列出三项运营风险”和“说明首页发布入口的位置”。
+
+1. 点「本地预览」。工作室服务会根据文字判断任务类型、列出依赖和建议分工，不消耗模型额度。缺少关键资料时，补充后再次预览。也可以自行指定类型和文字任务人数。
+2. 需要更细的建议时，选择「模型规划」，核对后仅授权一次规划调用。需求、材料和标准会发给所选模型。规划完成后，打开工单点「查看计划」，核对每步由谁完成、会收到哪些材料、需要几次调用。执行需要另行确认。
+3. 对上面的例子，先确认文字分工。团队可以并行分析再汇总，也可以在执行中提出澄清或建议调整分工。这时整轮会暂停，补充说明并核对新计划后再执行。验收时仍按原始标准逐项确认。
+4. 方案验收后，在同一工作室的本机 LayerFS 入口选择已授权项目，点「预览研发计划」。自动写入仅适用于[已开启页面检查的静态项目](#试用研发目标)。草稿保留需求、澄清时补充的材料、原方案的 SHA-256 摘要和开头最多 620 个字符。请对照完整方案补齐其余约束，保存草稿后再到「研发目标」核对预算并授权。发布仍需单独确认。
+
+浏览器和手机均可跟进文字任务。远程工作室不能直接创建或授权本机研发目标。文字任务仅使用提供的材料与已有知识，遇到联网、外部操作或文件生成需求时请核对可行范围。详见[智能规划与自主协作](docs/architecture/autonomous-evolution.md#第十阶段的智能规划与自主协作)和[规划评测](docs/architecture/planning-benchmark.md)。
+
 ## 给团队安排通用任务
 
 例如，安排一次 20 人的读书会。所有者可以在没有关联仓库的办公室完成下面的操作。
@@ -33,7 +44,7 @@ PineOffice 是一个多 Agent 工作台。你可以让团队回答问题、整�
 
 「员工档案」可不填岗位，支持选择通用专长或填写自定义能力。同一成员可以按任务担任译者、策划人或编辑。岗位和专长不会授予工具权限。本阶段只处理提供的文字与模型已有知识，不搜索网页、执行命令或写入项目。每步输出上限为 8,000 个 UTF-16 代码单元。执行失联时先核对外部状态和用量，再人工释放。
 
-代码修改仍从默认的「研发工单」或「研发目标」进入，沿用仓库授权、测试与交付负责人、独立验收和发布流程。普通工作室首次启动会迁移到数据库 **v15**。升级前请[完整备份](docs/architecture/offline-backup.md)，旧版程序不能直接打开迁移后的数据库。详见[第九阶段架构](docs/architecture/autonomous-evolution.md#第九阶段的通用任务与动态分工)。
+也可直接使用默认的「研发工单」或「研发目标」，沿用仓库授权、测试与交付负责人、独立验收和发布流程。普通工作室首次启动会迁移到数据库 **v15**。升级前请[完整备份](docs/architecture/offline-backup.md)，旧版程序不能直接打开迁移后的数据库。详见[第九阶段架构](docs/architecture/autonomous-evolution.md#第九阶段的通用任务与动态分工)。
 
 ## LayerFS 源码版
 
@@ -58,7 +69,7 @@ pnpm start --storage git --open
 - 如果版本中心提示保留挂载，先确认运行已停止，使用 `LAYERFS_ROOT="$HOME/.pine-office-v3/layerfs" LAYERFS_CALLER=pine_office layerfs workspace list --detail` 查看记录。自定义数据目录时相应修改路径。不要强制卸载或删除目录。保全文件并正常卸载后，在本机「版本中心 → 核对保留工作区」复核分支和内容，填写依据并关闭租约。具体步骤见[工作区恢复](docs/architecture/offline-backup.md#处理保留的工作区)。发布响应不明时在版本中心核对。人工关闭异常意图后，原候选不可重发。只有确认没有其他进程直接写版本库时，才可审批清理无引用的空分支。
 - 参照[完整离线备份与还原](docs/architecture/offline-backup.md)停服、备份并验签。应用内快照不含版本存储，版本记录不一致会拒绝恢复。重要版本另存源码包并验证可读性。
 - `node --import tsx --test tests/workspace/*.test.ts` 运行本地契约测试。Mac 安装依赖、Chromium 和匹配的 LayerFS 后，在受信任的源码目录运行 `./verify-host.command`，验证真实存储、挂载、并发、恢复、浏览器交付及严格回环回归。日志保存在 `test-results/host.*/`。挂载测试保留独立临时目录，确认没有活动挂载和写入者后再清理。
-- 对 PineOffice 本身进行发布前检查，请参照[人工验收矩阵](docs/architecture/self-validation.md)。本机测试从独立目录运行，涵盖构建、真实挂载、浏览器、3D、性能和隔离实例故障回退。最新回归见[第九阶段验收记录](docs/architecture/phase-nine-validation.md)，部署验证范围另见[第八阶段验收记录](docs/architecture/phase-eight-validation.md)。
+- 对 PineOffice 本身进行发布前检查，请参照[人工验收矩阵](docs/architecture/self-validation.md)。本机测试从独立目录运行，涵盖构建、真实挂载、浏览器、3D、性能和隔离实例故障回退。最新回归见[第十阶段验收记录](docs/architecture/phase-ten-validation.md)，此前的桌面打包与服务器部署验证见[第九阶段](docs/architecture/phase-nine-validation.md)和[第八阶段](docs/architecture/phase-eight-validation.md)。
 - 未提交文件仍有丢失风险。不要把临时工作区当作备份。保留重要版本的独立副本，升级前按目标平台复验。详见 [宿主验证记录和复测步骤](docs/architecture/layerfs-validation.md)。
 - 现有 Docker Compose 参考镜像显式使用旧版模式，没有为挂载授予额外宿主权限。
 

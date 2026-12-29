@@ -31,6 +31,7 @@ type FeatureProps = {
   create: () => void
   initialId?: string
   initialTaskId?: string
+  initialGoalId?: string
   halted?: boolean
 }
 type Module = {

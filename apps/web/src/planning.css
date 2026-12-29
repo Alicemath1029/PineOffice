@@ -1,0 +1,34 @@
+.planning-options {
+  padding: 10px 13px;
+  background: #f3f6f0;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.planning-options > div {
+  padding-top: 12px;
+}
+.planning-fields {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 12px;
+}
+.planning .planning-path li {
+  padding: 6px 0;
+  line-height: 1.55;
+}
+.planning-path li::marker {
+  color: var(--green);
+  font-weight: 600;
+}
+.planning h3 svg {
+  color: var(--green);
+  vertical-align: middle;
+}
+.planning .actions > button {
+  min-width: max-content;
+}
+@media (max-width: 400px) {
+  .planning-fields {
+    grid-template-columns: 1fr;
+  }
+}

@@ -106,7 +106,7 @@ export function usageReport(s: Store, w: string, remote = false): UsageReport {
   return { budget, rows, totals }
 }
 
-export function checkBudget(s: Store, w: string, includeQueued = false) {
+export function checkBudget(s: Store, w: string, includeQueued = false, calls = 1) {
   requireRunning(s)
   const { budget: b, totals: t } = usageReport(s, w)
   const queued = includeQueued
@@ -115,7 +115,10 @@ export function checkBudget(s: Store, w: string, includeQueued = false) {
         w,
       ).n
     : 0
-  ensure(!b.calls || t.calls + queued < b.calls, '项目模型调用次数已达上限。')
+  ensure(
+    !b.calls || t.calls + queued + calls <= b.calls,
+    calls === 1 ? '项目模型调用次数已达上限。' : '项目剩余调用次数不足，请调整分工。',
+  )
   ensure(
     !b.tokens || (!t.unknownUsage && t.tokens < b.tokens),
     'Token 已达上限或有未回报用量的请求，请核对预算。',

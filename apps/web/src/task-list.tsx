@@ -57,6 +57,8 @@ export function TaskRow({
   selected,
 }: ListProps & { t: Task; run?: Run; selected?: boolean }) {
   const { lobby } = useStudio()
+  const planner = t.general?.planning === 'planner'
+  const role = planner ? '智能规划' : t.general ? formatLabel[t.general.format] : undefined
   const employee = [...s.employees, ...(s.alumni ?? [])].find(
     (p) => p.id === (run?.employeeId ?? t.employeeId),
   )!
@@ -88,17 +90,18 @@ export function TaskRow({
       <span className="row">
         <Avatar p={employee} size={25} />
         <span className="task-assignee grow">
-          {employee.name} ·{' '}
-          {run ? modeName(s, run) : t.general ? formatLabel[t.general.format] : employee.role}
+          {employee.name} · {run ? modeName(s, run) : (role ?? employee.role)}
         </span>
         <span className="next">
           {lobby?.account || run
             ? '查看'
-            : t.status === 'draft'
-              ? '去派发'
-              : t.status === 'changes_requested'
-                ? '去返工'
-                : '查看'}
+            : planner && t.status === 'answered'
+              ? '查看计划'
+              : t.status === 'draft'
+                ? '去派发'
+                : t.status === 'changes_requested'
+                  ? '去返工'
+                  : '查看'}
           <ArrowRightIcon />
         </span>
       </span>

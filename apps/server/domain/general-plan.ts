@@ -99,7 +99,7 @@ const specialties: Record<Capability, Specialty> = {
   },
 }
 
-function intentFor(input: GeneralInput): Capability {
+export function intentFor(input: GeneralInput): Capability {
   if (input.format === 'plan') return 'planning'
   if (input.format === 'report') return 'research'
   // Prefer the title over long reference text. Editing or translating an
@@ -118,8 +118,7 @@ function intentFor(input: GeneralInput): Capability {
   return input.format === 'document' ? 'writing' : 'reasoning'
 }
 
-function rolesFor(input: GeneralInput, available: number) {
-  const intent = intentFor(input)
+export function rolesFor(input: GeneralInput, available: number, intent = intentFor(input)) {
   const automatic =
     intent === 'research' || intent === 'planning'
       ? 3
@@ -180,7 +179,7 @@ function match({ profile, load, experience }: GeneralCandidate, key: Capability,
   return { score, reason }
 }
 
-export function planGeneral(input: GeneralInput, candidates: GeneralCandidate[]): GeneralStep[] {
+export function activeCandidates(candidates: GeneralCandidate[]) {
   const team = candidates
     .filter((c) => c.profile.retiredAt === null)
     .sort(
@@ -189,31 +188,51 @@ export function planGeneral(input: GeneralInput, candidates: GeneralCandidate[])
     )
   ensure(team.length, '没有可用的在职成员。')
   ensure(new Set(team.map((c) => c.profile.id)).size === team.length, '候选成员重复。')
-  const roles = rolesFor(input, team.length)
-  const text = (input.title + '\n' + input.details).toLowerCase()
-  const fits = roles.map((step) => team.map((c) => match(c, step.capability, text)))
+  return team
+}
 
-  // At most six employees and three steps. Check all 120 or fewer distinct
-  // assignments so an early tie never consumes a later step's only specialist.
+type Role = Pick<GeneralStep, 'role' | 'instruction' | 'capability' | 'dependsOn'>
+
+export function assignRoles(roles: Role[], team: GeneralCandidate[], topic?: string): GeneralStep[] {
+  ensure(roles.length >= 1 && roles.length <= 3, '文字任务需要一到三个步骤。')
+  const fits = roles.map((step) => {
+    const text = (topic ?? step.role + '\n' + step.instruction).toLowerCase()
+    return team.map((c) => match(c, step.capability, text))
+  })
+
+  // A fixed graph may have more steps than available employees. Fill as many
+  // seats as possible, preferring different people for parallel steps.
   let bestScore = -Infinity
+  let leastOverlap = Infinity
   let best: number[] = []
-  function assign(indices: number[], score: number) {
+  function assign(indices: number[], score: number, overlap: number) {
     const row = fits[indices.length]
     if (!row) {
-      if (score > bestScore) {
+      if (new Set(indices).size < Math.min(roles.length, team.length)) return
+      if (overlap < leastOverlap || (overlap === leastOverlap && score > bestScore)) {
         best = indices
         bestScore = score
+        leastOverlap = overlap
       }
       return
     }
     for (const [i, fit] of row.entries()) {
-      if (!indices.includes(i)) assign([...indices, i], score + fit.score)
+      if (team.length >= roles.length && indices.includes(i)) continue
+      const parallel = indices.some(
+        (index, j) => i === index && !roles[indices.length].dependsOn.includes(j),
+      )
+      assign([...indices, i], score + fit.score, overlap + Number(parallel))
     }
   }
-  assign([], 0)
+  assign([], 0, 0)
   return roles.map((step, i) => {
     const index = best[i]
     const { id, provider, model } = team[index].profile
     return { ...step, employeeId: id, provider, model, reason: fits[i][index].reason }
   })
+}
+
+export function planGeneral(input: GeneralInput, candidates: GeneralCandidate[]): GeneralStep[] {
+  const team = activeCandidates(candidates)
+  return assignRoles(rolesFor(input, team.length), team, input.title + '\n' + input.details)
 }

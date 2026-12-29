@@ -162,6 +162,7 @@ export async function setup(
     reportUsage: true,
     identify: true,
     prompts: [] as string[],
+    reply: undefined as undefined | ((prompt: string) => string),
     tools: [] as string[][],
     interrupts: 0,
     launches: 0,
@@ -218,7 +219,7 @@ export async function setup(
         return {
           result: Promise.resolve(behavior.barrier?.(options.cwd)).then(() => ({
             status: 'completed' as const,
-            text: 'done',
+            text: behavior.reply?.(options.prompt) ?? 'done',
           })),
           async steer() {},
           async interrupt() {

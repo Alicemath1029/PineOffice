@@ -98,6 +98,7 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
     [selected, choose] = useState<string | null>(null)
   const [evidence, focusEvidence] = useState<SceneDefect>()
   const compact = useCompact()
+  const [plannedGoal, setPlannedGoal] = useState<string>()
   const [layer, show] = useState<Layer>(null),
     [taskId, selectTask] = useState(''),
     [choice, setTab] = useState<(typeof tabs)[number]['id']>(lobby.remote ? 'progress' : 'team')
@@ -189,9 +190,17 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   }
   const previous =
     layer === 'task' && fromAlerts ? 'alerts' : layer === 'monitor' && returnTask ? 'task' : null
-  const close = () => show(previous)
+  const close = () => {
+    setPlannedGoal(undefined)
+    show(previous)
+  }
+  const openGoal = (id: string) => {
+    setPlannedGoal(id)
+    show('goals')
+  }
   useTaskBack(compact && (layer === 'task' || layer === 'monitor' || layer === 'alerts'), close, !!previous)
   const open = (id: string, defect?: SceneDefect) => {
+    setPlannedGoal(undefined)
     setFromAlerts(compact && layer === 'alerts')
     focusEvidence(defect)
     selectTask(id)
@@ -869,6 +878,7 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           show={show}
           initialId={taskId || undefined}
           initialTaskId={taskId || undefined}
+          initialGoalId={plannedGoal}
           halted={locked || !!emergency.problem || !emergency.state}
           open={open}
           create={create}
@@ -882,7 +892,9 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         }
       >
         {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
-        {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
+        {layer === 'new' && !viewer && (
+          <NewTask {...common} employee={current?.id} open={open} openGoal={openGoal} />
+        )}
         {!needsHistory && layer === 'monitor' && monitorTarget && (
           <Monitor
             s={s}
@@ -901,6 +913,8 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         )}
         {layer === 'task' && ready && task && (
           <TaskDialog
+            open={open}
+            openGoal={openGoal}
             integrate={
               lobby.storage === 'layerfs'
                 ? () => show('versions')
@@ -968,6 +982,14 @@ export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             </p>
             {owner ? (
               <>
+                {lobby.planningEnabled && (
+                  <>
+                    <h3>智能规划</h3>
+                    <p>
+                      在「新建工单」选择「智能规划」并描述目标。本地预览不调用模型。也可以单独授权模型拟订计划，再核对分工与调用次数。研发目标需在本机另行授权。
+                    </p>
+                  </>
+                )}
                 {lobby.generalEnabled && (
                   <>
                     <h3>安排通用任务</h3>

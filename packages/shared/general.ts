@@ -1,3 +1,4 @@
+import type { PlanningOrigin } from './planning.js'
 import { z } from 'zod'
 import { command, identifier, type RunStatus } from './index.js'
 import type { Capability, StaffSettings } from './staff.js'
@@ -37,7 +38,13 @@ export type GeneralStep = {
   provider: StaffSettings['provider']
   model: string
 }
-export type GeneralPlan = { input: GeneralInput; steps: GeneralStep[]; digest: string; available: boolean }
+export type GeneralPlan = {
+  planning?: PlanningOrigin
+  input: GeneralInput
+  steps: GeneralStep[]
+  digest: string
+  available: boolean
+}
 const retry = { taskId: identifier.optional(), expectedVersion: z.int().nonnegative().optional() }
 const paired = (x: { taskId?: string; expectedVersion?: number }) =>
   (x.taskId === undefined) === (x.expectedVersion === undefined)
@@ -69,4 +76,9 @@ export type GeneralRound = {
 }
 export type GeneralDetail = { rounds: GeneralRound[] }
 export type GeneralGrowth = { employeeId: string; capability: Capability; count: number }[]
-export type GeneralSummary = { round: number; format: GeneralInput['format']; size: GeneralInput['size'] }
+export type GeneralSummary = {
+  planning?: PlanningOrigin['kind']
+  round: number
+  format: GeneralInput['format']
+  size: GeneralInput['size']
+}

@@ -12,6 +12,8 @@ import { Running } from './running.js'
 import { Delivery } from './delivery.js'
 export function TaskDialog(
   props: TaskProps & {
+    open: (id: string) => void
+    openGoal: (id: string) => void
     monitor: () => void
     manage: () => void
     integrate?: () => void

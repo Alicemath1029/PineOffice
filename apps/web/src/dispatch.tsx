@@ -1,3 +1,4 @@
+import { PlanningComposer, type PlanningLinks } from './planning.js'
 import { GeneralComposer, initialBrief } from './general.js'
 import { IntegrationChooser } from './integrations.js'
 import type { Approval } from '../../../packages/shared/integrations.js'
@@ -53,8 +54,9 @@ export function NewTask({
   employee,
   lobby,
   open,
-}: Context & { employee?: string; open: (id: string) => void }) {
-  const [general, switchMode] = useState(false)
+  openGoal,
+}: Context & PlanningLinks & { employee?: string }) {
+  const [mode, switchMode] = useState<'development' | 'general' | 'planning'>('development')
   const [brief, setBrief] = useState(initialBrief)
   const allowGeneral = lobby.generalEnabled && !lobby.account && !lobby.readOnly
   const [person, setPerson] = useState(employee ?? s.employees[0].id)
@@ -68,29 +70,51 @@ export function NewTask({
       <div className="pad stack">
         {allowGeneral && (
           <div className="segmented" role="group" aria-label="任务类型">
+            {lobby.planningEnabled && (
+              <button
+                disabled={busy}
+                aria-pressed={mode === 'planning'}
+                onClick={() => {
+                  work.clear()
+                  switchMode('planning')
+                }}
+              >
+                智能规划
+              </button>
+            )}
             <button
               disabled={busy}
-              aria-pressed={!general}
+              aria-pressed={mode === 'development'}
               onClick={() => {
                 work.clear()
-                switchMode(false)
+                switchMode('development')
               }}
             >
               研发工单
             </button>
             <button
               disabled={busy}
-              aria-pressed={general}
+              aria-pressed={mode === 'general'}
               onClick={() => {
                 work.clear()
-                switchMode(true)
+                switchMode('general')
               }}
             >
               通用任务
             </button>
           </div>
         )}
-        {allowGeneral && general ? (
+        {allowGeneral && lobby.planningEnabled && (
+          <PlanningComposer
+            active={mode === 'planning'}
+            s={s}
+            lobby={lobby}
+            open={open}
+            openGoal={openGoal}
+            work={work}
+          />
+        )}
+        {allowGeneral && mode === 'planning' ? null : allowGeneral && mode === 'general' ? (
           <GeneralComposer s={s} brief={brief} edit={setBrief} open={open} work={work} />
         ) : (
           <form

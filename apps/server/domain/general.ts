@@ -1,3 +1,5 @@
+import type { PlanningOrigin, ProposedStep } from '../../../packages/shared/planning.js'
+import { matchSteps } from './planning-engine.js'
 import type { z } from 'zod'
 import {
   generalInput,
@@ -14,7 +16,7 @@ import { bindModel, currentBudget } from './meter.js'
 import { getIsolation } from './isolation.js'
 import type { Offices } from './offices.js'
 import { profiles, staffFor } from './staff.js'
-import { planGeneral } from './general-plan.js'
+import { planGeneral, type GeneralCandidate } from './general-plan.js'
 import { delivery, growth, planDigest, readRound, type Scope, type RoundRecord } from './general-record.js'
 
 type Preview = z.infer<typeof previewGeneral>
@@ -56,7 +58,24 @@ export class GeneralWorkflow {
   ) {
     this.s = offices.store
   }
-  private propose(w: string, body: Preview) {
+  candidates(w: string): GeneralCandidate[] {
+    const experience = growth(this.s, w)
+    return profiles(this.offices, w)
+      .filter((p) => p.retiredAt === null)
+      .map((profile) => ({
+        profile,
+        experience: Object.fromEntries(
+          experience
+            .filter((item) => item.employeeId === profile.id)
+            .map((item) => [item.capability, item.count]),
+        ),
+        load: this.s.need<{ n: number }>(
+          'SELECT count(*) n FROM runs WHERE employee_id=? AND status IN ' + activeSql,
+          profile.id,
+        ).n,
+      }))
+  }
+  prepare(w: string, body: Preview, custom?: { origin: PlanningOrigin; steps: ProposedStep[] }) {
     const s = this.s,
       { taskId, expectedVersion, ...fields } = body,
       input = generalInput.parse(fields)
@@ -64,7 +83,8 @@ export class GeneralWorkflow {
     const generation = requireRunning(s)
     let round = 1,
       feedback = '',
-      prior: string | null = null
+      prior: string | null = null,
+      priorFeedback: string | undefined
     if (taskId) {
       const t = s.task(w, taskId)
       ensure(
@@ -81,6 +101,10 @@ export class GeneralWorkflow {
       const old = readRound(s, w, taskId, previous.round)
       checkTask(s, w, taskId, old)
       ensure(
+        !!old.plan.planning === !!custom && old.plan.planning?.kind !== 'planner',
+        '请从原工单的规划入口调整分工。',
+      )
+      ensure(
         input.title === t.title &&
           input.details === t.details &&
           input.format === old.plan.input.format &&
@@ -96,27 +120,15 @@ export class GeneralWorkflow {
         const d = delivery(s, readRound(s, w, taskId, returned.round))!
         prior = d.digest
         feedback = d.reason
+        if (custom) priorFeedback = d.reason
       }
+      if (custom) feedback = t.feedback
     }
-    const all = profiles(this.offices, w).filter((p) => p.retiredAt === null)
-    const online = all.filter((p) => this.offices.providers.includes(p.provider))
-    const experience = growth(s, w)
+    const all = this.candidates(w)
+    const online = all.filter(({ profile: p }) => this.offices.providers.includes(p.provider))
     const available = online.length >= Math.max(1, input.size)
-    const steps = planGeneral(
-      input,
-      (available ? online : all).map((profile) => ({
-        profile,
-        experience: Object.fromEntries(
-          experience
-            .filter((item) => item.employeeId === profile.id)
-            .map((item) => [item.capability, item.count]),
-        ),
-        load: s.need<{ n: number }>(
-          'SELECT count(*) n FROM runs WHERE employee_id=? AND status IN ' + activeSql,
-          profile.id,
-        ).n,
-      })),
-    )
+    const team = available ? online : all
+    const steps = custom ? matchSteps(custom.steps, team) : planGeneral(input, team)
     const scope: Scope = {
       workspaceId: w,
       taskId: taskId ?? null,
@@ -125,69 +137,77 @@ export class GeneralWorkflow {
       generation,
       budget: currentBudget(s, w).version,
       isolation: getIsolation(s, w).version,
-      people: steps.map((p) => personKey(all.find((a) => a.id === p.employeeId)!)),
+      people: steps.map((p) => personKey(all.find((a) => a.profile.id === p.employeeId)!.profile)),
       feedback,
       prior,
+      ...(priorFeedback !== undefined ? { priorFeedback } : {}),
     }
-    const proposal = { input, steps, available }
+    const proposal = { input, steps, available, ...(custom ? { planning: custom.origin } : {}) }
     return { plan: { ...proposal, digest: planDigest(proposal, scope) }, scope }
   }
   preview(w: string, body: Preview): GeneralPlan {
-    return this.propose(w, body).plan
+    return this.prepare(w, body).plan
   }
   start(w: string, body: z.infer<typeof startGeneral>) {
     const s = this.s
     return s.command(w, 'general.start', body, () => {
       const { input, taskId, expectedVersion } = body
-      const { plan, scope } = this.propose(w, { ...input, taskId, expectedVersion })
+      const { plan, scope } = this.prepare(w, { ...input, taskId, expectedVersion })
       ensure(body.confirm && plan.digest === body.digest, '分工、任务或权限已变化，请重新预览。')
-      ensure(plan.available, '当前可用的模型执行器不足，请调整人数或启用执行器。')
-      const employeeId = plan.steps.at(-1)!.employeeId
-      const id =
-        taskId ?? this.offices.newTask(w, { employeeId, title: input.title, details: input.details }).id
+      return this.commit(w, plan, scope)
+    }).data
+  }
+  // Called only inside the command transaction, immediately after recomputing the preview.
+  commit(w: string, plan: GeneralPlan, scope: Scope) {
+    const s = this.s,
+      input = plan.input,
+      taskId = scope.taskId
+    ensure(plan.available, '当前可用的模型执行器不足，请调整人数或启用执行器。')
+    const employeeId = plan.steps.at(-1)!.employeeId
+    const id =
+      taskId ?? this.offices.newTask(w, { employeeId, title: input.title, details: input.details }).id
+    s.run(
+      `UPDATE tasks SET employee_id=?,status='active',version=version+1,acceptance_json=?,updated_at=? WHERE workspace_id=? AND id=?`,
+      employeeId,
+      JSON.stringify(input.requirements),
+      Date.now(),
+      w,
+      id,
+    )
+    s.run(
+      'INSERT INTO general_rounds(workspace_id,task_id,round,plan_json,scope_json,digest,feedback,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      w,
+      id,
+      scope.round,
+      JSON.stringify(plan),
+      JSON.stringify(scope),
+      plan.digest,
+      scope.feedback,
+      Date.now(),
+    )
+    plan.steps.forEach((step, slot) => {
+      const p = staffFor(this.offices, w, step.employeeId)
+      const run = this.enqueue(w, id, step)
+      bindModel(s, w, run, p, { profileVersion: p.version })
       s.run(
-        `UPDATE tasks SET employee_id=?,status='active',version=version+1,acceptance_json=?,updated_at=? WHERE workspace_id=? AND id=?`,
-        employeeId,
-        JSON.stringify(input.requirements),
-        Date.now(),
-        w,
-        id,
-      )
-      s.run(
-        'INSERT INTO general_rounds(workspace_id,task_id,round,plan_json,scope_json,digest,feedback,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        'INSERT INTO general_steps(workspace_id,task_id,round,slot,run_id,role,capability,depends_json) VALUES(?,?,?,?,?,?,?,?)',
         w,
         id,
         scope.round,
-        JSON.stringify(plan),
-        JSON.stringify(scope),
-        plan.digest,
-        scope.feedback,
-        Date.now(),
+        slot,
+        run,
+        step.role,
+        step.capability,
+        JSON.stringify(step.dependsOn),
       )
-      plan.steps.forEach((step, slot) => {
-        const p = staffFor(this.offices, w, step.employeeId)
-        const run = this.enqueue(w, id, step)
-        bindModel(s, w, run, p, { profileVersion: p.version })
-        s.run(
-          'INSERT INTO general_steps(workspace_id,task_id,round,slot,run_id,role,capability,depends_json) VALUES(?,?,?,?,?,?,?,?)',
-          w,
-          id,
-          scope.round,
-          slot,
-          run,
-          step.role,
-          step.capability,
-          JSON.stringify(step.dependsOn),
-        )
-      })
-      s.event(
-        w,
-        'general.authorized',
-        '已确认第 ' + scope.round + ' 轮分工，共 ' + plan.steps.length + ' 次模型调用。',
-        id,
-      )
-      return { id }
-    }).data
+    })
+    s.event(
+      w,
+      'general.authorized',
+      '已确认第 ' + scope.round + ' 轮分工，共 ' + plan.steps.length + ' 次模型调用。',
+      id,
+    )
+    return { id }
   }
   decide(w: string, id: string, body: z.infer<typeof decideGeneral>) {
     const s = this.s
@@ -204,7 +224,8 @@ export class GeneralWorkflow {
         t = checkTask(s, w, id, r)
       const d = delivery(s, r)
       ensure(
-        t.status === 'in_review' &&
+        r.plan.planning?.kind !== 'planner' &&
+          t.status === 'in_review' &&
           t.version === body.expectedVersion &&
           d?.decision === 'pending' &&
           d.digest === body.digest,

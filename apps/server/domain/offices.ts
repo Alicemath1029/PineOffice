@@ -668,7 +668,7 @@ export class Offices {
       .all<DbTask & { generalSummary?: string }>(
         (s.version >= 13
           ? `SELECT tasks.*,
-          ${s.version >= 15 ? `(SELECT json_object('round',round,'size',json_extract(plan_json,'$.input.size'),'format',json_extract(plan_json,'$.input.format')) FROM general_rounds g WHERE g.task_id=tasks.id ORDER BY round DESC LIMIT 1) general_summary,` : ''}
+          ${s.version >= 15 ? `(SELECT json_patch(json_object('round',round,'size',json_extract(plan_json,'$.input.size'),'format',json_extract(plan_json,'$.input.format')),json_object('planning',json_extract(plan_json,'$.planning.kind'))) FROM general_rounds g WHERE g.task_id=tasks.id ORDER BY round DESC LIMIT 1) general_summary,` : ''}
           (SELECT goal_id FROM goal_nodes n WHERE n.task_id=tasks.id) goal_id,
           EXISTS (SELECT 1 FROM goal_nodes n JOIN goals g ON n.goal_id=g.id AND n.generation=g.generation
            WHERE n.task_id=tasks.id AND g.status='running') goal_managed

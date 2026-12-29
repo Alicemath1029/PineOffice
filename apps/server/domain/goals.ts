@@ -34,7 +34,7 @@ export class Goals extends GoalStore {
     )
     return row
   }
-  private async head(w: string, plan: GoalPlan) {
+  async head(w: string, plan: GoalPlan) {
     const { info } = await this.queue.offices.inspect(w, plan.rootId, writes(plan))
     return info.base
   }
@@ -51,50 +51,66 @@ export class Goals extends GoalStore {
     const result = s.command(w, name, input, () => {
       requireRunning(s, epoch)
       ensure(s.office(w).status === 'active', '请先恢复办公室。')
-      const scope = scopeFor(this.queue.offices, w, plan, base)
-      const now = Date.now(),
-        id = target ?? uid()
-      let generation = 1
-      if (target) {
-        ensure('expectedVersion' in input, '缺少原目标版本。')
-        const old = this.checked(w, id, input.expectedVersion)
-        this.halt(old, '计划已被下一代取代。', 'cancelled')
-        generation = old.generation + 1
-        s.run("UPDATE goals SET generation=?,status='draft',reason='' WHERE id=?", generation, id)
-      } else {
-        s.run(
-          "INSERT INTO goals(id,workspace_id,generation,status,created_at,updated_at) VALUES(?,?,1,'draft',?,?)",
-          id,
-          w,
-          now,
-          now,
-        )
-      }
-      s.run(
-        'INSERT INTO goal_plans(goal_id,generation,plan_json,scope_json,digest) VALUES(?,?,?,?,?)',
-        id,
-        generation,
-        JSON.stringify(plan),
-        JSON.stringify(scope),
-        planDigest(id, generation, plan, scope),
+      return this.saveDraft(
+        w,
+        plan,
+        base,
+        target,
+        'expectedVersion' in input ? input.expectedVersion : undefined,
       )
-      for (const step of plan.nodes)
-        s.run(
-          `INSERT INTO goal_nodes(goal_id,generation,node_key,status,reason)
-        VALUES(?,?,?,'waiting','等待所有者授权。')`,
-          id,
-          generation,
-          step.key,
-        )
-      this.log(
-        { id, generation, workspaceId: w },
-        '已保存第 ' + generation + ' 版计划 · ' + plan.title,
-        'draft',
-      )
-      return { id }
     })
     this.queue.kick()
     return result.data
+  }
+  // Reuse the same graph and scope checks for an owner-confirmed planner draft.
+  // Never grant execution authority from a planner request.
+  newDraft(w: string, plan: GoalPlan, base: string) {
+    validateGraph(plan)
+    return this.saveDraft(w, plan, base)
+  }
+  private saveDraft(w: string, plan: GoalPlan, base: string, target?: string, expectedVersion?: number) {
+    const s = this.s
+    const scope = scopeFor(this.queue.offices, w, plan, base)
+    const now = Date.now(),
+      id = target ?? uid()
+    let generation = 1
+    if (target) {
+      ensure(expectedVersion !== undefined, '缺少原目标版本。')
+      const old = this.checked(w, id, expectedVersion)
+      this.halt(old, '计划已被下一代取代。', 'cancelled')
+      generation = old.generation + 1
+      s.run("UPDATE goals SET generation=?,status='draft',reason='' WHERE id=?", generation, id)
+    } else {
+      s.run(
+        "INSERT INTO goals(id,workspace_id,generation,status,created_at,updated_at) VALUES(?,?,1,'draft',?,?)",
+        id,
+        w,
+        now,
+        now,
+      )
+    }
+    s.run(
+      'INSERT INTO goal_plans(goal_id,generation,plan_json,scope_json,digest) VALUES(?,?,?,?,?)',
+      id,
+      generation,
+      JSON.stringify(plan),
+      JSON.stringify(scope),
+      planDigest(id, generation, plan, scope),
+    )
+    for (const step of plan.nodes)
+      s.run(
+        `INSERT INTO goal_nodes(goal_id,generation,node_key,status,reason)
+        VALUES(?,?,?,'waiting','等待所有者授权。')`,
+        id,
+        generation,
+        step.key,
+      )
+    this.log(
+      { id, generation, workspaceId: w },
+      '已保存第 ' + generation + ' 版计划 · ' + plan.title,
+      'draft',
+    )
+    return { id }
   }
   async approve(w: string, id: string, input: z.infer<typeof approveGoal>) {
     const s = this.s,

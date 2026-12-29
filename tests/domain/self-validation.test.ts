@@ -28,6 +28,10 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
     'tests/workspace/state.test.ts',
     'tests/http/autonomy.test.ts',
     'tests/http/collab.test.ts',
+    'tests/workspace/planning.test.ts',
+    'tests/domain/planning-engine.test.ts',
+    'tests/domain/plan-benchmark.test.ts',
+    'tests/browser/planning.spec.ts',
     'tests/workspace/general.test.ts',
     'tests/domain/general-plan.test.ts',
     'tests/domain/general-migration.test.ts',
@@ -184,6 +188,15 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '协作审查绑定完整候选，只读调用迟到后标注旧修订',
     '历史分页按事件游标同步，三千条长答复',
     '增量替换同一工单的修订证据',
+    '智能协作 · 模型只拟订计划，重启后单次授权并校验依赖和用量',
+    '智能协作 · 缺少原文先澄清，模型越权和伪造验收要求均阻断',
+    '智能协作 · 执行中请求澄清，已停止的并行步骤不能继续汇总',
+    '智能协作 · 工作中建议新分工需再确认，退回沿用要求、材料和意见',
+    '智能协作 · 预算整批预留、过期预览、全局停止与文字证据变动',
+    '智能协作 · 规划入口限所有者，拒绝伪造步骤和远程研发草稿',
+    '智能协作 · 跨办公室、未验收和过期方案均不能转入研发',
+    '智能协作 · 只读建议保存草稿与正式授权分离，项目变化后旧摘要失效',
+    '智能协作 · 真实挂载复合方案验收后单次交接，独立复验和人工完成',
     '通用协作 · 无仓库并行分工、固定输入、逐项验收与重放',
     '通用协作 · 返工保留材料，旧版、跨工作流和篡改结果无法通过',
     '通用协作 · 预算整批预留、策略漂移与离线拒绝',
@@ -196,6 +209,17 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
   ]
   const full = [
     ...names,
+    '智能规划 · 区分解释、资料编辑、只读检查、研发和跨领域交接',
+    '智能规划 · 缺少材料和请求外部操作时提出澄清，文字替代由所有者明确',
+    '智能规划 · 提示仅传需求，结构拒绝越权字段、截断和包裹文本',
+    '智能规划 · 原始路由、验收标准与指定步数均不可被规划员改写',
+    '智能规划 · 拒绝循环、缺失依赖、不完整汇总和只读步骤引入多份写入',
+    '智能规划 · 角色按专长与负载匹配，人员不足可顺序兼任并保留依赖',
+    '智能规划 · 研发转化沿用原始需求、可信人员权限和目标限额',
+    '智能规划 · 复合方案须先验收，交接摘要完整保留且长文显式标注',
+    '规划评测 · 二十项中英文场景覆盖分工、依赖与澄清',
+    '规划评测 · 外录三组结果按同题汇总，不从路由推断质量',
+    '规划评测 · 缺失、重复、错版和无效读数拒绝比较',
     '动态分工 · 简答、翻译与邮件润色只派一人，分析和策划按需协作',
     '动态分工 · 全局匹配保留关键专长，不依赖岗位和研发分工',
     '动态分工 · 历史验收按能力积累，结合当前负载与自定义专长',
@@ -277,8 +301,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     ].join('\n')
   }
   for (const [suite, count, titles] of [
-    ['without-git', 144, names],
-    ['node', 371, full],
+    ['without-git', 153, names],
+    ['node', 391, full],
   ] as const) {
     const log = tap(count, titles)
     assert.deepEqual(evidence(suite, log), { passed: count })
@@ -294,8 +318,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
 })
 
 test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须匹配基准与阈值', () => {
-  const tests = Array.from({ length: 58 }, (_, i) => ({
-    projectName: i < 44 ? 'desktop' : 'mobile',
+  const tests = Array.from({ length: 62 }, (_, i) => ({
+    projectName: i < 47 ? 'desktop' : 'mobile',
     expectedStatus: 'passed',
     status: 'expected',
     results: [{ status: 'passed' }],
@@ -312,17 +336,21 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
   ]
   titles[8] = '远程 LayerFS · HTTPS 独立挂载、验收、源码与发布'
   titles[9] = '手机进度 · 远程审批、成员只读与未决任务跟踪'
-  titles[47] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
-  titles[48] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
-  titles[45] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
-  titles[46] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
-  titles[44] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[50] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
+  titles[51] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
+  titles[48] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
+  titles[49] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
+  titles[47] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
   titles[10] = '通用任务 · 无仓库分工、退回重做、逐项验收与能力成长'
   titles[11] = '通用任务 · 核对未知状态后重新授权，停止整轮分工'
-  titles[49] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
+  titles[52] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
   titles[12] = '通用任务 · 没有执行器也可预览分工'
   titles[13] = '招聘、配置工具与外观、分工和交接后历史可查'
-  titles[50] = '手机可修改默认成员并预览造型 @no-webgl'
+  titles[53] = '手机可修改默认成员并预览造型 @no-webgl'
+  titles[14] = '智能规划 · 模型建议独立授权、交接与逐项验收'
+  titles[15] = '智能规划 · 复合任务先验收方案再保存研发草稿'
+  titles[16] = '智能规划 · 无执行器仍可预览、不派单'
+  titles[54] = '智能规划 · 手机澄清、暂停调整和离线保护 @no-webgl'
   const browser = () =>
     evidence(
       'browser',
@@ -334,7 +362,7 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
         stats: { expected: tests.length, skipped: 0, unexpected: 0, flaky: 0 },
       }),
     )
-  assert.deepEqual(browser(), { desktop: 44, mobile: 14 })
+  assert.deepEqual(browser(), { desktop: 47, mobile: 15 })
   tests[0].results[0].status = 'skipped'
   assert.throws(browser)
   tests[0].results[0].status = 'passed'
@@ -346,9 +374,9 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
     titles[index] = title
   }
   // Keep both device counts intact while swapping the newly required flows.
-  ;[titles[2], titles[44]] = [titles[44], titles[2]]
+  ;[titles[2], titles[47]] = [titles[47], titles[2]]
   assert.throws(browser)
-  ;[titles[2], titles[44]] = [titles[44], titles[2]]
+  ;[titles[2], titles[47]] = [titles[47], titles[2]]
   tests.pop()
   assert.throws(browser)
   tests.forEach((t) => (t.projectName = 'desktop'))

@@ -6,19 +6,19 @@ import {
   DownloadSimpleIcon,
   UsersIcon,
 } from '@phosphor-icons/react'
-import { runLabel, type Snapshot, type Task } from '../../../packages/shared/index.js'
+import type { Snapshot, Task } from '../../../packages/shared/index.js'
 import {
   formatLabel,
   type GeneralDetail,
   type GeneralInput,
   type GeneralPlan,
-  type GeneralRound,
   type GeneralDelivery,
 } from '../../../packages/shared/general.js'
-import { capabilityLabel, providerLabel } from '../../../packages/shared/staff.js'
+import { Assignments } from './assignments.js'
+import { PlanningFollowUp, type PlanningLinks } from './planning.js'
 import { client, pathFor, useAction, useStudio } from './client.js'
 import type { TaskProps } from './dispatch.js'
-import { Avatar, Badge, live, Modal, Timeline, Warning } from './ui.js'
+import { Badge, live, Modal, Timeline, Warning } from './ui.js'
 import { Running } from './running.js'
 import './general.css'
 
@@ -36,68 +36,6 @@ export const initialBrief: Brief = {
   format: 'answer',
   criteria: suggested.answer,
 }
-function Assignments({
-  s,
-  plan,
-  steps,
-}: {
-  s: Snapshot
-  plan: GeneralPlan
-  steps?: GeneralRound['steps']
-}) {
-  const team = [...s.employees, ...(s.alumni ?? [])]
-  return (
-    <ol className="general-steps" aria-label="本轮分工">
-      {plan.steps.map((step, index) => {
-        const person = team.find((p) => p.id === step.employeeId)
-        const progress = steps?.[index]
-        return (
-          <li key={index}>
-            <div className="row">
-              {person && <Avatar p={person} size={36} />}
-              <div className="grow">
-                <strong>
-                  {step.role} · {person?.name ?? '历史成员'}
-                </strong>
-                <small>
-                  {person && '档案岗位 ' + person.role + ' · '}
-                  {capabilityLabel[step.capability]}
-                </small>
-              </div>
-              <span className="general-state">
-                {progress
-                  ? runLabel[progress.status]
-                  : step.dependsOn.length
-                    ? '汇总'
-                    : plan.steps.length === 3
-                      ? '并行'
-                      : '第 ' + (index + 1) + ' 步'}
-              </span>
-            </div>
-            <p>{step.instruction}</p>
-            <small>
-              {step.dependsOn.length > 0 &&
-                '接收' + step.dependsOn.map((n) => plan.steps[n].role).join('、') + '的结果 · '}
-              {providerLabel[step.provider]} · {step.model || '默认模型'}
-            </small>
-            <small>{step.reason}</small>
-            {progress?.result && progress.status !== 'completed' ? (
-              <Warning text={progress.result} />
-            ) : (
-              progress?.result && (
-                <details>
-                  <summary>步骤结果</summary>
-                  <p className="description">{progress.result}</p>
-                </details>
-              )
-            )}
-          </li>
-        )
-      })}
-    </ol>
-  )
-}
-
 type ComposerProps = {
   s: Snapshot
   brief: Brief
@@ -405,8 +343,8 @@ function Retry({ s, t, input }: { s: Snapshot; t: Task; input: GeneralInput }) {
   )
 }
 
-type GeneralProps = TaskProps & { returnLabel?: string; monitor: () => void }
-export function GeneralTask({ s, t, lobby, close, returnLabel, monitor }: GeneralProps) {
+type GeneralProps = TaskProps & PlanningLinks & { returnLabel?: string; monitor: () => void }
+export function GeneralTask({ s, t, lobby, close, returnLabel, monitor, open, openGoal }: GeneralProps) {
   const { network } = useStudio()
   const [view, select] = useState<number>()
   const [data, set] = useState<GeneralDetail>()
@@ -435,6 +373,7 @@ export function GeneralTask({ s, t, lobby, close, returnLabel, monitor }: Genera
   const editable = !lobby.account && !lobby.readOnly && s.workspace.status !== 'archived'
   const blocked = network !== 'online' || !!message
   const current = t.general!
+  const planner = current.planning === 'planner'
   const title = useRef<HTMLDivElement>(null)
   useEffect(() => {
     title.current?.scrollIntoView({ block: 'start' })
@@ -444,12 +383,12 @@ export function GeneralTask({ s, t, lobby, close, returnLabel, monitor }: Genera
   const delivery = round?.delivery
   const latest = round?.round === current.round
   return (
-    <Modal title="通用任务" returnLabel={returnLabel} close={close}>
+    <Modal title={planner ? '智能规划' : '通用任务'} returnLabel={returnLabel} close={close}>
       <div className="pad stack general">
         <div className="row general-heading" ref={title}>
           <Badge s={s} task={t} />
           <small className="grow">
-            {formatLabel[current.format]} · 第 {current.round} 轮
+            {planner ? '模型规划' : formatLabel[current.format]} · 第 {current.round} 轮
           </small>
           {runs.length > 0 && (
             <button className="link" onClick={monitor}>
@@ -506,7 +445,23 @@ export function GeneralTask({ s, t, lobby, close, returnLabel, monitor }: Genera
         {round && (
           <>
             {round.feedback && <p className="hint">本轮修改要求　{round.feedback}</p>}
-            {delivery && (
+            {latest &&
+              editable &&
+              lobby.planningEnabled &&
+              round.plan.planning &&
+              !runs.some(live) &&
+              !message && (
+                <PlanningFollowUp
+                  key={t.version}
+                  s={s}
+                  lobby={lobby}
+                  t={t}
+                  round={round}
+                  open={open}
+                  openGoal={openGoal}
+                />
+              )}
+            {delivery && !planner && (
               <section className="stack tight">
                 <div className="row">
                   <h3 className="grow">
@@ -528,25 +483,27 @@ export function GeneralTask({ s, t, lobby, close, returnLabel, monitor }: Genera
                 {delivery.reason && <p className="hint">退回意见　{delivery.reason}</p>}
               </section>
             )}
-            {editable && latest && delivery?.decision === 'pending' && t.status === 'in_review' ? (
-              <Evaluate
-                key={round.round + '-' + delivery.digest}
-                t={t}
-                delivery={delivery}
-                requirements={round.plan.input.requirements}
-                blocked={blocked}
-              />
-            ) : (
-              <details>
-                <summary>验收标准 · {round.plan.input.requirements.length} 项</summary>
-                <ol>
-                  {round.plan.input.requirements.map((x) => (
-                    <li key={x}>{x}</li>
-                  ))}
-                </ol>
-              </details>
-            )}
+            {!planner &&
+              (editable && latest && delivery?.decision === 'pending' && t.status === 'in_review' ? (
+                <Evaluate
+                  key={round.round + '-' + delivery.digest}
+                  t={t}
+                  delivery={delivery}
+                  requirements={round.plan.input.requirements}
+                  blocked={blocked}
+                />
+              ) : (
+                <details>
+                  <summary>验收标准 · {round.plan.input.requirements.length} 项</summary>
+                  <ol>
+                    {round.plan.input.requirements.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ol>
+                </details>
+              ))}
             {latest &&
+              !current.planning &&
               editable &&
               ['cancelled', 'changes_requested'].includes(t.status) &&
               !runs.some(live) &&
