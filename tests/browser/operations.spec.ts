@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { git } from '../../apps/server/checkout/io.js'
+import { git } from '../../apps/server/checkout/git-cli.js'
 import type { CodexOptions, CodexResult, CodexRun } from '../../apps/server/codex/index.js'
 import { createApp } from '../../apps/server/http/app.js'
 
@@ -88,6 +88,7 @@ test('项目交付 · 只读与可写仓库隔离，跨办公室审批后重建�
     const write = await repository(join(dir, 'daily'), before)
     const adapter = model(data)
     const { api, ticket, offices } = await createApp({
+      storage: 'git',
       data,
       web: resolve('dist/web'),
       codex: true,

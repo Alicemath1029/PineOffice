@@ -11,7 +11,7 @@ export function excerpt(raw: string) {
     privateBlock = false
   const lines: string[] = []
   for (const line of raw.slice(0, 64000).split('\n')) {
-    if (line.startsWith('diff --git ')) {
+    if (line.startsWith('diff --git ') || line.startsWith('+++ b/') || line.startsWith('--- a/')) {
       privateBlock = false
       hidden =
         /(?:\/\.|\.pem|credentials|private|secret|\.key\b|\.env|\.p12\b|\.crt\b|id_rsa|id_ed25519|binary files)/i.test(
@@ -179,7 +179,7 @@ export function activityRecorder(s: Store, r: DbRun) {
 
 export function checkStep(name: string, status?: Check['status']) {
   if (name === 'container') return '正在准备离线项目容器'
-  if (!/^(?:build|test|rebuild|(?:page[2-4]\.)?(?:mobile|desktop))$/.test(name)) return '项目检查'
+  if (!/^(?:build|test|rebuild|snapshot|(?:page[2-4]\.)?(?:mobile|desktop))$/.test(name)) return '项目检查'
   const phase = status ? { passed: '通过', failed: '未通过', error: '检查异常' }[status] : '开始检查'
   return projectCaseLabel(name) + ' · ' + phase
 }
@@ -269,6 +269,7 @@ function fromEvent(r: DbRun, e: EventRow) {
           '正在应用完整换行样式。',
           '正在应用第一版样式，稍后复测手机端。',
           '冻结补丁，并在干净副本中重建版本。',
+          '保存检查点并核对独立导出的内容。',
         ].includes(e.message)
       )
         return detail('phase', e.message)

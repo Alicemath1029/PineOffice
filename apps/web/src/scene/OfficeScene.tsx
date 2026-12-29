@@ -33,6 +33,7 @@ export default function OfficeScene(props: OfficeSceneProps) {
         const { orbitControl, onOrbitChange } = latest.current
         if (orbitControl) orbitControl.current = world.current
         onOrbitChange?.(world.current.hasOrbit())
+        latest.current.onReadyChange?.(true)
       } catch {
         latest.current.onFallback()
       }
@@ -43,6 +44,7 @@ export default function OfficeScene(props: OfficeSceneProps) {
     arrange()
     return () => {
       observer.disconnect()
+      latest.current.onReadyChange?.(false)
       if (latest.current.orbitControl) latest.current.orbitControl.current = null
       world.current?.dispose()
       world.current = null

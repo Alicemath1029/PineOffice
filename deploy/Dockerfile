@@ -43,4 +43,6 @@ COPY fixtures/storefront/ fixtures/storefront/
 RUN git --version && node -e "require('node:sqlite');require('playwright')" \
   && install -d -o node -g node -m 0700 /var/lib/pine
 USER node
+# The portable offline demo has no host mount privileges. Explicit legacy backend.
+ENV PINE_STORAGE=git
 CMD ["node","dist/apps/server/main.js","--offline","--data","/var/lib/pine"]

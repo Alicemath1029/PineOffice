@@ -95,6 +95,7 @@ test('工具事件有界，工位历史仅保留安全元数据，不重放模�
   await client.app.api.close()
   const privateText = 'forbidden-private-material'
   const app = await createApp({
+    storage: 'git',
     ...config,
     codex: true,
     start(o) {
@@ -124,7 +125,7 @@ test('工具事件有界，工位历史仅保留安全元数据，不重放模�
       }
     },
   })
-  const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+  const c = await Client.connect(app)
   let key: string, w: string, current: Awaited<ReturnType<typeof frame>>
   try {
     await c.login()

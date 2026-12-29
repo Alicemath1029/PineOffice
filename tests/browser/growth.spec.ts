@@ -13,7 +13,7 @@ test('工作室年鉴 · 导出晨报、荣誉与已验收作品证据', async (
     codex: false,
   }
   try {
-    const warmup = await createApp(config)
+    const warmup = await createApp({ ...config, storage: 'git' })
     const c = new Client(warmup, await warmup.api.listen({ host: '127.0.0.1', port: 0 }))
     let title = ''
     try {
@@ -36,7 +36,7 @@ test('工作室年鉴 · 导出晨报、荣誉与已验收作品证据', async (
     } finally {
       await warmup.api.close()
     }
-    const { api, ticket } = await createApp(config)
+    const { api, ticket } = await createApp({ ...config, storage: 'git' })
     try {
       const origin = await api.listen({ host: '127.0.0.1', port: 0 })
       const errors: string[] = []

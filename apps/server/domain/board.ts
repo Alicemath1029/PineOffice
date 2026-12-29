@@ -1,3 +1,4 @@
+import { managed } from './goal-budget.js'
 import type { z } from 'zod'
 import { activeSql, ensure } from '../store/index.js'
 import type { Offices } from './offices.js'
@@ -44,6 +45,7 @@ export class TaskBoard {
     const s = this.s
     ensure(s.office(w).status !== 'archived', '请先恢复办公室。')
     const t = s.task(w, id)
+    ensure(!managed(s, id), '目标正在执行，请先停止目标或等待复核。')
     if (version !== undefined) ensure(t.version === version, '工单已更新，请重新打开后再操作。')
     ensure(
       t.status !== 'active' &&

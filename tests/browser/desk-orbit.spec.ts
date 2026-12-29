@@ -21,6 +21,32 @@ async function enter(page: Page) {
 
 test.use({ contextOptions: { reducedMotion: 'reduce' } })
 
+test('三维场景加载完成前不接受旋转和缩放，首次点击生效', async ({ page, studio }) => {
+  let resume!: () => void
+  const loading = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await page.route(/\/assets\/OfficeScene-[^/]+\.js$/, async (route) => {
+    await loading
+    await route.continue()
+  })
+  const opening = studio.open(page)
+  const right = button(page, '向右旋转')
+  const zoom = button(page, '放大场景')
+  try {
+    await expect(page.getByText('正在布置工位…')).toBeVisible()
+    await expect(right).toBeHidden()
+    await expect(zoom).toBeHidden()
+  } finally {
+    resume()
+    await opening
+  }
+  await right.click()
+  await expect(button(page, '恢复正面视角')).toHaveAttribute('data-changed', 'true')
+  await zoom.click()
+  await expect(button(page, '还原视角')).toHaveText('120%')
+})
+
 test('工位可环绕一圈、俯仰和复位，拖动不误触，返回后保留总览角度和缩放', async ({ page, studio }) => {
   await studio.open(page)
   await button(page, '向右旋转').click()

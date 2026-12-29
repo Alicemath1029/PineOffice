@@ -13,7 +13,7 @@ import { readdir, lstat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { fixedFile, validateName } from '../checkout/io.js'
-import { inspectFiles, managed } from '../checkout/git.js'
+import { inspectFiles } from '../checkout/inspect-files.js'
 
 export class CliError extends Error {}
 const fileLimit = 48 * 1024
@@ -48,14 +48,17 @@ export type Context = {
   files: Map<string, string>
   write: boolean
   omitted: number
+  assertOwned?: (path: string) => Promise<void>
 }
 export async function contextFor(
   cwd: string,
   prompt: string,
   write: boolean,
   alive: () => void,
+  assertOwned?: (path: string) => Promise<void>,
 ): Promise<Context> {
-  const copy = await managed(cwd)
+  if (assertOwned) await assertOwned(cwd)
+  const copy = assertOwned ? { cwd } : await (await import('../checkout/git.js')).managed(cwd)
   await inspectFiles(copy.cwd)
   const paths: string[] = []
   let omitted = 0
@@ -117,7 +120,7 @@ export async function contextFor(
     '如上下文不足，请在 summary 中说明，files 留空。输入如下。',
     request.replaceAll('@', '\\u0040'),
   ].join('\n')
-  return { cwd: copy.cwd, prompt: task, files, write, omitted }
+  return { cwd: copy.cwd, prompt: task, files, write, omitted, assertOwned }
 }
 
 export function parseProposal(value: unknown, ctx: Context) {
@@ -190,7 +193,8 @@ function checkPaths(ctx: Context, plan: Proposal) {
   }
 }
 export async function writeApproved(ctx: Context, plan: Proposal, alive: () => void) {
-  await managed(ctx.cwd)
+  if (ctx.assertOwned) await ctx.assertOwned(ctx.cwd)
+  else await (await import('../checkout/git.js')).managed(ctx.cwd)
   await inspectFiles(ctx.cwd)
   alive()
   checkPaths(ctx, plan)

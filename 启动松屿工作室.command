@@ -2,13 +2,9 @@
 set -eu
 umask 077
 cd -- "${0:A:h}"
-export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 if ! command -v node >/dev/null || ! node -e "const [a,b]=process.versions.node.split('.').map(Number); process.exit(a>24||(a===24&&b>=14)?0:1)"; then
   print '请安装 Node.js 26 后重新打开松屿工作室。'
-  exit 1
-fi
-if ! /usr/bin/git --version >/dev/null; then
-  print '请先安装 macOS 命令行开发工具，以便创建独立 Git 副本。'
   exit 1
 fi
 if [[ ! -f dist/apps/server/main.js || ! -f dist/web/index.html || ! -f node_modules/playwright/cli.js ]]; then

@@ -73,7 +73,12 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
         />
         允许修改独立副本
       </label>
-      <p className="sub">选择本机 Git 仓库根目录。授权在本次启动期间有效，重新授权时也使用上方选项。</p>
+      <p className="sub">
+        {lobby.storage === 'layerfs'
+          ? '首次导入会复制普通目录，不读取忽略规则。请先移除隐私文件，后续重新授权不会同步外部改动。'
+          : '选择本机 Git 仓库根目录。'}
+        授权在本次启动期间有效，重新授权时也使用上方选项。
+      </p>
       <button disabled={busy} className="secondary" type="button" onClick={() => pick()}>
         <PlusIcon />
         选择本机仓库
@@ -432,8 +437,8 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
 export function AttachHint() {
   return (
     <p className="hint">
-      可以先创建空办公室。登记本机 Git 仓库时，用 <code>pnpm start --repo &quot;目录&quot;</code>{' '}
-      只读启动。用 <code>--write</code> 允许修改独立副本。每次启动都需明确授权。
+      可以先创建空办公室。登记外部项目时，用 <code>pnpm start --repo &quot;目录&quot;</code> 只读启动。用{' '}
+      <code>--write</code> 允许修改独立副本。每次启动都需明确授权。
     </p>
   )
 }

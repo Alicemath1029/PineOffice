@@ -1,6 +1,8 @@
 import { lazy, Suspense, type ComponentType } from 'react'
 import {
   DatabaseIcon,
+  FlaskIcon,
+  TargetIcon,
   ShieldCheckIcon,
   KeyIcon,
   TrophyIcon,
@@ -28,6 +30,7 @@ type FeatureProps = {
   create: () => void
   initialId?: string
   initialTaskId?: string
+  halted?: boolean
 }
 type Module = {
   name: string
@@ -36,6 +39,18 @@ type Module = {
   view: ComponentType<FeatureProps>
 }
 const modules = {
+  learning: {
+    name: '策略改进',
+    description: '评估验收顺序、限次试用与撤回',
+    icon: FlaskIcon,
+    view: lazy(() => import('./learning.js').then((m) => ({ default: m.Learning }))),
+  },
+  goals: {
+    name: '研发目标',
+    description: '规划依赖、授权执行与复核交付',
+    icon: TargetIcon,
+    view: lazy(() => import('./goals.js').then((m) => ({ default: m.Goals }))),
+  },
   staff: {
     name: '员工档案',
     description: '招聘、换岗与执行权限',
@@ -102,6 +117,12 @@ const modules = {
     icon: DatabaseIcon,
     view: lazy(() => import('./maintenance.js').then((m) => ({ default: m.Maintenance }))),
   },
+  versions: {
+    name: '版本中心',
+    description: '新建项目、下载源码与发布',
+    icon: GitBranchIcon,
+    view: lazy(() => import('./versions.js').then((m) => ({ default: m.Versions }))),
+  },
   git: {
     name: 'Git 管理',
     description: '分支、提交与合并请求',
@@ -137,6 +158,11 @@ export function Center({
     experience: modules.experience.description,
   }
   const allowed = (id: Panel | 'manage') =>
+    (id !== 'learning' || props.lobby.learningEnabled === true) &&
+    (id !== 'goals' ||
+      (props.lobby.storage === 'layerfs' && !props.lobby.remote && !props.lobby.readOnly)) &&
+    (id !== 'git' || props.lobby.storage !== 'layerfs') &&
+    (id !== 'versions' || props.lobby.storage === 'layerfs') &&
     !(props.lobby.remote && id === 'maintenance') &&
     (!props.lobby.account || Object.hasOwn(accountLinks, id))
   if (panel !== 'center' && allowed(panel)) {
@@ -158,11 +184,14 @@ export function Center({
     ['manage', { name: '仓库管理', icon: FolderOpenIcon, description: '导入、授权与主目录设置' }],
   ]
   const order = [
+    'goals',
     'board',
     'collab',
     'meeting',
     'schedule',
     'preview',
+    'versions',
+    'learning',
     'git',
     'growth',
     'experience',

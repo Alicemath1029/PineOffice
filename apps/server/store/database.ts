@@ -10,6 +10,7 @@ import {
   rmSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { checkInstance, managedSchema, preflightManaged } from './managed.js'
 import { migrations } from './migrations.js'
 import { bindLegacyReports } from './reports-v1.js'
 
@@ -57,7 +58,8 @@ function openPrivate(path: string, readOnly = false) {
   }
 }
 
-export function lockInstance(data: string) {
+export function lockInstance(data: string, managed = false) {
+  if (managed) preflightManaged(data)
   const lock = openPrivate(join(data, 'instance.sqlite'))
   // Avoid blocking the event loop while another local instance owns the lock.
   try {
@@ -66,7 +68,13 @@ export function lockInstance(data: string) {
     lock.close()
     throw new Error('这间工作室已有服务在运行。请使用原窗口，或选择其他数据目录。')
   }
-  return lock
+  try {
+    checkInstance(data, managed)
+    return lock
+  } catch (error) {
+    lock.close()
+    throw error
+  }
 }
 
 // The version number alone is not a sufficient identifier. Recreate the
@@ -102,7 +110,7 @@ function currentVersion(db: DatabaseSync) {
   return v
 }
 
-function validate(db: DatabaseSync, version: number) {
+export function validate(db: DatabaseSync, version: number) {
   if (currentVersion(db) !== version) throw new Error(invalid)
   const actual = schema(db)
   const known = reference(version)
@@ -151,17 +159,17 @@ function backup(db: DatabaseSync, data: string, version: number) {
   }
 }
 
-function upgrade(db: DatabaseSync, data: string, version: number) {
+function upgrade(db: DatabaseSync, data: string, version: number, target: number) {
   if (version > 0) backup(db, data, version)
   db.exec('BEGIN IMMEDIATE')
   try {
     if (currentVersion(db) !== version) throw new Error(invalid)
-    for (let index = version; index < migrations.length; index++) {
+    for (let index = version; index < target; index++) {
       db.exec(migrations[index])
       if (index === 1 && version === 1) bindLegacyReports(db, data)
       db.exec('PRAGMA user_version=' + (index + 1))
     }
-    validate(db, migrations.length)
+    validate(db, target)
     db.exec('COMMIT')
   } catch (error) {
     if (db.isTransaction) db.exec('ROLLBACK')
@@ -169,20 +177,38 @@ function upgrade(db: DatabaseSync, data: string, version: number) {
   }
 }
 
-export function openStudio(data: string) {
+export function openStudio(data: string, managed = false) {
   const path = join(data, 'studio.sqlite')
   const original = safeFiles(path)
   let db = openPrivate(path)
   try {
     const version = currentVersion(db)
+    // Rehearsal instances share the controller's pinned schema. Only a new
+    // managed database may be initialized, never migrate a previous instance.
+    const target = managed ? managedSchema : migrations.length
+    if (managed && (target > migrations.length || (original && version !== target)))
+      throw new Error('受管模式拒绝自动迁移或降级，仅接受数据库 v' + target + '。')
     // Empty initial database files are recoverable after an interrupted first
     // installation. A nonempty unversioned legacy file is never initialized.
     if (!version && original?.size) throw new Error(unknown)
     validate(db, version)
+    if (
+      managed &&
+      original &&
+      !db
+        .prepare(
+          `SELECT 1 FROM workspace_storage
+       WHERE kind='layerfs' AND EXISTS(SELECT 1 FROM workspaces)
+       AND EXISTS(SELECT 1 FROM workspace_roots WHERE sample=1)
+       AND EXISTS(SELECT 1 FROM version_projects)`,
+        )
+        .get()
+    )
+      throw new Error('受管测试数据库未完成初始化。')
     db.exec('PRAGMA synchronous=FULL')
-    if (version < migrations.length) {
+    if (version < target) {
       try {
-        upgrade(db, data, version)
+        upgrade(db, data, version, target)
       } catch (error) {
         // SQLite rolls back the entire batch, including all PRAGMA user_version
         // writes. Re-open the original file by name and revalidate before reads.
@@ -194,7 +220,7 @@ export function openStudio(data: string) {
       }
     }
     db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-    return { db, version: migrations.length, readOnly: false }
+    return { db, version: target, readOnly: false }
   } catch (error) {
     if (db.isOpen) db.close()
     throw error

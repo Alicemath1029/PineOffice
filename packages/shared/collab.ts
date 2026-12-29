@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { command, identifier, newTask, type Task } from './index.js'
+import { versionId, command, identifier, newTask, type Task } from './index.js'
 import { skillLabel, type StaffProfile } from './staff.js'
 
 export type Reason = (
@@ -58,7 +58,7 @@ export const approvePart = z.strictObject({
   employeeId: identifier,
   rootId: identifier,
   profileVersion: version,
-  expectedBase: z.string().regex(/^[0-9a-f]{40,64}$/),
+  expectedBase: versionId,
   projectVersion: z.int().positive().optional(),
   sampleFix: z.boolean().optional(),
   confirmModel: z.boolean(),

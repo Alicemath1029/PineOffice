@@ -13,9 +13,12 @@ coverage/
 *.db-*
 *.sqlite*
 .pine-office/
+.pine-office-v3/
 .env
 .env.*
 playwright-report/
 test-results/
 *.tsbuildinfo
 .vite/
+
+/.tools/layerfs-*/

@@ -17,7 +17,9 @@ async function main() {
     options: {
       port: { type: 'string', default: '4173' },
       data: { type: 'string' },
+      storage: { type: 'string', default: process.env.PINE_STORAGE ?? 'layerfs' },
       open: { type: 'boolean' },
+      'import-git': { type: 'string', multiple: true },
       repo: { type: 'string', multiple: true },
       write: { type: 'string', multiple: true },
       offline: { type: 'boolean' },
@@ -26,18 +28,32 @@ async function main() {
   })
   if (values.help) {
     console.log(
-      'pnpm start [--open] [--offline] [--repo <只读 Git 目录>] [--write <允许写副本的 Git 目录>] [--data <数据目录>] [--port 4173]',
+      'pnpm start [--open] [--offline] [--storage layerfs|git] [--repo <只读目录>] [--write <可写副本目录>] [--import-git <导入 HEAD 到 LayerFS>] [--data <数据目录>] [--port 4173]',
     )
     return
   }
+  const storage = values.storage
+  ensure(storage === 'git' || storage === 'layerfs', '工作空间模式仅支持 layerfs 或 git。')
   const port = Number(values.port)
   ensure(Number.isInteger(port) && port >= 0 && port < 65536, '端口号无效。')
-  const data = resolve(values.data ?? join(homedir(), '.pine-office'))
+  const data = resolve(
+    values.data ?? join(homedir(), storage === 'git' ? '.pine-office' : '.pine-office-v3'),
+  )
   const web = [new URL('../../web/', import.meta.url), new URL('../../dist/web/', import.meta.url)]
     .map((path) => fileURLToPath(path))
     .find((p) => existsSync(join(p, 'index.html')))
   ensure(web, '未找到界面，请执行 pnpm run build。')
+  const imports = values['import-git'] ?? []
+  ensure(!imports.length || storage === 'layerfs', '--import-git 仅用于导入到 LayerFS。')
   const grants = [
+    ...imports.map((path) => ({
+      path,
+      write: true,
+      async source(root: string, dest: string) {
+        const { checkout } = await import('./checkout/git.js')
+        await checkout(root, dest)
+      },
+    })),
     ...(values.repo ?? []).map((path) => ({ path, write: false })),
     ...(values.write ?? []).map((path) => ({ path, write: true })),
   ]
@@ -49,11 +65,12 @@ async function main() {
   const { api, ticket, offices } = await createApp({
     data,
     publicOrigin,
+    storage,
     grants,
     codex,
     providers: values.offline ? [] : (['claude', 'gemini'] as const).filter(providerAvailable),
     web,
-    picker: process.platform === 'darwin' ? pickOnMac : undefined,
+    picker: process.platform === 'darwin' ? (write) => pickOnMac(write, storage) : undefined,
   })
   if (process.env.PINE_DESKTOP === '1')
     offices.store.listeners.add((e) => {

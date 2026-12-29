@@ -1,3 +1,5 @@
+import { IntegrationChooser } from './integrations.js'
+import type { Approval } from '../../../packages/shared/integrations.js'
 import { Dictate } from './voice.js'
 import {
   projectRequirements,
@@ -133,6 +135,27 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
   const [mode, setMode] = useState<Method>(
     source?.mode === 'write' ? 'write' : practice && chosen?.sample ? 'sample' : 'read',
   )
+  const [parents, pickParents] = useState<string[]>([])
+  const eligible =
+    lobby.storage === 'layerfs' && !source && mode !== 'sample'
+      ? s.revisions.filter(
+          (r) =>
+            r.checkpointId &&
+            s.runs.some(
+              (run) => run.id === r.sourceRunId && run.rootId === rootId && run.status === 'completed',
+            ),
+        )
+      : []
+  const selected = eligible.filter((r) => parents.includes(r.id))
+  const [rebase, switchBase] = useState(false)
+  const [approval, approve] = useState<Approval>()
+  const compareInputs = selected[0]?.baseCommit
+  const needsReview = parents.length > 1 || rebase
+  const comparison = rebase
+    ? target?.base
+    : (selected[0]?.baseCommit ??
+      (lobby.storage === 'layerfs' ? prev?.baseCommit : undefined) ??
+      target?.base)
   const [instruction, setInstruction] = useState('')
   const [fix, setFix] = useState(true)
   const [refs, selectRefs] = useState<Reference[]>([])
@@ -168,14 +191,30 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
     setConfirmed(false)
     remember(false)
     restore(false)
-  }, [person, profile?.version, mode, rootId])
+  }, [person, profile?.version, mode, rootId, parents])
+  useEffect(() => {
+    pickParents([])
+  }, [mode, rootId])
+  useEffect(() => {
+    switchBase(false)
+    approve(undefined)
+  }, [parents, target?.base])
+  useEffect(() => {
+    setConfirmed(false)
+  }, [approval, rebase])
   const refsValid = refs.every((r) => s.notes.some((n) => n.id === r.id && n.version === r.version))
   const ready =
     (mode === 'sample' || refsValid) &&
     !!root?.available &&
     target?.id === rootId &&
     !!target?.base &&
-    (!prev || prev.baseCommit === target.base) &&
+    (!resume || !parents.length) &&
+    parents.length <= 4 &&
+    selected.length === parents.length &&
+    selected.every((r) => r.baseCommit === compareInputs) &&
+    (!needsReview || (!!approval && approval.rebase === rebase)) &&
+    (mode === 'write' || parents.length < 2) &&
+    (!prev || prev.baseCommit === comparison) &&
     (mode === 'sample' ||
       (canModel && confirmed && (!writing || profile?.tools.includes('write') !== false))) &&
     (!writing || root.accessMode === 'write')
@@ -190,7 +229,9 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
             expectedVersion: t.version,
             employeeId: person,
             rootId,
-            expectedBase: target!.base,
+            expectedBase: comparison,
+            integration: needsReview ? approval : undefined,
+            inputRevisionIds: parents.length ? parents : undefined,
             projectVersion: writing ? target!.project?.version : undefined,
             mode,
             ...(mode === 'sample'
@@ -225,6 +266,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
               value={rootId}
               disabled={!!source}
               onChange={(e) => {
+                pickParents([])
                 setRoot(e.target.value)
                 setMode('read')
               }}
@@ -242,14 +284,81 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
               {target?.base
                 ? '基线 ' +
                   target.base.slice(0, 10) +
-                  (target.dirty ? ' · 不包含未提交的改动' : ' · 干净的提交')
+                  (lobby.storage === 'layerfs'
+                    ? ' · 独立版本'
+                    : target.dirty
+                      ? ' · 不包含未提交的改动'
+                      : ' · 干净的提交')
                 : '正在检查仓库…'}
             </div>
           ) : (
             <AttachHint />
           )}
           {target?.message && <Warning text={target.message} />}
-          {prev && target?.base && target.base !== prev.baseCommit && (
+          {!!eligible.length && !root?.sample && (
+            <label>
+              输入检查点 · 留空从主版本开始{mode === 'write' ? '，同基线可选最多四份' : ''}
+              <select
+                multiple
+                size={Math.min(5, eligible.length + 1)}
+                value={parents}
+                onChange={(e) => pickParents(Array.from(e.target.selectedOptions, (o) => o.value))}
+              >
+                {eligible.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {s.tasks.find((item) => item.id === r.taskId)?.title} · {r.checkpointId!.slice(0, 12)}
+                  </option>
+                ))}
+              </select>
+              {!!parents.length && (
+                <button className="link" type="button" onClick={() => pickParents([])}>
+                  清空选择
+                </button>
+              )}
+            </label>
+          )}
+          {parents.length > 4 ||
+          parents.length !== selected.length ||
+          selected.some((r) => r.baseCommit !== compareInputs) ||
+          (mode !== 'write' && parents.length > 1) ? (
+            <Warning text="只读可选一份检查点，写入最多可选四份同基线检查点。" />
+          ) : null}
+          {mode === 'write' &&
+            !!compareInputs &&
+            !!target?.base &&
+            selected.length === parents.length &&
+            parents.length <= 4 &&
+            selected.every((r) => r.baseCommit === compareInputs) && (
+              <>
+                {compareInputs !== target.base && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={rebase}
+                      onChange={(e) => {
+                        approve(undefined)
+                        switchBase(e.target.checked)
+                      }}
+                    />
+                    重新集成到当前主版本 {target.base.slice(0, 12)}
+                  </label>
+                )}
+                {needsReview && (
+                  <IntegrationChooser
+                    key={JSON.stringify([rootId, parents, rebase, target.base])}
+                    rootId={rootId}
+                    parents={parents}
+                    rebase={rebase}
+                    target={comparison!}
+                    change={approve}
+                  />
+                )}
+              </>
+            )}
+          {lobby.storage === 'layerfs' && target?.base && comparison !== target.base && (
+            <Warning text="你选择了历史基线，可独立验证和下载。需要重新集成到当前主版本后才能发布。" />
+          )}
+          {lobby.storage !== 'layerfs' && prev && target?.base && target.base !== prev.baseCommit && (
             <Warning text="基线已更新。请根据新提交另建工单。" />
           )}
           <fieldset>
@@ -341,7 +450,8 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                     附带只读 MCP 数据　{profile.mcp.map((x) => mcpLabel[x]).join('、')}
                   </span>
                 )}
-                {provider === 'codex' &&
+                {!parents.length &&
+                  provider === 'codex' &&
                   s.runs.some(
                     (r) =>
                       r.taskId === t.id &&
@@ -409,16 +519,23 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                 <>
                   <p className="hint">
                     {writing
-                      ? '仅允许修改所选仓库的独立副本。验收后可导出补丁。' +
+                      ? (lobby.storage === 'layerfs'
+                          ? '本次仅写入独立分支。验收后可下载源码或单独确认发布。'
+                          : '仅允许修改所选仓库的独立副本。验收后可导出补丁。') +
                         (root?.sample
                           ? '包含两种宽度的浏览器检查。'
                           : target?.project
                             ? '会先验证原始基线，再对重建副本执行以下检查。' +
                               projectRequirements(target.project).map(projectCaseLabel).join('、') +
                               '。' +
+                              (target.project.build || target.project.test
+                                ? 'npm 运行项目自带的脚本，验收时请复核脚本和测试范围。'
+                                : '') +
                               (target.project.renderScripts ? '浏览器会运行本地页面脚本。' : '') +
                               (target.project.npmLockDigest ? '容器会使用锁定的 npm 缓存依赖。' : '')
-                            : '仅自动验证补丁重建，功能需人工检查。')
+                            : lobby.storage === 'layerfs'
+                              ? '只核对版本完整性，功能需人工检查。'
+                              : '仅自动验证补丁重建，功能需人工检查。')
                       : '只读分析选定提交的副本，不交付代码。'}{' '}
                     请求会将任务和相关代码发送给模型。限已信任的项目，工具仍可能读取本机其他文件。
                   </p>

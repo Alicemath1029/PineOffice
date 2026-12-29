@@ -96,7 +96,7 @@ test('SSE 隔离两个空间，重连优先 Last-Event-ID，游标越界或落�
 })
 
 test('真实回环连接接收并重放 1,000 条已提交事件，核对顺序、重复、延迟与截断', async (t) => {
-  const { client: c } = await setup(t)
+  const { client: c } = await setup(t, [], true)
   await c.login()
   const w = (await c.lobby()).workspaces[0].id
   const initial = await c.snapshot(w)

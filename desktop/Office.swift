@@ -182,10 +182,11 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let env = ProcessInfo.processInfo.environment
         if testing && (env["PINE_OFFLINE"] != "1" || env["PINE_DATA"]?.hasPrefix("/") != true) { exit(1) }
-        let directory = env["PINE_DATA"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home+"/.pine-office"
+        let storage = testing ? "git" : (env["PINE_STORAGE"] ?? "layerfs")
+        let directory = env["PINE_DATA"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home+(storage == "git" ? "/.pine-office" : "/.pine-office-v3")
         child.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/node")
         child.currentDirectoryURL = root
-        child.arguments = ["supervisor.mjs","--port","0","--data",directory]
+        child.arguments = ["supervisor.mjs","--port","0","--data",directory,"--storage",storage]
         if env["PINE_OFFLINE"] == "1" { child.arguments?.append("--offline") }
         let keys = ["TMPDIR","LANG","LC_ALL","CODEX_HOME","PINE_CODEX_HOME","GEMINI_API_KEY","ANTHROPIC_API_KEY"]
         var clean = env.filter { keys.contains($0.key) }
@@ -197,6 +198,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                      Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS").path]
         clean["PATH"] = tools.filter { !$0.contains(":") }.joined(separator:":")
         clean["PLAYWRIGHT_BROWSERS_PATH"] = resources.appendingPathComponent("browsers").path
+        clean["PINE_LAYERFS_BIN"] = env["PINE_LAYERFS_BIN"]
         child.environment = clean
         child.standardInput = input
         child.standardOutput = stream
@@ -257,7 +259,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         status.stringValue = "本地服务已停止"
         let alert = NSAlert()
         alert.messageText = "工作室暂时无法连接"
-        alert.informativeText = "请确认已安装 Git，没有其他实例占用数据目录，并检查磁盘空间与目录权限。"
+        alert.informativeText = "请确认已安装 LayerFS 2.0.1（旧版模式需要 Git），没有其他实例占用数据目录，并检查磁盘空间与目录权限。"
         alert.addButton(withTitle:"重新启动")
         alert.addButton(withTitle:"退出")
         if alert.runModal() == .alertFirstButtonReturn { startServer() } else { NSApp.terminate(nil) }

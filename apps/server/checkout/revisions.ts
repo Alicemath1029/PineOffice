@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { rm } from 'node:fs/promises'
-import { outside, fixedFile, freshFile, git, lines, patchLimit, privateDir, validateName } from './io.js'
+import { git, lines, privateDir } from './git-cli.js'
+import { outside, fixedFile, freshFile, patchLimit, validateName } from './io.js'
 import { type Copy, inspectFiles, inspectTree, managed, rebuild } from './git.js'
 
 export async function baselineDigest(cwd: string, base: string): Promise<string> {

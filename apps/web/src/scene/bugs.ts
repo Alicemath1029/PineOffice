@@ -13,7 +13,7 @@ export interface SceneDefect {
 // excludes attempt, employee and revision so retries update the same insect.
 function defectKey(workspace: string, task: string, test: string) {
   const viewport = test === 'mobile' ? '390x844' : test === 'desktop' ? '1440x900' : 'local'
-  const suite = test === 'rebuild' ? 'patch' : 'storefront'
+  const suite = test === 'snapshot' ? 'snapshot' : test === 'rebuild' ? 'patch' : 'storefront'
   return JSON.stringify([workspace, task, suite, test, viewport])
 }
 

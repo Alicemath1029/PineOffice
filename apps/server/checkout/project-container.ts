@@ -119,7 +119,7 @@ for(const [file,base64] of input.files){
 function npm(args){
  const p=spawnSync('/usr/local/bin/npm',args,{stdio:'ignore',timeout:input.timeout,killSignal:'SIGKILL',
    env:{HOME:'/tmp',PATH:process.env.PATH,CI:'1',NODE_ENV:'test',npm_config_cache:'/tmp/.npm',npm_config_offline:'true',npm_config_ignore_scripts:'true',npm_config_audit:'false',npm_config_fund:'false',npm_config_update_notifier:'false'}})
- return p.status===0?'passed':p.signal||p.error?'error':'failed'
+ return p.status===0?'passed':p.error?.code==='ETIMEDOUT'?'timeout':p.signal||p.error?'error':'failed'
 }
 // Offline lockfile installs support vendored file: dependencies without running install hooks.
 if(input.cache){
@@ -129,13 +129,15 @@ if(input.cache){
    fs.mkdirSync(folder,{recursive:true})
    fs.writeFileSync(path.join(folder,digest.slice(4)),Buffer.from(base64,'base64'),{flag:'wx'})
  }
- if(npm(['ci','--ignore-scripts','--offline'])!=='passed')results.dependencies='failed'
+ const install=npm(['ci','--ignore-scripts','--offline'])
+ if(install!=='passed')results.dependencies=install
  fs.rmSync('/tmp/.npm',{recursive:true,force:true})
 }else if((input.build||input.test)&&fs.existsSync('package-lock.json')){
  const lock=JSON.parse(fs.readFileSync('package-lock.json','utf8'))
  const entries=Object.values(lock.packages||{}).filter(item=>item.resolved)
  if(entries.length && entries.every(item=>item.resolved.startsWith('file:')||item.link)){
-   if(npm(['ci','--ignore-scripts','--offline'])!=='passed')results.dependencies='failed'
+   const install=npm(['ci','--ignore-scripts','--offline'])
+ if(install!=='passed')results.dependencies=install
  }
 }
 if(!results.dependencies && input.build)results.build=npm(['run','build'])
@@ -175,6 +177,7 @@ async function socket() {
   throw new Error()
 }
 
+class ContainerTimeout extends Error {}
 async function docker(
   input: string,
   settings: IsolationPolicy,
@@ -236,15 +239,22 @@ async function docker(
         { env, cwd: home, stdio: ['pipe', 'pipe', 'ignore'] },
       )
       let bytes = 0,
-        timedOut = false
+        stopped = false,
+        expired = false
       const parts: Buffer[] = []
       function stop() {
-        if (timedOut) return
-        timedOut = true
+        if (stopped) return
+        stopped = true
         child.kill('SIGKILL')
         execFile(command, ['rm', '-f', name], { env, cwd: home, timeout: 6000 }, () => {})
       }
-      const timer = setTimeout(stop, (policy.timeoutSec + 7) * 1000)
+      const timer = setTimeout(
+        () => {
+          expired = true
+          stop()
+        },
+        (policy.timeoutSec + 7) * 1000,
+      )
       signal?.addEventListener('abort', stop, { once: true })
       child.stdout.on('data', (chunk: Buffer) => {
         bytes += chunk.length
@@ -260,7 +270,8 @@ async function docker(
       child.on('close', (code) => {
         signal?.removeEventListener('abort', stop)
         clearTimeout(timer)
-        if (timedOut || code !== 0) reject(new Error())
+        if (expired || code === 124) reject(new ContainerTimeout())
+        else if (stopped || code !== 0) reject(new Error())
         else resolve(Buffer.concat(parts).toString('utf8'))
       })
       child.stdin.end(input)
@@ -275,10 +286,11 @@ export async function buildInContainer(
   c: ProjectConfig,
   policy: IsolationPolicy = defaultIsolation(),
   npmCacheRoot?: string,
+  signal?: AbortSignal,
 ): Promise<{ results: Result[]; assets: Assets; assetError?: string }> {
   const names = (['build', 'test'] as const).filter((key) => c[key])
-  const fail = (message: string) => ({
-    results: names.map((name) => ({ name, status: 'error' as const, message })),
+  const fail = (message: string, cause: Result['cause'] = 'environment') => ({
+    results: names.map((name) => ({ name, status: 'error' as const, message, cause })),
     assets: new Map(),
     assetError: message,
   })
@@ -315,11 +327,16 @@ export async function buildInContainer(
           extensions: [...mime.keys()].filter((ext) => allowedAsset(ext, c.renderScripts)),
         }),
         policy,
+        'project',
+        signal,
       ),
     )
+    if (result.results?.dependencies === 'timeout') return fail('离线依赖安装超时。', 'timeout')
     if (result.results?.dependencies) return fail('离线依赖安装失败，请检查锁文件和仓库内的依赖。')
     const assets = assetsFrom(result.assets, c.renderScripts)
     const results = names.map((name): Result => {
+      if (result.results[name] === 'timeout')
+        return { name, status: 'error', cause: 'timeout', message: '容器内项目命令超时。' }
       const status = result.results[name]
       if (!['passed', 'failed', 'error'].includes(status)) throw new Error()
       const cmd = name === 'build' ? 'npm run build' : 'npm test'
@@ -332,7 +349,7 @@ export async function buildInContainer(
             ? ' · 隔离容器执行通过' + (cache ? '，离线安装已验证的 ' + cache.length + ' 个包' : '')
             : status === 'failed'
               ? ' · 执行失败，请检查脚本、离线依赖和输出目录。'
-              : ' · 执行超时或运行环境异常。'),
+              : ' · 运行环境异常。'),
       }
     })
     return {
@@ -343,8 +360,12 @@ export async function buildInContainer(
           ? '无法读取页面目录或构建资源，请检查目录和文件大小。'
           : undefined,
     }
-  } catch {
-    return fail('隔离容器不可用或超时。请启动本机 Docker 并准备指定 Node 镜像。未在主机运行项目命令。')
+  } catch (error) {
+    if (error instanceof ContainerTimeout) return fail('隔离容器执行超时，验收已中止。', 'timeout')
+    return fail(
+      '隔离容器不可用或未返回有效结果。请检查本机 Docker 和指定 Node 镜像。未在主机运行项目命令。',
+      'unavailable',
+    )
   }
 }
 

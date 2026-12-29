@@ -1,3 +1,4 @@
+import { isStopped, requireRunning } from './emergency.js'
 import { getIsolation } from './isolation.js'
 import { scheduleSchema, type TimerRow, type Schedule } from '../../../packages/shared/schedule.js'
 import { projectConfig } from '../checkout/project.js'
@@ -37,6 +38,7 @@ export class Timekeeper {
   }
   private check(w: string, job: Schedule) {
     const { s, offices } = this.queue
+    requireRunning(s)
     ensure(s.office(w).status === 'active', '请先恢复办公室派单。')
     const root = offices.root(w, job.rootId, job.mode !== 'read')
     const staff = staffFor(offices, w, job.employeeId)
@@ -95,13 +97,13 @@ export class Timekeeper {
   }
   private async due(now: number) {
     const { s, offices } = this.queue
-    if (s.readOnly || this.stopped) return
+    if (s.readOnly || this.stopped || isStopped(s)) return
     const rows = s.all<Row>(
       `SELECT d.* FROM schedules d JOIN workspaces w ON w.id=d.workspace_id WHERE d.state='active' AND d.next_at<=? AND w.status='active' AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=d.last_task AND t.status='active') ORDER BY d.next_at LIMIT 12`,
       now,
     )
     for (const row of rows) {
-      if (this.stopped) return
+      if (this.stopped || isStopped(s)) return
       const w = row.workspaceId
       try {
         const job = scheduleSchema.parse(JSON.parse(row.job))
@@ -109,7 +111,7 @@ export class Timekeeper {
         if (row.lastTask && s.one("SELECT 1 FROM tasks WHERE id=? AND status='active'", row.lastTask))
           continue
         const { info } = await offices.inspect(w, job.rootId, job.mode !== 'read')
-        if (this.stopped) return
+        if (this.stopped || isStopped(s)) return
         s.transaction(() => {
           ensure(
             s.one(
@@ -157,7 +159,7 @@ export class Timekeeper {
         })
         this.queue.kick()
       } catch (e) {
-        if (this.stopped) return
+        if (this.stopped || isStopped(s)) return
         s.transaction(() => {
           if (s.office(w).status !== 'active') return
           const reason = e instanceof Problem ? e.message : '无法读取仓库或准备派单，请检查项目。'

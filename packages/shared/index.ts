@@ -1,7 +1,9 @@
+import { approval, inputRevisions } from './integrations.js'
 import type { Note } from './memory.js'
 export * from './memory.js'
 import { z } from 'zod'
 
+export const versionId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{66})$/)
 export const identifier = z.string().regex(/^[a-zA-Z0-9_-]{1,90}$/)
 const text = (max: number) =>
   z
@@ -43,6 +45,8 @@ export const newTask = z.strictObject({
   employeeId: identifier,
 })
 export const dispatch = z.strictObject({
+  inputRevisionIds: inputRevisions.optional(),
+  integration: approval.optional(),
   ...guarded,
   employeeId: identifier,
   mode: method,
@@ -56,7 +60,7 @@ export const dispatch = z.strictObject({
   resume: z.boolean().optional(),
   recall: z.boolean().optional(),
   projectVersion: z.int().positive().optional(),
-  expectedBase: z.string().regex(/^[0-9a-f]{40,64}$/),
+  expectedBase: versionId,
   instruction: text(6000).optional(),
   confirmWrite: z.boolean().default(false),
   confirmModel: z.boolean().default(false),
@@ -107,6 +111,8 @@ export interface Directory {
   isPrimary: boolean
 }
 export interface Lobby {
+  learningEnabled?: boolean
+  storage?: 'git' | 'layerfs'
   account?: import('./access.js').Access
   remote?: boolean
   readOnly?: boolean
@@ -125,6 +131,8 @@ export interface Employee {
 export type TaskStatus =
   'draft' | 'active' | 'changes_requested' | 'in_review' | 'accepted' | 'cancelled' | 'answered'
 export interface Task {
+  goalId?: string
+  goalManaged?: boolean
   id: string
   title: string
   details: string
@@ -167,6 +175,7 @@ export interface ScreenFrame {
   steps?: MonitorStep[]
 }
 export interface Run {
+  inputRevisionIds?: string[]
   provider?: import('./staff.js').StaffSettings['provider'] | null
   id: string
   taskId: string
@@ -186,6 +195,7 @@ export interface Revision {
   id: string
   taskId: string
   sourceRunId: string | null
+  checkpointId?: string
   baseCommit: string
   treeHash: string
   files: string[]
@@ -262,4 +272,5 @@ export const caseLabel: Record<string, string> = {
   mobile: '手机端 · 390 × 844',
   desktop: '桌面端 · 1440 × 900',
   rebuild: '补丁重建',
+  snapshot: '版本完整性',
 }

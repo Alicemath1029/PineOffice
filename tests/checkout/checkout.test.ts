@@ -27,7 +27,7 @@ import {
   restore,
   verify,
 } from '../../apps/server/checkout/index.js'
-import { git } from '../../apps/server/checkout/io.js'
+import { git } from '../../apps/server/checkout/git-cli.js'
 
 async function fixture(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'pine-proof-'))
@@ -196,7 +196,10 @@ test('验证可区分资源异常和页面缺陷，禁用页面自带脚本', as
   const page = join(run, 'index.html')
   await appendFile(page, '\n<script>document.querySelector("h1").remove()</script>')
   const result = await verify(run, join(artifacts, 'safe'))
-  assert.ok(result.every((x) => x.status === 'passed'))
+  assert.ok(
+    result.every((x) => x.status === 'passed'),
+    JSON.stringify(result),
+  )
   await appendFile(join(run, 'style.css'), '\nh1 {visibility:hidden;}')
   const hidden = await verify(run, join(artifacts, 'hidden'))
   assert.ok(hidden.every((x) => x.status === 'failed'))

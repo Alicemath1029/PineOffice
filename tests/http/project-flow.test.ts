@@ -13,6 +13,7 @@ test('普通仓库独立基线、补丁重建、多页手机和桌面检查、�
   const file = join(config.grants[0].path, 'index.html')
   const before = await readFile(file, 'utf8')
   const app = await createApp({
+    storage: 'git',
     ...config,
     codex: true,
     start(o) {
@@ -30,7 +31,7 @@ test('普通仓库独立基线、补丁重建、多页手机和桌面检查、�
     },
   })
   t.after(() => app.api.close())
-  const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+  const c = await Client.connect(app)
   await c.login()
   const rootId = (await c.lobby()).available[0].id
   const w = await c.create('预览集成', [rootId]),

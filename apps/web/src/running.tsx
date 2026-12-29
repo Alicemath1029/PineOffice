@@ -49,7 +49,12 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
   const employee = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === r.employeeId)!
   const actions = s.approvals.filter((a) => a.runId === r.id)
   const codex = !r.provider || r.provider === 'codex'
-  const steerable = codex && !lobby?.account && r.status === 'running' && ['read', 'write'].includes(r.mode)
+  const steerable =
+    !s.tasks.find((t) => t.id === r.taskId)?.goalManaged &&
+    codex &&
+    !lobby?.account &&
+    r.status === 'running' &&
+    ['read', 'write'].includes(r.mode)
   return (
     <div className="stack">
       <div className="row">

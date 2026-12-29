@@ -65,7 +65,16 @@ function unpack() {
 async function serve() {
   const child = spawn(
     process.execPath,
-    ['dist/apps/server/main.js', '--offline', '--port', '0', '--data', join(temporary, '工作数据')],
+    [
+      'dist/apps/server/main.js',
+      '--offline',
+      '--storage',
+      'git',
+      '--port',
+      '0',
+      '--data',
+      join(temporary, '工作数据'),
+    ],
     {
       cwd: root,
       env,

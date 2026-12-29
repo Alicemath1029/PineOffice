@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { denied, id, lobbyPath, scope, sessionPath, setup } from './client.js'
 
 test('127.0.0.1 仅接受本机请求与单次凭据。无凭据、跨源和过期凭据均被拒绝', async (t) => {
-  const { client: c, boot } = await setup(t)
+  const { client: c, boot } = await setup(t, [], true)
   assert.match(c.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   const page = await c.request('/')
   assert.match(await page.text(), /松屿工作室/)
@@ -161,6 +161,6 @@ test('本机数据目录预检在建库前拒绝重叠路径，原仓库不出�
   const dir = await mkdtemp(join(tmpdir(), 'pine-overlap-'))
   t.after(() => rm(dir, { force: true, recursive: true }))
   const data = join(dir, 'should-not-create', 'child')
-  await assert.rejects(createApp({ data, grants: [{ path: dir, write: true }] }), /以外/)
+  await assert.rejects(createApp({ storage: 'git', data, grants: [{ path: dir, write: true }] }), /以外/)
   assert.equal(existsSync(join(dir, 'should-not-create')), false)
 })

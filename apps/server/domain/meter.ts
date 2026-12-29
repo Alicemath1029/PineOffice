@@ -1,3 +1,5 @@
+import { checkGoalCall, goalUsageExceeded } from './goal-budget.js'
+import { requireRunning } from './emergency.js'
 import {
   budgetSchema,
   defaultBudget,
@@ -58,6 +60,7 @@ export function usageReport(s: Store, w: string): UsageReport {
 }
 
 export function checkBudget(s: Store, w: string, includeQueued = false) {
+  requireRunning(s)
   const { budget: b, totals: t } = usageReport(s, w)
   const queued = includeQueued
     ? s.need<{ n: number }>(
@@ -122,6 +125,7 @@ export function prepareCall(s: Store, r: DbRun, p: StaffProfile) {
     // Pin pricing and consume the reservation only when the provider is ready.
     ensure(s.job(r.workspaceId, r.id).status === 'running', '本轮已停止。')
     const b = checkBudget(s, r.workspaceId)
+    checkGoalCall(s, r)
     const changed = s.run(
       'UPDATE model_runs SET began_at=?,pricing=? WHERE run_id=? AND began_at IS NULL',
       Date.now(),
@@ -165,6 +169,7 @@ export function prepareCall(s: Store, r: DbRun, p: StaffProfile) {
       )
       const { budget: limits, totals } = usageReport(s, r.workspaceId)
       return !!(
+        goalUsageExceeded(s, r) ||
         (limits.perRunTokens && n >= limits.perRunTokens) ||
         (limits.tokens && totals.tokens >= limits.tokens) ||
         (limits.dollars && (cost === null || totals.dollars >= limits.dollars))

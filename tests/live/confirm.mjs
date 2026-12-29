@@ -9,7 +9,12 @@ import { createApp } from '../../apps/server/http/app.ts'
 
 if (!process.argv.includes('--use-account')) throw Error('需要 --use-account 确认两次真实只读请求。')
 const data = await mkdtemp(join(tmpdir(), 'pine-live-'))
-const { api, offices, ticket } = await createApp({ data, web: resolve('dist/web'), codex: true })
+const { api, offices, ticket } = await createApp({
+  storage: 'git',
+  data,
+  web: resolve('dist/web'),
+  codex: true,
+})
 const browser = await chromium.launch({ headless: true, args: ['--disable-webgl'] })
 const page = await browser.newPage()
 const w = offices.lobby().workspaces[0].id

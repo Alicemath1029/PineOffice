@@ -104,6 +104,7 @@ test('工位屏幕 · 两位员工并发处理不同工单，切换和实时更�
   const fake = sessions()
   try {
     const { api, ticket, offices } = await createApp({
+      storage: 'git',
       data,
       codex: true,
       start: fake.start,

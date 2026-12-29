@@ -23,6 +23,7 @@ export interface CodexOptions extends ApprovalHooks {
   onProposal?(raw: string): void
   onUsage?: (usage: { input: number; output: number; cached: number; costUsd?: number }) => void
   cwd: string
+  assertOwned?: (cwd: string) => Promise<void>
   prompt: string
   write: boolean
   onIdentity(threadId: string, turnId?: string): void

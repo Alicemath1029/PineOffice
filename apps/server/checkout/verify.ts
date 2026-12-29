@@ -1,3 +1,4 @@
+import { browserLaunchFailure } from './browser.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,6 +35,7 @@ export type StorefrontResult = {
   name: 'desktop' | 'mobile'
   status: 'passed' | 'failed' | 'error'
   message: string
+  cause?: 'environment' | 'timeout' | 'unavailable'
   screenshot?: string
   metrics?: {
     width: number
@@ -254,8 +256,12 @@ async function measure(
   }
 }
 
-function failure(name: StorefrontResult['name'], message: string): StorefrontResult {
-  return { name, status: 'error', message }
+function failure(
+  name: StorefrontResult['name'],
+  message: string,
+  cause: StorefrontResult['cause'] = 'environment',
+): StorefrontResult {
+  return { name, status: 'error', message, cause }
 }
 
 export type CheckProgress = (name: string, status?: StorefrontResult['status']) => void
@@ -263,6 +269,8 @@ export async function verify(
   cwd: string,
   outputDir: string,
   progress?: CheckProgress,
+  signal?: AbortSignal,
+  mobileFirst = false,
 ): Promise<StorefrontResult[]> {
   let browser: Browser | undefined, home: string | undefined
   let reason = '无法读取商品页资源或创建证据目录'
@@ -275,6 +283,7 @@ export async function verify(
     }
     home = await mkdtemp(join(tmpdir(), 'pine-browser-'))
     reason = '无法启动隔离浏览器，请运行 pnpm exec playwright install chromium 并检查系统依赖'
+    signal?.throwIfAborted()
     browser = await chromium.launch({
       headless: true,
       timeout: 12_000,
@@ -283,10 +292,17 @@ export async function verify(
       args: ['--disable-background-networking', '--disable-sync', '--no-first-run'],
     })
     const results: StorefrontResult[] = []
-    for (const spec of cases) {
+    for (const spec of mobileFirst ? [...cases].reverse() : cases) {
+      signal?.throwIfAborted()
       progress?.(spec.name)
       const stop = new AbortController()
-      const job = measure(browser, resources, output, spec, stop.signal)
+      const job = measure(
+        browser,
+        resources,
+        output,
+        spec,
+        signal ? AbortSignal.any([signal, stop.signal]) : stop.signal,
+      )
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const expired = new Promise<never>((_, reject) => {
@@ -296,16 +312,33 @@ export async function verify(
           }, 12_000)
         })
         results.push(await Promise.race([job, expired]))
-      } catch {
-        results.push(failure(spec.name, '浏览器验证异常，请检查页面、超时和证据目录后重试'))
+      } catch (error) {
+        signal?.throwIfAborted()
+        results.push(
+          stop.signal.aborted || (error instanceof Error && error.name === 'TimeoutError')
+            ? failure(spec.name, '浏览器验证超时。', 'timeout')
+            : failure(spec.name, '浏览器验证异常，请检查页面和证据目录后重试'),
+        )
       } finally {
         clearTimeout(timer)
       }
       progress?.(spec.name, results[results.length - 1].status)
     }
     return results
-  } catch {
-    return cases.map(({ name }) => failure(name, reason))
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (home && !browser) reason = browserLaunchFailure(error)
+    return cases.map(({ name }) =>
+      failure(
+        name,
+        reason,
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'timeout'
+          : home && !browser
+            ? 'unavailable'
+            : 'environment',
+      ),
+    )
   } finally {
     if (browser) await browser.close().catch(() => {})
     if (home) await rm(home, { recursive: true, force: true }).catch(() => {})

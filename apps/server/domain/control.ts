@@ -1,3 +1,5 @@
+import { managed, checkGoalCall } from './goal-budget.js'
+import { isStopped, requireRunning } from './emergency.js'
 import { startIsolated, getIsolation } from './isolation.js'
 import { startProvider } from '../providers/cli.js'
 import { prepareCall } from './meter.js'
@@ -31,7 +33,11 @@ export class Control {
     const { id, connectionEpoch, requestId, kind, summary, expiresAt } = request
     const s = this.s,
       w = r.workspaceId
-    if (!['running', 'waiting_approval'].includes(s.job(w, r.id).status) || Date.now() >= expiresAt)
+    if (
+      isStopped(s) ||
+      !['running', 'waiting_approval'].includes(s.job(w, r.id).status) ||
+      Date.now() >= expiresAt
+    )
       return Promise.resolve(false)
     s.transaction(() => {
       s.run(
@@ -93,11 +99,13 @@ export class Control {
   decide(w: string, id: string, body: z.infer<typeof decide>) {
     const s = this.s
     const result = s.command(w, 'decide/' + id, body, () => {
+      requireRunning(s)
       const r = s.job(w, body.runId),
         entry = this.pending.get(id)
       ensure(entry && entry.run === r.id && r.status === 'waiting_approval', '审批已失效。')
       const ok = body.decision === 'approve',
         now = Date.now()
+      if (ok) checkGoalCall(s, r)
       const count = s.run(
         "UPDATE approvals SET status=?,resolved_at=? WHERE id=? AND run_id=? AND connection_epoch=? AND status='pending' AND expires_at>?",
         ok ? 'approved' : 'declined',
@@ -115,9 +123,15 @@ export class Control {
     if (!result.replay) this.finish(id, body.decision === 'approve')
     return result.data
   }
-  async execute(r: DbRun, prompt: string, staff: StaffProfile): Promise<Response> {
+  async execute(
+    r: DbRun,
+    prompt: string,
+    staff: StaffProfile,
+    assertOwned?: (cwd: string) => Promise<void>,
+  ): Promise<Response> {
     const s = this.s,
       w = r.workspaceId
+    const generation = requireRunning(s)
     const policy = getIsolation(s, w)
     const resuming = s.one('SELECT 1 FROM model_runs WHERE run_id=? AND resume=1', r.id)
     let resume: Parameters<typeof startCodex>[0]['resume']
@@ -157,19 +171,23 @@ export class Control {
       provider: staff.provider,
       model: staff.model,
       tools: staff.tools,
-      onDispatch: meter.start,
+      onDispatch: () => {
+        requireRunning(s, generation)
+        meter.start()
+      },
       onUsage: (usage) => {
         if (meter.record(usage) && !requested) {
           requested = true
           queueMicrotask(() => {
             const run = this.handles.get(r.id)
-            if (!run) return
+            if (!run || isStopped(s)) return
             s.transaction(() => s.event(w, 'budget.stop', '已达到用量阈值，正在请求停止。', r.taskId, r.id))
             void run.interrupt().catch(() => {})
           })
         }
       },
       cwd: workDir(s, r),
+      assertOwned,
       prompt,
       write: r.mode === 'write',
       onScreen: (frame) => {
@@ -214,6 +232,18 @@ export class Control {
     this.handles.set(r.id, handle)
     try {
       return await handle.result
+    } catch (error) {
+      // A disconnected executor has not confirmed that the requested stop
+      // took effect. Keep the run and its workspace under manual review.
+      if (
+        !isStopped(s) &&
+        !(
+          s.job(w, r.id).status === 'cancelling' &&
+          s.one('SELECT 1 FROM model_runs WHERE run_id=? AND began_at IS NOT NULL', r.id)
+        )
+      )
+        throw error
+      return { status: 'unknown', text: '停止时失去执行器回执，请核对本次运行。' }
     } finally {
       closed = true
       for (const [id, item] of this.pending) if (item.run === r.id) this.expire(r, id)
@@ -224,7 +254,9 @@ export class Control {
   async steer(w: string, id: string, body: { commandId: string; text: string }) {
     const s = this.s
     const res = s.command(w, 'steer/' + id, body, () => {
+      requireRunning(s)
       const r = s.job(w, id)
+      ensure(!managed(s, r.taskId), '目标执行期间不能追加指令。')
       ensure(
         r.status === 'running' && r.providerTurnId && this.handles.has(id),
         '当前运行不支持追加或尚未就绪。',
@@ -282,6 +314,26 @@ export class Control {
       } catch {
         handle.dispose()
       }
+  }
+  emergencyStop() {
+    // Pending approval records are already expired by the stop transaction.
+    // Reject the live promises before asking each executor to interrupt.
+    for (const id of this.pending.keys()) this.finish(id, false)
+    for (const [id, handle] of this.handles) {
+      const lost = () => {
+        if (this.handles.get(id) !== handle) return
+        try {
+          handle.dispose()
+        } catch (error) {
+          this.onFault(error)
+        }
+      }
+      try {
+        void handle.interrupt().catch(lost)
+      } catch {
+        lost()
+      }
+    }
   }
   close() {
     for (const handle of this.handles.values()) handle.dispose()

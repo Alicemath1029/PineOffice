@@ -10,7 +10,7 @@ import { Dispatch, type TaskProps } from './dispatch.js'
 import { Running } from './running.js'
 import { Delivery } from './delivery.js'
 export function TaskDialog(
-  props: TaskProps & { monitor: () => void; manage: () => void; integrate?: () => void },
+  props: TaskProps & { monitor: () => void; manage: () => void; integrate?: () => void; goal?: () => void },
 ) {
   const { s, t, close } = props
   const [older, setOlder] = useState(props.evidence?.revisionId ?? '')
@@ -38,13 +38,14 @@ export function TaskDialog(
   const pass =
     t.requirements.length > 0 &&
     t.requirements.every((name) => checks.some((c) => c.caseId === name && c.status === 'passed'))
-  const waiting = t.status === 'in_review'
+  const waiting = !t.goalManaged && t.status === 'in_review'
   const archived =
     !!props.lobby.account ||
     s.workspace.status === 'archived' ||
     !!props.lobby.readOnly ||
     network !== 'online'
-  const actions = ['draft', 'cancelled', 'changes_requested', 'answered'].includes(t.status)
+  const actions =
+    !t.goalManaged && ['draft', 'cancelled', 'changes_requested', 'answered'].includes(t.status)
   const delivery = s.revisions.some((v) => v.taskId === t.id)
   const showDispatch = dispatch && actions && !archived
   const latest = runs[0]
@@ -84,6 +85,11 @@ export function TaskDialog(
           </div>
           <h2>{t.title}</h2>
           <div className="repo-tools">
+            {props.goal && (
+              <button className="link" onClick={props.goal}>
+                查看研发目标
+              </button>
+            )}
             {props.lobby.account?.role !== 'viewer' && (
               <button className="link" onClick={props.manage}>
                 管理工单
@@ -96,10 +102,13 @@ export function TaskDialog(
             )}
             {!props.lobby.account && t.status === 'accepted' && props.integrate && (
               <button className="link" onClick={props.integrate}>
-                Git 交付
+                {props.lobby.storage === 'layerfs' ? '版本中心' : 'Git 交付'}
               </button>
             )}
           </div>
+          {t.goalManaged && (
+            <p className="hint">此工单由研发目标安排。请在目标中查看依赖、执行记录与验收进度。</p>
+          )}
           {t.details && <p className="description">{t.details}</p>}
           {t.feedback && <div className="hint">退回意见　{t.feedback}</div>}
           {network !== 'online' && <Warning text="连接中断，等待重新同步后再操作。" />}

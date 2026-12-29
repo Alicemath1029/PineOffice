@@ -63,7 +63,7 @@ const payload = z.array(z.strictObject({ path: z.string(), content: z.string() }
 const encode = (s: unknown) => JSON.stringify(s).replaceAll('@', '\\u0040')
 
 async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortSignal): Promise<Context> {
-  const original = await contextFor(o.cwd, o.prompt, o.write, () => signal.throwIfAborted())
+  const original = await contextFor(o.cwd, o.prompt, o.write, () => signal.throwIfAborted(), o.assertOwned)
   const envelope = encode(o.prompt)
   const limit = (o.provider === 'claude' || o.provider === 'gemini' ? 500000 : 62000) - envelope.length
   if (limit <= 0) throw new CliError('指令过长，请缩短后重试。')

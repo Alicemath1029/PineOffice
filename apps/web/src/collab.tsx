@@ -501,7 +501,13 @@ function Branch({
                   target="_blank"
                   rel="noreferrer"
                 >
-                  {a.kind === 'patch' ? '补丁' : a.kind === 'report' ? '报告' : a.kind}
+                  {a.kind === 'changes'
+                    ? '变更记录'
+                    : a.kind === 'patch'
+                      ? '补丁'
+                      : a.kind === 'report'
+                        ? '报告'
+                        : a.kind}
                 </a>
               ))}
             </div>

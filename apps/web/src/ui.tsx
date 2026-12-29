@@ -6,6 +6,10 @@ import {
   XIcon,
   MonitorIcon,
   WarningCircleIcon,
+  StopCircleIcon,
+  LockKeyIcon,
+  TargetIcon,
+  FlaskIcon,
   BugBeetleIcon,
   CheckCircleIcon,
   ClockIcon,
@@ -126,6 +130,10 @@ export function Badge({ task, s }: { task: Task; s: Snapshot }) {
   )
 }
 const dialogIcons: Record<string, typeof ClipboardTextIcon> = {
+  策略改进: FlaskIcon,
+  研发目标: TargetIcon,
+  紧急停止: StopCircleIcon,
+  全局锁定: LockKeyIcon,
   工位屏幕: MonitorIcon,
   项目记忆: NotebookIcon,
   办公室设置: GearSixIcon,

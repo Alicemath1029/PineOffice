@@ -2806,3 +2806,22 @@ details > .timeline {
     height: 18px;
   }
 }
+.top .icon.emergency-toggle {
+  color: #ac452d;
+}
+.top .icon.emergency-toggle:hover,
+.emergency-banner {
+  background: #fcebe4;
+  color: #922f20;
+}
+.emergency-banner .link {
+  align-self: center;
+  color: inherit;
+  text-decoration: underline;
+}
+@media (max-width: 560px) {
+  .emergency-banner {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+}

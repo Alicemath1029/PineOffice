@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { git } from '../../apps/server/checkout/io.js'
+import { git } from '../../apps/server/checkout/git-cli.js'
 import { publishPull } from '../../apps/server/checkout/integration.js'
 import { denied, id, scope, setup } from '../http/client.js'
 import type {

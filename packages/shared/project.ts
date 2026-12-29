@@ -85,6 +85,7 @@ export function projectRequirements(c: ProjectConfig): string[] {
 export function projectCaseLabel(id: string) {
   if (id === 'build') return 'npm 构建'
   if (id === 'test') return 'npm 测试'
+  if (id === 'snapshot') return '版本完整性'
   if (id === 'rebuild') return '补丁重建'
   const match = /^(?:page([2-4])\.)?(desktop|mobile)$/.exec(id)
   if (!match) return id

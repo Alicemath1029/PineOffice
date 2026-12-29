@@ -1,0 +1,249 @@
+.goal-view {
+  overflow-wrap: anywhere;
+}
+.goal-heading,
+.goal-footer,
+.goal-chips,
+.goal-events > div {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.goal-heading {
+  flex-wrap: wrap;
+}
+.goal-heading .link {
+  align-self: center;
+}
+.goal-footer {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.goal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+  gap: 32px;
+  align-items: start;
+}
+.goal-grid fieldset,
+.goal-grid section,
+.goal-grid label {
+  min-width: 0;
+}
+.goal-step,
+.goal-budget {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+}
+.goal-step {
+  background: #f9faf6;
+}
+.goal-step:focus-within {
+  border-color: #98bbaa;
+}
+.goal-fields {
+  display: flex;
+  gap: 10px;
+}
+.goal-fields label {
+  flex: 1;
+}
+.goal-limits,
+.goal-usage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.goal-limits label {
+  font-size: 12.5px;
+}
+.goal-note,
+.goal-budget > small {
+  margin-top: 10px;
+}
+.goal-chips {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.goal-chips button {
+  background: #e3f0e9;
+  color: var(--green);
+  padding: 6px 10px;
+  font-size: 12px;
+  max-width: 100%;
+  text-align: left;
+}
+.goal-row {
+  width: 100%;
+}
+.goal-status {
+  flex: none;
+  padding: 4px 9px;
+  color: #56665d;
+  background: var(--canvas);
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.goal-status.running,
+.goal-status.ready {
+  background: #e9f0f9;
+  color: #2f5d84;
+}
+.goal-status.passed,
+.goal-status.completed {
+  background: var(--light);
+  color: var(--green);
+}
+.goal-status.review,
+.goal-status.draft {
+  color: #825018;
+  background: #fff1d7;
+}
+.goal-status.blocked {
+  color: #983f24;
+  background: #ffede4;
+}
+.goal-reason {
+  color: #944221;
+  font-size: 13px;
+}
+.goal-empty {
+  align-items: center;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 44px 14px;
+  border-block: 1px solid var(--line);
+}
+.goal-empty > svg {
+  width: 42px;
+  height: 42px;
+  color: var(--green);
+}
+.goal-empty p {
+  max-width: 370px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.goal-version {
+  width: auto;
+}
+.goal-info h3:not(:first-child) {
+  margin-top: 14px;
+}
+.goal-info p {
+  white-space: pre-wrap;
+  margin-top: 4px;
+  font-size: 13.5px;
+}
+.goal-budget {
+  background: #f4f7ef;
+}
+.goal-usage {
+  margin-top: 10px;
+}
+.goal-usage strong {
+  font-variant-numeric: tabular-nums;
+}
+.goal-path {
+  list-style: none;
+  padding: 0;
+  margin: 14px 0 0;
+}
+.goal-path li {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 30px minmax(0, 1fr);
+}
+.goal-path li:not(:last-child) {
+  padding-bottom: 24px;
+}
+.goal-path li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 35px;
+  bottom: 5px;
+  left: 14px;
+  border-left: 2px solid #dbe5da;
+}
+.goal-index {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--light);
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 650;
+}
+.goal-index.passed svg {
+  width: 25px;
+  height: 25px;
+}
+.goal-index.blocked {
+  color: #993c22;
+  background: #ffede4;
+}
+.goal-path .sub {
+  gap: 6px;
+}
+.goal-view summary {
+  cursor: pointer;
+}
+.goal-events {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.goal-events > div {
+  margin-top: 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.goal-events time {
+  font-size: 12px;
+  color: var(--muted);
+  flex: none;
+}
+.goal-actions {
+  border-top: 1px solid var(--line);
+  padding-top: 17px;
+}
+.goal-footer .goal-cancel {
+  align-self: center;
+  color: #923921;
+}
+@media (max-width: 745px) {
+  .goal-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .goal-step {
+    padding: 12px;
+  }
+  .goal-footer > button {
+    width: 100%;
+  }
+}
+@media (max-width: 405px) {
+  .goal-step .row {
+    gap: 6px;
+  }
+  .goal-step .icon {
+    width: 28px;
+  }
+  .goal-step .goal-index {
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+  }
+  .goal-events > div {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}

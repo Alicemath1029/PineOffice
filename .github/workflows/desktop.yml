@@ -33,6 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
+      PINE_REQUIRE_LOOPBACK: '1'
       SIGNED: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.PINE_RELEASE == 'enabled' }}
     steps:
       - uses: actions/checkout@v4

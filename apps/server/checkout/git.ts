@@ -2,18 +2,15 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
+import { assertHash, git, lines, privateDir } from './git-cli.js'
 import {
   MiB,
-  assertHash,
   outside,
   fileDigest,
   fixedFile,
   freshFile,
-  git,
   inside,
   isMissing,
-  lines,
-  privateDir,
   realDir,
   validateName,
 } from './io.js'
@@ -146,30 +143,7 @@ export async function inspectTree(repo: string, tree: string, env: Record<string
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-/** Preflight every candidate before staging. Includes ignored paths to prevent link escapes. */
-export async function inspectFiles(cwd: string) {
-  let count = 0,
-    size = 0
-  const visit = async (sub: string) => {
-    for (const entry of await readdir(join(cwd, sub), { withFileTypes: true })) {
-      if (!sub && entry.name === '.git') continue
-      const name = sub ? sub + '/' + entry.name : entry.name
-      validateName(name)
-      if (++count > 2 * maxFiles) throw new Error('候选文件过多')
-      if (entry.isDirectory()) {
-        await visit(name)
-        continue
-      }
-      if (!entry.isFile()) throw new Error('交付中包含链接或不受支持的文件类型')
-      const stat = await lstat(join(cwd, name))
-      size += stat.size
-      if (!stat.isFile() || stat.nlink !== 1 || size > maxSize)
-        throw new Error('文件存在链接或总大小超过 256 MiB')
-    }
-  }
-  await visit('')
-}
-
+export { inspectFiles } from './inspect-files.js'
 async function detached(root: string, source: string, base: string, dest: string): Promise<Copy> {
   const parent = await outside(dirname(resolve(dest)), root, source)
   const cwd = join(parent, basename(resolve(dest)))

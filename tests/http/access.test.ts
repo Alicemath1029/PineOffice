@@ -67,8 +67,13 @@ test('账号只见本项目，客人只读，协作者不能执行审批和模�
 test('显式 HTTPS 源才可启用远程模式，错误主机与协议被拒绝，登录 Cookie 使用 Secure', async (t) => {
   const { client, config } = await setup(t)
   await client.app.api.close()
-  await assert.rejects(createApp({ ...config, publicOrigin: 'http://pine.invalid' }))
-  const app = await createApp({ ...config, publicOrigin: 'https://pine.invalid', picker: async () => null })
+  await assert.rejects(createApp({ storage: 'git', ...config, publicOrigin: 'http://pine.invalid' }))
+  const app = await createApp({
+    storage: 'git',
+    ...config,
+    publicOrigin: 'https://pine.invalid',
+    picker: async () => null,
+  })
   t.after(() => app.api.close())
   const inject = (host: string, origin: string) =>
     app.api.inject({

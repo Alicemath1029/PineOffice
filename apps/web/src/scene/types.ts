@@ -26,6 +26,7 @@ export interface OfficeSceneProps {
   onPick: (id: string, kind: PickKind, defectId?: string) => void
   onExit: () => void
   onFallback: () => void
+  onReadyChange?: (ready: boolean) => void
   reaction?: { id: string; kind: 'coffee' | 'hammer' | 'net'; nonce: number }
   reducedMotion: boolean
   paused: boolean

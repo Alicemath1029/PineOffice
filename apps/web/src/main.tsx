@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Center, isPanel, type Panel } from './center.js'
+import { EmergencyDialog, useEmergency } from './emergency.js'
 import { Monitor, useDeskDisplays, preferredRun } from './monitor.js'
 import { Notes } from './notes.js'
 import {
@@ -42,6 +43,7 @@ import {
   ArrowRightIcon,
   KeyboardIcon,
   LockKeyIcon,
+  StopCircleIcon,
 } from '@phosphor-icons/react'
 import type { Lobby, Snapshot, Task, Employee } from '../../../packages/shared/index.js'
 import { useStudio, client } from './client.js'
@@ -67,7 +69,18 @@ import './style.css'
 const OfficeScene = lazy(() => import('./scene/OfficeScene.js'))
 type View = OfficeSceneProps['view']
 type Layer =
-  'monitor' | Panel | 'new' | 'help' | 'list' | 'manage' | 'hire' | 'task' | 'alerts' | 'notes' | null
+  | 'monitor'
+  | Panel
+  | 'emergency'
+  | 'new'
+  | 'help'
+  | 'list'
+  | 'manage'
+  | 'hire'
+  | 'task'
+  | 'alerts'
+  | 'notes'
+  | null
 const staffLabels: Record<ScenePerson['status'], string> = {
   idle: '空闲',
   running: '工作中',
@@ -165,6 +178,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const zoom = useRef<((action: 'in' | 'out' | 'fit') => void) | null>(null)
   const orbit = useRef<NonNullable<OfficeSceneProps['orbitControl']>['current']>(null)
+  const [sceneReady, setSceneReady] = useState(false)
   const [turned, setTurned] = useState(false)
   const [monitorTarget, setMonitorTarget] = useState<{ employeeId: string; runId?: string }>()
   const scaleLabel = useRef<HTMLButtonElement>(null)
@@ -175,6 +189,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const bugs = useMemo(() => unresolvedBugs(s), [s])
   const current = people.find((p) => p.id === selected)
   const owner = !lobby.account
+  const local = owner && !lobby.remote && !lobby.readOnly
+  const emergency = useEmergency(local, s.cursor, layer === 'emergency')
+  const locked = emergency.state?.stopped
   const viewer = lobby.account?.role === 'viewer'
   const archived = w.status === 'archived' || lobby.readOnly || viewer
   const task = s.tasks.find((x) => x.id === taskId)
@@ -359,6 +376,16 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         >
           {mute ? <SpeakerSlashIcon /> : <SpeakerHighIcon />}
         </button>
+        {local && (
+          <button
+            className="icon emergency-toggle"
+            aria-label={locked ? '查看全局锁定' : '紧急停止'}
+            title={locked ? '查看全局锁定' : '紧急停止所有办公室'}
+            onClick={() => show('emergency')}
+          >
+            {locked ? <LockKeyIcon weight="fill" /> : <StopCircleIcon weight="duotone" />}
+          </button>
+        )}
         <button className="icon" title="操作帮助" aria-label="操作帮助" onClick={() => show('help')}>
           <QuestionIcon />
         </button>
@@ -380,6 +407,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           </button>
         )}
       </header>
+      {locked && (
+        <div className="offline emergency-banner" role="alert">
+          <LockKeyIcon weight="fill" />
+          <span className="grow">已紧急停止 · 所有办公室锁定</span>
+          <button className="link" onClick={() => show('emergency')}>
+            查看与解除
+          </button>
+        </div>
+      )}
       {lobby.readOnly && (
         <div className="offline" role="alert">
           <LockKeyIcon />
@@ -436,6 +472,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                 onPick={pick}
                 onExit={exit}
                 onFallback={() => fallbackToList(true)}
+                onReadyChange={setSceneReady}
                 paused={!!layer && layer !== 'meeting'}
                 reducedMotion={reduced}
                 muted={mute}
@@ -518,7 +555,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               </div>
             )}
             <span className="grow" />
-            {!inList && activeView !== 'walk' && (
+            {sceneReady && !inList && activeView !== 'walk' && (
               <>
                 <div
                   className={'float-group orbit-tools' + (atDesk ? ' desk-orbit' : '')}
@@ -833,6 +870,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           </aside>
         )}
       </main>
+      {layer === 'emergency' && local && (
+        <EmergencyDialog key={emergency.state?.version} control={emergency} close={close} />
+      )}
       {isPanel(layer) && (
         <Center
           {...common}
@@ -840,6 +880,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           show={show}
           initialId={taskId || undefined}
           initialTaskId={taskId || undefined}
+          halted={locked || !!emergency.problem || !emergency.state}
           open={open}
           create={create}
         />
@@ -864,8 +905,9 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       )}
       {layer === 'task' && task && (
         <TaskDialog
-          integrate={() => show('git')}
+          integrate={() => show(lobby.storage === 'layerfs' ? 'versions' : 'git')}
           monitor={() => taskMonitor(task)}
+          goal={local && task.goalId && lobby.storage === 'layerfs' ? () => show('goals') : undefined}
           {...common}
           manage={() => show('board')}
           key={task.id}

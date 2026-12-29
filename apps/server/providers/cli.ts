@@ -367,7 +367,7 @@ class CliRun implements CodexRun {
         throw new CliError('成员缺少本次请求所需的读取或修改权限。')
       if (o.model && !/^[\w][\w.-]{0,119}$/.test(o.model)) throw new CliError('模型名称格式不正确。')
       if (!o.prompt.trim() || o.prompt.length > 64000) throw new CliError('任务内容为空或过长。')
-      const ctx = this.snapshot ?? (await contextFor(o.cwd, o.prompt, o.write, this.alive))
+      const ctx = this.snapshot ?? (await contextFor(o.cwd, o.prompt, o.write, this.alive, o.assertOwned))
       this.alive()
       dir = await mkdtemp(join(tmpdir(), 'pine-provider-'))
       const config = await setup(p, o.model, key, dir)

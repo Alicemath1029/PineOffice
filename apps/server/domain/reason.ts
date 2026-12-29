@@ -1,4 +1,5 @@
 import type { Reason } from '../../../packages/shared/collab.js'
+import { requireRunning } from './emergency.js'
 import type { Offices } from './offices.js'
 import type { Scheduler } from './scheduler.js'
 import { ensure, sha, Problem } from '../store/index.js'
@@ -13,12 +14,14 @@ export function analyst(offices: Offices, queue: Scheduler, signal: AbortSignal)
     const previous = s.replay<{ id: string }>(w, 'discussion', cmd)
     let id = previous?.id
     if (!id) {
+      const generation = requireRunning(s)
       const anchor = s.task(w, input.taskId)
       ensure(input.prompt.trim() && input.prompt.length <= 16_000, '讨论上下文过长，请缩短材料。')
       const root = input.rootId ?? offices.snapshot(w).roots.find((r) => r.isPrimary)?.id
       ensure(root, '请先选择讨论使用的只读仓库。')
       const { info } = await offices.inspect(w, root, false)
       id = s.command(w, 'discussion', cmd, () => {
+        requireRunning(s, generation)
         ensure(!signal.aborted, '服务正在关闭。')
         ensure(s.task(w, input.taskId).version === anchor.version, '原工单已更新，请核对后重新发起。')
         const ticket = offices.newTask(w, {

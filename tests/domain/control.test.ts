@@ -6,6 +6,7 @@ import { appendFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { ApprovalRequest, CodexOptions, CodexResult, CodexRun } from '../../apps/server/codex/index.js'
 import { createSample } from '../../apps/server/checkout/index.js'
+import { gitBackend } from '../../apps/server/workspace/git-backend.js'
 import { Offices } from '../../apps/server/domain/offices.js'
 import { Control } from '../../apps/server/domain/control.js'
 import { Scheduler } from '../../apps/server/domain/scheduler.js'
@@ -63,7 +64,7 @@ class Model implements CodexRun {
   }
 }
 
-async function setup(t: TestContext, withExtraRepo = false) {
+async function setup(t: TestContext, withExtraRepo: boolean | 'pair' = false) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'pine-control-')))
   const data = join(dir, 'data')
   const external = join(dir, 'other')
@@ -82,7 +83,7 @@ async function setup(t: TestContext, withExtraRepo = false) {
     return model
   }
   let store = new Store(data)
-  let offices = new Offices(store, true)
+  let offices = new Offices(store, gitBackend, true)
   let queue = new Scheduler(offices, new Control(store, start))
   t.after(async () => {
     closing = true
@@ -94,15 +95,27 @@ async function setup(t: TestContext, withExtraRepo = false) {
     }
   })
   if (withExtraRepo) await createSample(external)
+  // Lock contention should not depend on the sample storefront's browser checks.
+  if (withExtraRepo === 'pair') {
+    const path = join(dir, 'parallel')
+    await createSample(path)
+    grants.push({ path, write: true })
+  }
   await offices.init(grants)
   const w = offices.lobby().workspaces[0].id
+  const primary =
+    withExtraRepo === 'pair' ? offices.lobby().available.find((r) => r.name === 'parallel')?.id : undefined
+  if (withExtraRepo === 'pair') {
+    assert.ok(primary)
+    store.transaction(() => offices.mount(w, primary))
+  }
   const { id: other } = store.transaction(() =>
     offices.create(
       '记账',
       offices.lobby().available.map((x) => x.id),
     ),
   )
-  const root = offices.snapshot(w).roots[0].id
+  const root = primary ?? offices.snapshot(w).roots[0].id
   const base = (await offices.inspect(w, root, false)).info.base
   const externalRoot = offices.snapshot(other).roots[0]?.id
   const secondBase = withExtraRepo
@@ -138,7 +151,7 @@ async function setup(t: TestContext, withExtraRepo = false) {
     await queue.close()
     store.close()
     store = new Store(data)
-    offices = new Offices(store, enabled)
+    offices = new Offices(store, gitBackend, enabled)
     await offices.init(grants)
     queue = new Scheduler(offices, new Control(store, start))
     queue.recover()
@@ -492,7 +505,7 @@ test('项目决定只在明确勾选的模型任务中使用，排队期间变�
 })
 
 test('不同仓库可同时进入写入态，同仓库依旧串行', async (t) => {
-  const f = await setup(t, true)
+  const f = await setup(t, 'pair')
   const local = f.draft(0)
   const a = local.send({ ...local.body, mode: 'write', confirmWrite: true })
   const b = f.draft(0, f.other).send()

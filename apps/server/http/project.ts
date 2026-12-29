@@ -1,9 +1,10 @@
+import { requireRunning, emergencySignal } from '../domain/emergency.js'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { join } from 'node:path'
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import type { Offices } from '../domain/offices.js'
-import { command, identifier } from '../../../packages/shared/index.js'
+import { command, identifier, versionId } from '../../../packages/shared/index.js'
 import {
   type PreviewRun,
   type PreviewResult,
@@ -11,16 +12,18 @@ import {
   type ProjectConfig,
   projectRequirements,
 } from '../../../packages/shared/project.js'
-import { checkout } from '../checkout/git.js'
+
 import { MiB, fixedFile } from '../checkout/io.js'
 import { ensure, sha, uid, redact, Problem } from '../store/index.js'
-import { npmLock, NpmCacheError } from '../checkout/project-npm.js'
-import { projectConfig, verifyProject } from '../checkout/project.js'
+import { NpmCacheError } from '../checkout/project-npm.js'
+import { evaluate } from '../domain/evaluation.js'
+import { projectEvaluator } from '../checkout/evaluators.js'
+import { projectConfig } from '../checkout/project.js'
 import { getIsolation } from '../domain/isolation.js'
 
 const path = '/api/workspaces/:workspaceId/roots/:id/preview'
 const params = z.object({ workspaceId: identifier, id: identifier })
-const expectedBase = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+const expectedBase = versionId
 const configure = z.strictObject({
   ...command,
   config: projectSchema,
@@ -58,21 +61,21 @@ function confirm(config: ProjectConfig, confirmed: boolean) {
   )
 }
 
-async function lockedPackages(root: string, base: string) {
+async function lockedPackages(offices: Offices, root: string, base: string) {
   try {
-    return await npmLock(root, base)
+    return await offices.backend.lock(root, base)
   } catch (e) {
     throw new Problem(e instanceof NpmCacheError ? e.message : '无法读取仓库锁文件。')
   }
 }
 
-async function confirmCache(root: string, base: string, body: z.infer<typeof configure>) {
+async function confirmCache(offices: Offices, root: string, base: string, body: z.infer<typeof configure>) {
   if (!body.config.npmLockDigest) return
   ensure(
     body.confirmNpmCache && body.expectedBase === base,
     '请核对仓库基线并确认允许按锁文件读取 npm 缓存。',
   )
-  const lock = await lockedPackages(root, base)
+  const lock = await lockedPackages(offices, root, base)
   ensure(body.config.npmLockDigest === lock.digest, '依赖锁文件已变更，请核对后重新授权缓存。')
 }
 
@@ -107,7 +110,7 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
     available(w, id)
     const { root, info } = await offices.inspect(w, id, false)
     ensure(info.base === body.expectedBase, '基线已改变，请重新打开预览。')
-    return lockedPackages(root.rootPath, info.base)
+    return lockedPackages(offices, root.rootPath, info.base)
   })
   api.get(path, async (req) => {
     const { workspaceId: w, id } = params.parse(req.params)
@@ -131,7 +134,7 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
     return offices.withRoots(w, [id], async () => {
       if (body.config.npmLockDigest) {
         const { root, info } = await offices.inspect(w, id, false)
-        await confirmCache(root.rootPath, info.base, body)
+        await confirmCache(offices, root.rootPath, info.base, body)
       }
       return s.command(w, name, body, () => {
         available(w, id)
@@ -167,12 +170,19 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
   ) {
     let stage = ''
     try {
+      const generation = requireRunning(s)
       const parent = await secureSubdir(await secureSubdir(s.data, 'previews'), w)
       stage = await mkdtemp(join(parent, 'scratch-'))
       const cwd = join(stage, 'source')
-      await checkout(rootPath, cwd, base)
+      requireRunning(s, generation)
+      await offices.backend.materialize(rootPath, cwd, base)
       const output = await secureSubdir(parent, run)
-      const results = await verifyProject(cwd, output, config, getIsolation(s, w))
+      requireRunning(s, generation)
+      const results = await evaluate(
+        projectEvaluator,
+        { cwd, output, isolation: getIsolation(s, w), signal: emergencySignal(s) },
+        config,
+      )
       const records: Stored[] = []
       for (const result of results) {
         const image = result.screenshot
@@ -187,6 +197,7 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
       }
       await rm(stage, { recursive: true, force: true })
       stage = ''
+      requireRunning(s, generation)
       const passed = records.filter((r) => r.status === 'passed').length
       const message = '预览完成，' + passed + ' / ' + records.length + ' 项通过。'
       s.transaction(() => {
@@ -231,14 +242,16 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
     const name = 'project.preview/' + id
     const prior = s.replay<{ id: string }>(w, name, body)
     if (prior) return prior
+    const generation = requireRunning(s)
     ensure(!closing && running.size < 2, '已有预览在执行，请稍后重试。')
     // Acknowledge only once the ID is durable. The lock stays held until the isolated copy is retired.
     return new Promise<{ id: string }>((resolve, reject) => {
       const job = offices.withRoots(w, [id], async () => {
         const { root, info } = await offices.inspect(w, id, false)
         ensure(info.base === body.expectedBase, '基线已改变，请重新打开预览后再试。')
-        await confirmCache(root.rootPath, info.base, body)
+        await confirmCache(offices, root.rootPath, info.base, body)
         const next = s.command(w, name, body, () => {
+          requireRunning(s, generation)
           available(w, id)
           ensure(s.office(w).status === 'active', '请先恢复派单。')
           const config = { ...body.config, enabled: true }

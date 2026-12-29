@@ -20,6 +20,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { homedir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type {
   MaintenanceInput,
@@ -29,7 +30,7 @@ import type {
 } from '../../../packages/shared/maintenance.js'
 import type { Offices } from '../domain/offices.js'
 import { MiB } from '../checkout/io.js'
-import { managed, cleanup } from '../checkout/git.js'
+
 import { openStudio, lockInstance } from './database.js'
 import { activeSql, ensure, Problem, sha, uid } from './index.js'
 
@@ -39,7 +40,8 @@ const sqlite = 'studio.sqlite',
   request = 'pending.json',
   report = 'result.json'
 const unsafe = '备份、证据或工作室目录无法核实，已停止操作。'
-const busy = '请等所有办公室任务、交接、审批、预览和 Git 操作结束，先核对结果未知的运行。'
+const busy =
+  '请先停止自动推进的研发目标和生效中的改进策略，等待所有办公室任务、交接、审批、预览和版本操作结束，核对结果未知的运行。'
 const stale = '数据或清理范围已改变，请刷新明细后再确认。'
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const manifest = z.strictObject({
@@ -182,8 +184,24 @@ const seq = (db: DatabaseSync) => Number(db.prepare('SELECT coalesce(max(seq),0)
 function hasTable(db: DatabaseSync, name: string) {
   return !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name)
 }
+// A deadline alone cannot settle an in-flight observation. Inspect both
+// records even if the queue is idle or the policy has already been revoked.
+export function activeLearning(db: DatabaseSync) {
+  return (
+    hasTable(db, 'learning_proposals') &&
+    !!db
+      .prepare(
+        `SELECT 1 FROM learning_proposals WHERE status IN ('trial','adopted')
+      UNION ALL SELECT 1 FROM learning_uses WHERE outcome='pending' LIMIT 1`,
+      )
+      .get()
+  )
+}
 function running(db: DatabaseSync) {
   return (
+    activeLearning(db) ||
+    (hasTable(db, 'goals') && !!db.prepare("SELECT 1 FROM goals WHERE status='running' LIMIT 1").get()) ||
+    !!db.prepare("SELECT 1 FROM approvals WHERE status='pending' LIMIT 1").get() ||
     !!db
       .prepare('SELECT 1 FROM runs WHERE status IN ' + activeSql + ' OR followup IS NOT NULL LIMIT 1')
       .get() ||
@@ -194,7 +212,7 @@ function running(db: DatabaseSync) {
 
 // The signed DB is the sole inventory. No directory traversal, Git repository,
 // home directory, application token or unreferenced worktree is ever copied.
-function inventory(db: DatabaseSync) {
+export function inventory(db: DatabaseSync) {
   const files: Item[] = []
   const rows = db
     .prepare(
@@ -332,6 +350,85 @@ function checked<T>(store: Archive, id: string, run: (stage: string, info: Manif
   }
 }
 
+// Both databases have passed the same schema check and migration. Compare
+// in primary-key order because VACUUM INTO need not preserve implicit rowids.
+function sameRows(current: DatabaseSync, backup: DatabaseSync, table: string, filter = '') {
+  // TEXT returned as a JS string can be truncated at embedded NULs. Compare
+  // the original bytes and preserve the full range of SQLite integers.
+  const columns = current
+    .prepare('SELECT name,type,pk FROM pragma_table_info(?) ORDER BY pk,cid')
+    .all(table)
+  const fields = columns.map(({ name, type }) =>
+    type === 'TEXT' ? `CAST("${name}" AS BLOB)` : `"${name}"`,
+  )
+  const order = columns.filter((c) => c.pk).map((c) => `"${c.name}"`)
+  ensure(order.length, unsafe)
+  const query = (db: DatabaseSync) => {
+    const statement = db.prepare(
+      `SELECT ${fields.join(',')} FROM ${table} ${filter} ORDER BY ${order.join(',')}`,
+    )
+    statement.setReadBigInts(true)
+    return statement.iterate()
+  }
+  const saved = query(backup)
+  try {
+    for (const row of query(current)) {
+      const item = saved.next()
+      if (item.done || !isDeepStrictEqual(row, item.value)) return false
+    }
+    return saved.next().done
+  } finally {
+    saved.return?.()
+  }
+}
+
+function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
+  // Database snapshots do not contain the external version store. Never
+  // rewind away a publication receipt or lose track of an outstanding mount.
+  for (const table of [
+    'version_projects',
+    'workspace_leases',
+    'revision_checkpoints',
+    'version_releases',
+    'run_inputs',
+    'integration_requests',
+    'integration_reviews',
+    'integration_versions',
+    'quality_policies',
+    'quality_suites',
+    'quality_receipts',
+    'legacy_implementations',
+    'branch_cleanups',
+    'release_decisions',
+  ]) {
+    ensure(sameRows(current, backup, table), 'LayerFS 版本记录与快照不同，请停机后恢复整套数据。')
+  }
+  // A stopped goal may have no active runs. Never allow a prior generation,
+  // spent budget or an earlier emergency state to replace today's records.
+  for (const table of [
+    'emergency_state',
+    'emergency_actions',
+    'goals',
+    'goal_plans',
+    'goal_nodes',
+    'goal_attempts',
+    'goal_jobs',
+    'goal_events',
+    'project_budget',
+    'model_runs',
+  ]) {
+    ensure(sameRows(current, backup, table), '紧急停止、研发目标或预算用量与快照不同，不能回退这些记录。')
+  }
+  for (const table of ['learning_proposals', 'learning_events', 'learning_uses']) {
+    ensure(sameRows(current, backup, table), '改进策略、审批或试用记录与快照不同，不能回退这些记录。')
+  }
+  // The immutable audit stores the command ID. Its request digest and
+  // idempotent response live in the shared command table.
+  ensure(
+    sameRows(current, backup, 'commands', 'WHERE command_id IN (SELECT command_id FROM learning_events)'),
+    '改进策略的审批命令与快照不同，不能回退这些记录。',
+  )
+}
 // Publish only one atomic file replacement. Evidence paths are immutable and
 // content-addressed by the snapshot DB. Missing files can be safely appended
 // first; a crash never makes the old DB point at a replaced or removed file.
@@ -344,6 +441,7 @@ function restore(store: Archive, current: DatabaseSync) {
     const loaded = openStudio(stage)
     try {
       ensure(!loaded.readOnly && !running(loaded.db), unsafe)
+      checkHistory(current, loaded.db)
       if (hasTable(loaded.db, 'accounts'))
         loaded.db.exec(
           'UPDATE accounts SET disabled_at=CAST(unixepoch()*1000 AS INTEGER) WHERE disabled_at IS NULL',
@@ -448,6 +546,8 @@ type Copy = { item: CleanupInfo; rootId: string; root: string; cwd: string }
 async function orphaned(offices: Offices, w: string): Promise<Copy[]> {
   const s = offices.store,
     found: Copy[] = []
+  if (offices.backend.versions) return found
+  const { managed } = await import('../checkout/git.js')
   const parent = join(s.data, 'copies', w)
   if (!stat(parent)) return found
   owned(parent)
@@ -541,7 +641,16 @@ export class Maintenance {
           const backup = snapshot(store, s.db, 'manual')
           message = '本机快照 ' + backup.id.slice(0, 8) + ' 已保存，共 ' + backup.files + ' 份证据与截图。'
         } else if (input.action === 'restore') {
-          const hash = checked(store, input.id, (_, info) => info.hash)
+          const hash = checked(store, input.id, (stage, info) => {
+            const loaded = openStudio(stage)
+            try {
+              ensure(!loaded.readOnly && !running(loaded.db), unsafe)
+              checkHistory(s.db, loaded.db)
+            } finally {
+              loaded.db.close()
+            }
+            return info.hash
+          })
           message = '已安排下次启动时恢复全部办公室。请停止其他操作，关闭并重新启动工作室。'
           const receipt = s.command(w, op, input, () => {
             s.event(w, 'maintenance.restore', message)
@@ -562,7 +671,7 @@ export class Maintenance {
             await this.offices.withRoots(w, [...new Set(remove.map((item) => item.rootId))], async () => {
               for (const item of remove) {
                 ensure(!s.one('SELECT 1 FROM runs WHERE id=?', item.item.id.slice(5)), stale)
-                await cleanup(item.root, item.cwd)
+                await (await import('../checkout/git.js')).cleanup(item.root, item.cwd)
               }
             })
           for (const id of snapshots) {

@@ -188,9 +188,9 @@ for (const version of [1, 2])
     // Fail a later migration in this isolated test process. None of v3's
     // tables should survive the rollback, even for an otherwise valid v2.
     migrations.push('INSERT INTO missing_table VALUES (1);')
-    const app = await createApp({ data }).finally(() => migrations.pop())
+    const app = await createApp({ storage: 'git', data }).finally(() => migrations.pop())
     try {
-      const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+      const c = await Client.connect(app)
       await c.login()
       assert.equal((await c.lobby()).readOnly, true)
       assert.equal(app.offices.store.version, version)
@@ -209,6 +209,7 @@ async function withModel(t: TestContext) {
   const prompts: string[] = []
   const complete: ((result: CodexResult) => void)[] = []
   const app = await createApp({
+    storage: 'git',
     data,
     codex: true,
     start(options) {
@@ -235,7 +236,7 @@ async function withModel(t: TestContext) {
       await rm(data, { recursive: true, force: true })
     }
   })
-  const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+  const c = await Client.connect(app)
   await c.login()
   const w = (await c.lobby()).workspaces[0].id
   const employees = (await c.snapshot(w)).employees

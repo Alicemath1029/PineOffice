@@ -14,6 +14,7 @@ async function fixture(t: TestContext) {
   const data = await mkdtemp(join(tmpdir(), 'pine-ledger-')),
     calls: CodexOptions[] = []
   const app = await createApp({
+    storage: 'git',
     data,
     codex: true,
     providers: ['gemini'],
@@ -37,7 +38,7 @@ async function fixture(t: TestContext) {
     await app.api.close()
     await rm(data, { recursive: true, force: true })
   })
-  const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+  const c = await Client.connect(app)
   await c.login()
   const w = (await c.lobby()).workspaces[0].id
   const prefix = scope(w)

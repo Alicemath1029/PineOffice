@@ -9,6 +9,7 @@ for (const mobile of [false, true]) {
     const base = await realpath(await mkdtemp(join(tmpdir(), 'pine-decor-')))
     try {
       const { api, ticket, offices } = await createApp({
+        storage: 'git',
         data: join(base, 'data'),
         web: resolve(process.env.PINE_PREVIEW_TEST_WEB || 'dist/web'),
         codex: false,

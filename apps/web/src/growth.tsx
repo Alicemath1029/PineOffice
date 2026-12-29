@@ -240,7 +240,7 @@ function Work({ work, w, open }: { work: Exhibit; w: string; open: Open }) {
         {work.patch && (
           <a className="link" download href={fileUrl(w, work.patch)}>
             <DownloadSimpleIcon />
-            补丁
+            文件变更
           </a>
         )}
         {work.report && (

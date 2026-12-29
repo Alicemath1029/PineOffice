@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 async function studio() {
   const data = await mkdtemp(join(tmpdir(), 'pine-fps-'))
-  const { api, ticket } = await createApp({ data, web: resolve('dist/web'), codex: false })
+  const { api, ticket } = await createApp({ storage: 'git', data, web: resolve('dist/web'), codex: false })
   const url = await api.listen({ host: '127.0.0.1', port: 0 })
   const browser = await chromium.launch({
     args: platform() === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : [],

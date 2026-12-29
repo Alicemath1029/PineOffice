@@ -15,7 +15,12 @@ export const test = base.extend<{ studio: Studio }>({
   studio: async ({}, use) => {
     const data = await mkdtemp(join(tmpdir(), 'pine-e2e-'))
     try {
-      const { api, ticket, offices } = await createApp({ data, web: resolve('dist/web'), codex: false })
+      const { api, ticket, offices } = await createApp({
+        storage: 'git',
+        data,
+        web: resolve('dist/web'),
+        codex: false,
+      })
       const errors: string[] = []
       try {
         const origin = await api.listen({ host: '127.0.0.1', port: 0 })

@@ -1,3 +1,8 @@
+import { ManagedControl } from './managed.js'
+import { registerLearning } from './learning.js'
+import { registerGoals } from './goals.js'
+import { registerEmergency } from './emergency.js'
+import { registerIntegrations } from './integrations.js'
 import fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 import { preflight } from '../store-path.js'
 import { usageReport, setBudget } from '../domain/meter.js'
@@ -15,7 +20,10 @@ import { Timekeeper } from '../domain/timekeeper.js'
 import { addSchedule, cancelSchedule } from '../../../packages/shared/schedule.js'
 import { roomSchema } from '../../../packages/shared/room.js'
 import { registerStaff } from './staff.js'
-import { registerIntegration } from './integration.js'
+import type { WorkspaceBackend } from '../workspace/backend.js'
+import type { Call } from '../workspace/layer-cli.js'
+import { LayerBackend } from '../workspace/layer-backend.js'
+import { registerVersions } from './versions.js'
 import { registerProject } from './project.js'
 import { projectConfig } from '../checkout/project.js'
 import { registerBoard } from './board.js'
@@ -48,6 +56,9 @@ const headers = {
     "default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'; connect-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:",
 }
 interface Config {
+  managed?: boolean
+  storage?: WorkspaceBackend['kind']
+  layerCall?: Call
   publicOrigin?: string
   data: string
   web?: string
@@ -58,6 +69,17 @@ interface Config {
   start?: typeof startCodex
 }
 export async function createApp(config: Config) {
+  if (config.managed)
+    ensure(
+      !config.publicOrigin &&
+        !config.grants?.length &&
+        !config.providers?.length &&
+        !config.codex &&
+        !config.picker &&
+        !config.start &&
+        config.storage !== 'git',
+      '受管演练不允许外部权限。',
+    )
   const remote = config.publicOrigin ? new URL(config.publicOrigin) : undefined
   if (remote)
     ensure(
@@ -68,15 +90,18 @@ export async function createApp(config: Config) {
       '远程入口必须使用完整 HTTPS 源地址。',
     )
   preflight(config.data, config.grants ?? [])
-  const db = new Store(config.data)
+  const git = config.storage === 'git' ? await import('../workspace/git-backend.js') : undefined
+  const db = new Store(config.data, config.managed)
   const offices = new Offices(
     db,
+    git?.gitBackend ?? new LayerBackend(db, config.layerCall),
     !!config.codex && !db.readOnly,
     db.readOnly || remote ? undefined : config.picker,
     db.readOnly ? [] : [...(config.codex ? (['codex'] as const) : []), ...(config.providers ?? [])],
   )
   const queue = new Scheduler(offices, new Control(db, config.start))
   const timers = new Timekeeper(queue)
+  const managed = config.managed ? new ManagedControl(queue) : undefined
   const api = fastify({
     bodyLimit: 48 * 1024,
     requestTimeout: 20_000,
@@ -127,17 +152,24 @@ export async function createApp(config: Config) {
     )
     const path = q.routeOptions.url ?? ''
     if (!path.startsWith('/api/')) return
+    managed?.allow(q.method, path)
     if (mutating)
       ensure(q.headers['content-type']?.split(';')[0] === 'application/json', '请使用 JSON。', 415)
     if (path === '/api/session' && q.method === 'POST') return
     const auth = session(q)
-    if (remote) ensure(!path.includes('/maintenance'), '数据管理仅支持本机操作。', 403)
+    if (remote)
+      ensure(
+        !/\/(maintenance|goals|emergency|learning)(?:\/|$)/.test(path),
+        '该操作仅支持本机所有者。',
+        403,
+      )
     if (auth.account) {
       if (mutating) actions.set(q, auth.account)
       authorize(q, path, auth.account, mutating)
     }
     ensure(!mutating || !db.readOnly, '数据库升级未完成。当前仅可查看记录。', 503)
     ensure(!mutating || q.headers['x-pine-csrf'] === auth.csrf, '请求凭据已失效。', 403)
+    if (mutating) managed?.admit(res)
   })
   api.addHook('preHandler', async (q) => {
     const account = actions.get(q)
@@ -160,6 +192,7 @@ export async function createApp(config: Config) {
     }
   })
   api.addHook('onResponse', async (q, res) => {
+    managed?.record(res.statusCode)
     const actor = actions.get(q)
     if (actor && !db.readOnly)
       db.run(
@@ -189,7 +222,7 @@ export async function createApp(config: Config) {
   })
   api.post('/api/session', async (q, res) => {
     const value = z.strictObject({ ticket: z.string().min(24) }).parse(q.body)
-    const account = issueLink(db, value.ticket)
+    const account = managed ? undefined : issueLink(db, value.ticket)
     ensure(
       account || (ticket && value.ticket === ticket && Date.now() < expires),
       value.ticket.startsWith('pine_')
@@ -241,8 +274,14 @@ export async function createApp(config: Config) {
   registerMaintenance(api, offices, queue)
   registerBoard(api, offices)
   registerStaff(api, offices)
-  registerProject(api, offices)
-  registerIntegration(api, offices)
+  if (!managed) registerProject(api, offices)
+  registerVersions(api, offices, queue.vault)
+  registerEmergency(api, queue, () => queue.goals.suspend())
+  const learningEnabled = !!offices.backend.versions && db.version >= 14 && !db.readOnly && !managed
+  if (learningEnabled) registerLearning(api, queue.learning)
+  if (offices.backend.versions && db.version >= 13) registerGoals(api, queue.goals)
+  if (offices.backend.versions && db.version >= 12) registerIntegrations(api, queue.integration)
+  if (git) (await import('./integration.js')).registerIntegration(api, offices)
   api.get(space + '/runs/:id/monitor', async (q) => {
     const { workspaceId: w, id } = params(q),
       r = db.job(w, id!)
@@ -267,7 +306,12 @@ export async function createApp(config: Config) {
   api.get('/api/workspaces', async (q) => {
     const { account } = session(q),
       lobby = offices.lobby()
-    if (!account) return remote ? { ...lobby, remote: true } : lobby
+    if (!account)
+      return remote
+        ? { ...lobby, remote: true }
+        : learningEnabled
+          ? { ...lobby, learningEnabled: true }
+          : lobby
     return {
       ...lobby,
       account,
@@ -287,8 +331,10 @@ export async function createApp(config: Config) {
     const config = projectConfig(db, w, id!)
     return { base: info.base, dirty: info.dirty, ...(config.enabled ? { project: config } : {}) }
   })
-  api.post('/api/workspaces', async (q) => {
+  api.post('/api/workspaces', async (q, res) => {
     const body = contract.createOffice.parse(q.body)
+    managed?.beforeCommit(res)
+    if (managed) ensure(!body.roots.length, '受管演练只允许创建空办公室。', 403)
     return db.command(undefined, 'create', body, () => offices.create(body.name, body.roots)).data
   })
   function command<T extends { commandId: string }>(
@@ -372,7 +418,12 @@ export async function createApp(config: Config) {
     const { workspaceId: w, id } = params(q)
     const { bytes, kind, version } = queue.vault.get(w, id!)
     const image = kind.startsWith('screenshot.')
-    const filename = kind === 'patch' ? 'changes-' + version + '.patch' : 'report-' + version + '.txt'
+    const filename =
+      kind === 'changes'
+        ? 'changes-' + version + '.txt'
+        : kind === 'patch'
+          ? 'changes-' + version + '.patch'
+          : 'report-' + version + '.txt'
     res.header('Content-Disposition', image ? 'inline' : 'attachment; filename="' + filename + '"')
     res.header('Content-Security-Policy', "default-src 'none'; sandbox")
     return res.type(image ? 'image/png' : 'text/plain; charset=utf-8').send(bytes)
@@ -453,11 +504,14 @@ export async function createApp(config: Config) {
       ensure(existsSync(join(config.web, 'index.html')), '请先执行 pnpm run build 构建网页。')
       registerWeb(api, config.web)
     }
-    if (!db.readOnly) await offices.init(config.grants ?? [])
+    if (managed) await managed.init()
+    else if (!db.readOnly) await offices.init(config.grants ?? [])
     await api.ready()
-    if (!db.readOnly) queue.recover()
-    timers.start()
-    return { api, ticket, offices, queue, timers }
+    if (!managed) {
+      if (!db.readOnly) queue.recover(!remote)
+      timers.start()
+    }
+    return { api, ticket, offices, queue, timers, managed }
   } catch (err) {
     await api.close()
     throw err

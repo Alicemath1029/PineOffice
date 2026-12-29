@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { command, identifier, newTask } from './index.js'
+import { versionId, command, identifier, newTask } from './index.js'
 export const scheduleSchema = z
   .strictObject({
     title: newTask.shape.title,
@@ -10,7 +10,7 @@ export const scheduleSchema = z
     policyVersion: z.int().nonnegative().optional(),
     profileVersion: z.int().nonnegative(),
     projectVersion: z.int().positive().optional(),
-    expectedBase: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    expectedBase: versionId,
     at: z.int().positive().max(8_640_000_000_000_000),
     every: z.int().min(0).max(525600),
     limit: z.int().min(1).max(366),

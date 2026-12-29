@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { requireRunning } from './emergency.js'
 import type { OfficeEvent } from '../../../packages/shared/index.js'
 import type {
   Reason,
@@ -289,10 +290,12 @@ export class CollaborationService {
       key = 'collab/dispatch/' + id
     const prior = s.replay<Response>(w, key, body)
     if (prior) return prior
+    const generation = requireRunning(s)
     this.task(w, id, body.expectedVersion)
     const { info } = await this.offices.inspect(w, body.rootId, true)
     ensure(info.base === body.expectedBase, '仓库基线已更新，请重新规划。')
     const result = s.command(w, key, body, () => {
+      requireRunning(s, generation)
       const task = this.task(w, id, body.expectedVersion)
       const part = s.need<Part>(parts + ' AND task_id=?', w, id)
       const plan = s.need<CollaborationPlan>(plans + ' AND id=?', w, part.planId)

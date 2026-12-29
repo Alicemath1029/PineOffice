@@ -1,3 +1,4 @@
+import { browserLaunchFailure } from '../../apps/server/checkout/browser.js'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test, type TestContext } from 'node:test'
@@ -167,7 +168,7 @@ test('验收不覆盖既有文件，选择器语法错误可定位', async (t) =
     pages: [{ ...blankPage(), selector: '#[' }],
   })
   assert.equal(results[0].status, 'error')
-  assert.equal(results[1].status, 'failed')
+  assert.equal(results[1].status, 'failed', results[1].message)
   assert.match(results[1].message, /选择器/)
   assert.equal(await readFile(join(out, 'desktop.png'), 'utf8'), 'existing')
 })
@@ -300,6 +301,7 @@ test('只读仓库手动预览需授权脚本，按版本保存、幂等重试�
   assert.deepEqual(
     run.results.map((r) => r.status),
     ['passed', 'passed'],
+    JSON.stringify(run.results),
   )
   assert.deepEqual((await status()).config, saved.config)
   assert.equal(await readFile(join(config.grants[0].path, 'index.html'), 'utf8'), '<h1>dirty</h1>')
@@ -310,4 +312,22 @@ test('只读仓库手动预览需授权脚本，按版本保存、幂等重试�
   await denied(c.get(other + suffix), 404)
   await writeFile(join(config.data, 'previews', w, ref.id, 'mobile.png'), 'edited')
   await denied(c.get(endpoint + suffix), 409)
+})
+
+test('区分隔离权限和缺失的浏览器，错误不暴露本机路径', () => {
+  const denied = browserLaunchFailure(
+    new Error(
+      'bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.123: Permission denied (1100) /private/home',
+    ),
+  )
+  assert.match(denied, /拒绝启动/)
+  assert.match(
+    browserLaunchFailure(new Error('[FATAL:content/browser/sandbox_parameters_mac.mm:67] Check failed')),
+    /macOS 沙箱/,
+  )
+  assert.doesNotMatch(denied, /private|install/)
+  assert.match(
+    browserLaunchFailure(new Error("Executable doesn't exist at /private/home")),
+    /install chromium/,
+  )
 })

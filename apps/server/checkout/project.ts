@@ -1,3 +1,4 @@
+import { browserLaunchFailure } from './browser.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,7 +95,11 @@ async function measure(
     colorScheme: 'light',
     isMobile: device.name === 'mobile',
   })
-  const timeout = setTimeout(() => void context.close().catch(() => {}), 12500)
+  let expired = false
+  const timeout = setTimeout(() => {
+    expired = true
+    void context.close().catch(() => {})
+  }, 12500)
   try {
     context.setDefaultTimeout(6000)
     if (renderScripts) {
@@ -245,6 +250,10 @@ async function measure(
             (spec.noOverflow ? '，无水平溢出' : '')),
       metrics: { ...metrics, width, height, route: spec.route, browser: browser.version() },
     }
+  } catch (error) {
+    if (expired || (error instanceof Error && error.name === 'TimeoutError'))
+      return { name, status: 'error', cause: 'timeout', message: spec.route + ' · 浏览器验证超时。' }
+    throw error
   } finally {
     clearTimeout(timeout)
     await context.close().catch(() => {})
@@ -257,14 +266,21 @@ export async function verifyProject(
   config: ProjectConfig,
   isolation: IsolationPolicy = defaultIsolation(),
   progress?: CheckProgress,
+  signal?: AbortSignal,
+  mobileFirst = false,
 ): Promise<Result[]> {
   const c = projectSchema.parse(config),
     names = projectRequirements(c)
   if (!names.length) return []
   const results: Result[] = []
-  const failure = (message: string) =>
-    names.map((name) => results.find((r) => r.name === name) ?? { name, status: 'error' as const, message })
+  const failure = (message: string, cause: Result['cause'] = 'environment') =>
+    names.map(
+      (name) => results.find((r) => r.name === name) ?? { name, status: 'error' as const, message, cause },
+    )
   let home: string | undefined, browser: Browser | undefined
+  const abort = () => {
+    void browser?.close().catch(() => {})
+  }
   let reason = '无法读取所选目录，检查链接、静态目录和资源大小。'
   try {
     const root = await realDir(cwd),
@@ -272,17 +288,19 @@ export async function verifyProject(
     let assets: Assets
     if (c.build || c.test || isolation.requireContainer) {
       progress?.('container')
-      const job = await buildInContainer(root, c, isolation)
+      const job = await buildInContainer(root, c, isolation, undefined, signal)
+      signal?.throwIfAborted()
       results.push(...job.results)
       for (const item of job.results) progress?.(item.name, item.status)
       if (!c.pages.length) return results
       if (c.build && !results.some((r) => r.name === 'build' && r.status === 'passed'))
         return failure('构建未完成，无法核对页面。')
-      if (job.assetError) return failure(job.assetError)
+      if (job.assetError) return failure(job.assetError, job.results.find((r) => r.cause)?.cause)
       assets = job.assets
     } else assets = await projectAssets(root, c.directory, !!c.renderScripts)
     reason = '浏览器启动失败，请检查 Playwright Chromium。'
     home = await mkdtemp(join(tmpdir(), 'pine-verify-'))
+    signal?.throwIfAborted()
     browser = await chromium.launch({
       headless: true,
       chromiumSandbox: true,
@@ -298,8 +316,10 @@ export async function verifyProject(
         '--disable-component-update',
       ],
     })
+    signal?.addEventListener('abort', abort, { once: true })
     for (const [index, spec] of c.pages.entries())
-      for (const device of viewports) {
+      for (const device of mobileFirst ? [...viewports].reverse() : viewports) {
+        signal?.throwIfAborted()
         const name = pageCase(index, device.name)
         progress?.(name)
         try {
@@ -314,9 +334,19 @@ export async function verifyProject(
         progress?.(name, results[results.length - 1].status)
       }
     return results
-  } catch {
-    return failure(reason)
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (home && !browser) reason = browserLaunchFailure(error)
+    return failure(
+      reason,
+      error instanceof Error && error.name === 'TimeoutError'
+        ? 'timeout'
+        : home && !browser
+          ? 'unavailable'
+          : 'environment',
+    )
   } finally {
+    signal?.removeEventListener('abort', abort)
     await browser?.close().catch(() => {})
     if (home) await rm(home, { recursive: true, force: true }).catch(() => {})
   }

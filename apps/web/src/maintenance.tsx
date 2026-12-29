@@ -125,9 +125,8 @@ export function Maintenance({ s, close }: { s: Snapshot; close: () => void }) {
               <>
                 <h3>创建全部办公室的快照</h3>
                 <p>
-                  将在当前工作室的数据目录中保存 SQLite
-                  快照、交付补丁、报告和预览截图。快照与工作室在同一设备上，不包含 Git
-                  仓库、模型登录信息或临时副本。
+                  将在当前工作室的数据目录中保存 SQLite 快照、交付证据、报告和预览截图。这份快照不含 LayerFS
+                  文件和版本、Git 仓库、模型登录信息或临时副本。
                 </p>
               </>
             ) : dialog === 'cancel' ? (
@@ -158,7 +157,7 @@ export function Maintenance({ s, close }: { s: Snapshot; close: () => void }) {
                   份证据及截图。恢复将覆盖工作室当前记录，并停用旧访问凭据和计划任务。
                 </p>
                 <p>
-                  启动时会先保存回滚快照。恢复不会更改本机仓库、Git
+                  启动时会先保存回滚快照。恢复不会更改 LayerFS、本机仓库、Git
                   分支或远程平台。若有运行中的任务或新增活动，恢复会自动取消。
                 </p>
                 <label>

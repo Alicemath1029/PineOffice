@@ -84,6 +84,7 @@ test('准备阶段停止不占调用额度，已提交但用量无效会阻止�
   await client.app.api.close()
   let requests = 0
   const app = await createApp({
+    storage: 'git',
     ...config,
     codex: true,
     start(o) {
@@ -107,7 +108,7 @@ test('准备阶段停止不占调用额度，已提交但用量无效会阻止�
     },
   })
   try {
-    const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+    const c = await Client.connect(app)
     await c.login()
     const w = (await c.lobby()).workspaces[0].id
     const usage = () => c.json<UsageReport>(c.get(scope(w) + '/usage'))
@@ -149,6 +150,7 @@ test(
     const before = await readFile(original, 'utf8')
     let calls = 0
     const app = await createApp({
+      storage: 'git',
       ...config,
       codex: true,
       start(o) {
@@ -176,7 +178,7 @@ test(
       },
     })
     try {
-      const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+      const c = await Client.connect(app)
       await c.login()
       const rootId = (await c.lobby()).available[0].id
       const w = await c.create('容器项目', [rootId])

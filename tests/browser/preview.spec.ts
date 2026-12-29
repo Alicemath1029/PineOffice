@@ -11,6 +11,7 @@ test('项目预览 · 草稿试跑、静态断言、双端截图与保存方案'
     const root = join(temp, 'site')
     await createSample(root)
     const { offices, api, ticket } = await createApp({
+      storage: 'git',
       data: join(temp, 'data'),
       web: resolve(process.env.PINE_PREVIEW_TEST_WEB || 'dist/web'),
       grants: [{ path: root, write: false }],

@@ -55,7 +55,7 @@ export class Store {
   private lock: DatabaseSync
   private pending: OfficeEvent[] | null = null
   listeners = new Set<(e: OfficeEvent) => void>()
-  constructor(dir: string) {
+  constructor(dir: string, managed = false) {
     ensure(resolve(dir) !== '/', '请选择独立的数据目录')
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const stat = statSync(dir)
@@ -66,9 +66,9 @@ export class Store {
       '数据目录需要由当前用户独占，请选择新目录或将其设为 700。',
     )
     this.data = realpathSync(dir)
-    this.lock = lockInstance(this.data)
+    this.lock = lockInstance(this.data, managed)
     try {
-      const store = openStudio(this.data)
+      const store = openStudio(this.data, managed)
       this.db = store.db
       this.readOnly = store.readOnly
       this.version = store.version

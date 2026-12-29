@@ -1,0 +1,83 @@
+import { z } from 'zod'
+import { command, identifier } from './index.js'
+
+const text = (limit: number) =>
+  z
+    .string()
+    .trim()
+    .max(limit)
+    .regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/)
+const key = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,31}$/)
+export const limitsSchema = z.strictObject({
+  attempts: z.int().min(1).max(24),
+  reworks: z.int().min(0).max(3),
+  minutes: z.int().min(1).max(120),
+  parallel: z.int().min(1).max(3),
+  tokens: z.int().min(1).max(2_000_000),
+  dollars: z.number().nonnegative().max(1000),
+})
+export type GoalLimits = z.infer<typeof limitsSchema>
+export const defaultLimits = (): GoalLimits => ({
+  attempts: 6,
+  reworks: 1,
+  minutes: 30,
+  parallel: 2,
+  tokens: 60000,
+  dollars: 0,
+})
+const step = z.strictObject({
+  key,
+  title: text(140).min(1),
+  employeeId: identifier,
+  mode: z.enum(['sample', 'read', 'write']),
+  dependsOn: z.array(key).max(4),
+  sampleFix: z.boolean().optional(),
+})
+export const goalPlan = z.strictObject({
+  title: text(100).min(1),
+  requirement: text(2400).min(1),
+  criteria: text(1200).min(1),
+  constraints: text(800),
+  rootId: identifier,
+  limits: limitsSchema,
+  nodes: z.array(step).min(1).max(12),
+})
+export type GoalStep = z.infer<typeof step>
+export type GoalPlan = z.infer<typeof goalPlan>
+export const createGoal = z.strictObject({ ...command, plan: goalPlan })
+export const changeGoal = z.strictObject({ ...command, expectedVersion: z.int().nonnegative() })
+export const replanGoal = changeGoal.extend({ plan: goalPlan })
+export const completeGoal = changeGoal.extend({ confirmed: z.literal(true) })
+export const approveGoal = completeGoal.extend({ digest: z.string().regex(/^[a-f0-9]{64}$/) })
+export type GoalStatus = 'draft' | 'running' | 'blocked' | 'review' | 'cancelled' | 'completed'
+export type GoalNode = GoalStep & {
+  status: 'waiting' | 'ready' | 'running' | 'passed' | 'blocked' | 'cancelled'
+  attempts: number
+  taskId: string | null
+  runId: string | null
+  revisionId: string | null
+  outputDigest: string | null
+  reason: string
+  delivery: boolean
+}
+export type GoalGeneration = {
+  generation: number
+  plan: GoalPlan
+  nodes: GoalNode[]
+  base: string
+  digest: string
+  checks: string[]
+  approvedAt: number | null
+  expiresAt: number | null
+  usage: { attempts: number; calls: number; tokens: number; dollars: number; unknown: number }
+}
+export type Goal = GoalGeneration & {
+  id: string
+  version: number
+  status: GoalStatus
+  reason: string
+  createdAt: number
+  updatedAt: number
+  history: GoalGeneration[]
+  events: { at: number; generation: number; message: string }[]
+}

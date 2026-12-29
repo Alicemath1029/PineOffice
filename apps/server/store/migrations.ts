@@ -1,3 +1,8 @@
+import { learningSql } from './learning-schema.js'
+import { goalSql } from './goal-schema.js'
+import { emergencySql } from './emergency-schema.js'
+import { qualitySql } from './quality-schema.js'
+import { lifecycleSql } from './lifecycle-schema.js'
 import { timeSql } from './time-schema.js'
 import { executionSql } from './execution-schema.js'
 import { isolationSql } from './isolation-schema.js'
@@ -7,6 +12,7 @@ import { growthSql } from './growth-schema.js'
 import { meetingSql } from './meeting-schema.js'
 import { roomSql } from './room-schema.js'
 import { staffSql } from './staff-schema.js'
+import { versionSql } from './version-schema.js'
 import { integrationSql } from './git-schema.js'
 import { projectSql } from './project-schema.js'
 import { boardSql } from './board-schema.js'
@@ -327,4 +333,8 @@ BEGIN SELECT RAISE(ABORT, 'root detached'); END;
   `DROP INDEX single_writer;
    CREATE UNIQUE INDEX one_writer_per_root ON runs(root_id) WHERE kind='implementation'
     AND status IN ('starting','running','waiting_approval','cancelling','unknown');`,
+  versionSql,
+  qualitySql + lifecycleSql,
+  goalSql + emergencySql,
+  learningSql,
 ]

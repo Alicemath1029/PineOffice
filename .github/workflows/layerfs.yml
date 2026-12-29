@@ -1,0 +1,37 @@
+name: LayerFS host integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - name: Install locked workspace
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build:web
+          pnpm exec playwright install --only-shell chromium
+      - name: Install LayerFS host tools
+        run: |
+          curl --proto '=https' --fail --silent --show-error --location \
+            https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh \
+            --output "$RUNNER_TEMP/layerfs-install.sh"
+          sh "$RUNNER_TEMP/layerfs-install.sh" --version v2.0.1 --no-bundle
+      - name: Exercise real mount and publication in an isolated home
+        run: |
+          export PINE_LAYERFS_BIN="$HOME/.local/bin/layerfs"
+          export PINE_LAYERFS_LIVE=1
+          node --import tsx --import ./tests/workspace/without-git.mjs --test --test-skip-pattern='普通目录拒绝隐含' tests/workspace/*.test.ts
+          node --import tsx --test --test-name-pattern='普通目录拒绝隐含' tests/workspace/layer.test.ts
+          NODE_OPTIONS='--import ./tests/workspace/without-git.mjs' \
+            node_modules/.bin/playwright test -c tests/browser/playwright.config.ts layerfs.spec.ts goals.spec.ts --project=desktop

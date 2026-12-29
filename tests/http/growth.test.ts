@@ -73,6 +73,7 @@ test('年鉴 · 由真实补丁与报告确定参与者，审批前不授予贡�
   const { client, config } = await setup(t, [true])
   await client.app.api.close()
   const app = await createApp({
+    storage: 'git',
     ...config,
     codex: true,
     start(o) {
@@ -89,7 +90,7 @@ test('年鉴 · 由真实补丁与报告确定参与者，审批前不授予贡�
     },
   })
   t.after(() => app.api.close())
-  const c = new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+  const c = await Client.connect(app)
   await c.login()
   const rootId = (await c.lobby()).available[0].id
   const w = await c.create('图书项目', [rootId])

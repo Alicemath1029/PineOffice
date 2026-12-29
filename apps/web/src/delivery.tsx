@@ -49,12 +49,12 @@ function Patch({ item, s }: { s: Snapshot; item: Evidence }) {
             .then(async (r) => {
               if (!r.ok) throw new Error()
               const result = await r.text()
-              set(result.slice(0, 96000) + (result.length > 96000 ? '\n… 请下载查看完整补丁。' : ''))
+              set(result.slice(0, 96000) + (result.length > 96000 ? '\n… 请下载查看完整变更。' : ''))
             })
-            .catch(() => set('补丁不可用，请检查文件。'))
+            .catch(() => set('文件不可用，请检查文件。'))
       }}
     >
-      <summary>查看补丁内容</summary>
+      <summary>{item.kind === 'changes' ? '查看文件变更' : '查看补丁内容'}</summary>
       <pre className="diff">{text || '正在读取…'}</pre>
     </details>
   )
@@ -88,7 +88,7 @@ export function Delivery({
   if (!v) return null
   const run = s.runs.find((r) => r.id === v.sourceRunId)
   const proof = s.artifacts.filter((a) => a.revisionId === v.id)
-  const patch = proof.find((a) => a.kind === 'patch'),
+  const patch = proof.find((a) => a.kind === 'patch' || a.kind === 'changes'),
     report = proof.find((a) => a.kind === 'report')
   const shot = 'screenshot.' + current?.caseId
   const before =
@@ -182,7 +182,7 @@ export function Delivery({
           {patch && (
             <a className="link" href={fileUrl(s.workspace.id, patch.id)} download>
               <DownloadSimpleIcon />
-              下载补丁
+              {patch.kind === 'changes' ? '下载变更记录' : '下载补丁'}
             </a>
           )}
           {report && (

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { request as send } from 'node:http'
+import { duplexPair, Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -6,7 +8,6 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Lobby, Snapshot } from '../../packages/shared/index.js'
-import { createSample } from '../../apps/server/checkout/index.js'
 import { createApp } from '../../apps/server/http/app.js'
 
 export type Server = Awaited<ReturnType<typeof createApp>>
@@ -18,7 +19,7 @@ type Options = {
   picker?: (write: boolean) => Promise<string | null>
 }
 
-export async function setup(t: TestContext, access: boolean[] = []) {
+export async function setup(t: TestContext, access: boolean[] = [], requireLoopback = false) {
   const base = await mkdtemp(join(tmpdir(), 'pine-api-'))
   const machines = new Set<Server>()
   t.after(async () => {
@@ -34,6 +35,7 @@ export async function setup(t: TestContext, access: boolean[] = []) {
   const grants: Grant[] = []
   for (const [index, write] of access.entries()) {
     const path = join(base, 'repo-' + index)
+    const { createSample } = await import('../../apps/server/checkout/index.js')
     await createSample(path)
     grants.push({ path, write })
   }
@@ -46,6 +48,7 @@ export async function setup(t: TestContext, access: boolean[] = []) {
   const config = { data: join(base, 'data'), web, grants }
   const boot = async (options: Options = config) => {
     const app = await createApp({
+      storage: 'git',
       ...options,
       codex: false,
       start() {
@@ -53,8 +56,7 @@ export async function setup(t: TestContext, access: boolean[] = []) {
       },
     })
     machines.add(app)
-    const origin = await app.api.listen({ host: '127.0.0.1', port: 0 })
-    return new Client(app, origin)
+    return Client.connect(app, requireLoopback)
   }
   return { client: await boot(), config, boot }
 }
@@ -64,7 +66,68 @@ export const scope = (w: string) => '/api/workspaces/' + w
 export const lobbyPath = '/api/workspaces'
 export const sessionPath = '/api/session'
 
+// Keep Node's HTTP parser, Fastify hooks, streaming, and cancellation even
+// on workers denied bind(2). Never replace a real network assertion.
+const local = new WeakSet<Server>()
+function inProcess(app: Server, url: string, init: RequestInit) {
+  const [client, server] = duplexPair()
+  Object.assign(server, {
+    localPort: 4173,
+    remoteAddress: '127.0.0.1',
+    setTimeout() {
+      return this
+    },
+  })
+  client.once('close', () => server.destroy())
+  server.once('close', () => client.destroy())
+  app.api.server.emit('connection', server)
+  return new Promise<Response>((resolve, reject) => {
+    const req = send(
+      url,
+      {
+        method: init.method ?? 'GET',
+        headers: Object.fromEntries(new Headers(init.headers)),
+        createConnection: () => client,
+        signal: init.signal ?? AbortSignal.timeout(30000),
+      },
+      (res) => {
+        const headers = new Headers()
+        for (let i = 0; i < res.rawHeaders.length; i += 2)
+          headers.append(res.rawHeaders[i], res.rawHeaders[i + 1])
+        const status = res.statusCode!
+        const empty = [204, 205, 304].includes(status) || init.method === 'HEAD'
+        if (empty) res.resume()
+        resolve(
+          new Response(empty ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), {
+            status,
+            headers,
+          }),
+        )
+      },
+    )
+    req.once('error', reject)
+    req.end(init.body)
+  })
+}
 export class Client {
+  static async connect(app: Server, requireLoopback = false) {
+    try {
+      return new Client(app, await app.api.listen({ host: '127.0.0.1', port: 0 }))
+    } catch (error) {
+      const cause = error as NodeJS.ErrnoException & { address?: string }
+      if (
+        requireLoopback ||
+        process.env.PINE_REQUIRE_LOOPBACK === '1' ||
+        cause.code !== 'EPERM' ||
+        cause.syscall !== 'listen' ||
+        cause.address !== '127.0.0.1'
+      )
+        throw error
+      if (!local.has(app)) console.info('HTTP test transport: in-process duplex (listen EPERM)')
+      local.add(app)
+      return new Client(app, 'http://127.0.0.1:4173')
+    }
+  }
   cookie = ''
   csrf = ''
   constructor(
@@ -72,6 +135,7 @@ export class Client {
     readonly origin: string,
   ) {}
   request(path: string, init: RequestInit = {}) {
+    if (local.has(this.app)) return inProcess(this.app, this.origin + path, init)
     return fetch(this.origin + path, { signal: AbortSignal.timeout(30_000), ...init })
   }
   async json<T>(pending: Promise<Response>, status = 200): Promise<T> {

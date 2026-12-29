@@ -1,5 +1,6 @@
 import { roomSchema, defaultRoom, canArrange, type Room } from '../../../packages/shared/room.js'
 import { profiles } from './staff.js'
+import { directory, freshFile } from '../checkout/io.js'
 import { basename, join, resolve, sep } from 'node:path'
 import { realpathSync, lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -31,9 +32,10 @@ import {
   type DbRevision,
 } from '../store/index.js'
 import { Memory } from './memory.js'
-import { createSample, inspectRepo } from '../checkout/index.js'
+import type { WorkspaceBackend, ImportSource } from '../workspace/backend.js'
 
 export interface Grant {
+  source?: ImportSource
   path: string
   write: boolean
 }
@@ -57,6 +59,7 @@ export class Offices {
   readonly memory: Memory
   constructor(
     readonly store: Store,
+    readonly backend: WorkspaceBackend,
     readonly codex: boolean,
     readonly picker?: (write: boolean) => Promise<string | null>,
     readonly providers: ('codex' | 'claude' | 'gemini')[] = codex ? ['codex'] : [],
@@ -66,7 +69,15 @@ export class Offices {
   async init(grants: Grant[]) {
     const s = this.store,
       samplePath = join(s.data, 'storefront')
-    await createSample(samplePath)
+    const native = !!this.backend.versions
+    const registered = s.one<{ kind: string }>('SELECT kind FROM workspace_storage WHERE singleton=1')
+    if (registered)
+      ensure(
+        registered.kind === this.backend.kind,
+        '工作空间存储模式不匹配，请指定 --storage ' + registered.kind + ' 或选择新的数据目录。',
+      )
+    await this.backend.init(samplePath)
+    if (!registered) s.run('INSERT INTO workspace_storage(singleton,kind) VALUES(1,?)', this.backend.kind)
     for (const [index, item] of [{ path: samplePath, write: true }, ...grants].entries()) {
       const grant = await this.prepare(item, index === 0)
       this.granted.set(grant.id, grant)
@@ -81,6 +92,15 @@ export class Offices {
         }
       }
     }
+    if (native)
+      for (const row of s.all<Root>('SELECT * FROM workspace_roots WHERE sample=0')) {
+        if (
+          row.rootPath === join(s.data, 'projects', row.id) &&
+          this.granted.get(row.id) === undefined &&
+          (await this.backend.identify(row.rootPath)) === row.identity
+        )
+          this.granted.set(row.id, row)
+      }
     if (!s.one('SELECT 1 FROM workspaces')) {
       s.transaction(() => {
         const w = this.create('松林商店', [[...this.granted.keys()][0]])
@@ -89,23 +109,67 @@ export class Offices {
       })
     }
   }
+  async newProject(w: string, b: { commandId: string; name: string; expectedVersion: number }) {
+    const s = this.store
+    const prior = s.replay<{ id: string }>(w, 'project.new', b)
+    if (prior) return prior
+    ensure(this.backend.versions && !this.choosing, '请等待当前导入完成。')
+    this.editable(w, b.expectedVersion)
+    this.choosing = true
+    try {
+      const id = 'project_' + uid()
+      const rootPath = join(s.data, 'projects', id)
+      ensure(
+        (await directory(join(s.data, 'projects'))) === join(s.data, 'projects') &&
+          (await directory(rootPath)) === rootPath,
+        '项目目录不安全。',
+      )
+      await freshFile(join(rootPath, 'README.md'), '# ' + b.name + '\n')
+      const identity = await this.backend.identify(rootPath)
+      const grant: Root = {
+        id,
+        rootPath,
+        label: b.name,
+        workspaceId: w,
+        accessMode: 'write',
+        identity,
+        isPrimary: 0,
+        sample: 0,
+      }
+      const result = s.command(w, 'project.new', b, () => {
+        this.editable(w, b.expectedVersion)
+        this.attach(w, grant)
+        this.rootChanged(w, '已创建项目 · ' + b.name)
+        return { id }
+      })
+      this.granted.set(id, grant)
+      return result.data
+    } finally {
+      this.choosing = false
+    }
+  }
   private async prepare(item: Grant, sample = false, reselect = false): Promise<Root> {
     const s = this.store
     const path = resolve(item.path)
-    ensure(!lstatSync(path).isSymbolicLink(), '请指定原始 Git 目录。')
+    ensure(!lstatSync(path).isSymbolicLink(), '请指定原始项目目录。')
     const root = realpathSync(path)
     ensure(
       sample || (root !== sep && root !== realpathSync(homedir()) && !overlaps(root, s.data)),
-      '请为项目选择独立的非主目录 Git 仓库。',
+      '请为项目选择独立的非主目录。',
     )
-    const { identity } = await inspectRepo(root)
-    ensure(sample || !overlaps(identity, s.data), 'Git 元数据与工作室重叠。')
     const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE root_path=?', root)
-    ensure(!registered || registered.identity === identity, '登记的仓库身份已改变，请检查项目目录。')
-    for (const other of [
+    const others = [
       ...this.granted.values(),
       ...s.all<Root>('SELECT * FROM workspace_roots WHERE root_path!=?', root),
-    ]) {
+    ]
+    for (const other of others) {
+      if (reselect && other.rootPath === root) continue
+      ensure(!overlaps(other.rootPath, root), '禁止重复、嵌套或共享底层仓库的目录。')
+    }
+    const identity = await this.backend.identify(root, item.source)
+    ensure(sample || !this.backend.pathIdentity || !overlaps(identity, s.data), '项目元数据与工作室重叠。')
+    ensure(!registered || registered.identity === identity, '登记的仓库身份已改变，请检查项目目录。')
+    for (const other of others) {
       if (reselect && other.rootPath === root && other.identity === identity) continue
       ensure(
         other.identity !== identity && !overlaps(other.rootPath, root),
@@ -124,7 +188,7 @@ export class Offices {
     }
   }
   assertFree(id: string) {
-    ensure(!this.heldRoots.has(id), '此仓库正在进行 Git 或预览操作，请完成后再试。')
+    ensure(!this.heldRoots.has(id), '此项目正在进行版本或预览操作，请完成后再试。')
   }
   private idle(w: string, id: string) {
     this.assertFree(id)
@@ -178,7 +242,7 @@ export class Offices {
       if (!path) return { id: '' }
       const grant = await this.prepare({ path, write: input.write }, false, true).catch((e) => {
         if (e instanceof Problem) throw e
-        throw new Problem('请选择已提交过的本地 Git 仓库根目录，检查目录权限及仓库大小。')
+        throw new Problem('请选择本地项目根目录，检查权限和项目大小。')
       })
       const id = grant.id
       ensure(!input.rootId || input.rootId === id, '选中的仓库和要重新连接的仓库不同。')
@@ -300,7 +364,7 @@ export class Offices {
   }
   async inspect(w: string, id: string, write: boolean) {
     const root = this.root(w, id, write)
-    const info = await inspectRepo(root.rootPath)
+    const info = await this.backend.inspect(root.rootPath)
     ensure(root.identity === info.identity, '仓库身份已更改。')
     return { root, info }
   }
@@ -311,6 +375,7 @@ export class Offices {
     (SELECT COUNT(*) FROM approvals a JOIN runs r ON r.id=a.run_id WHERE r.workspace_id=w.id AND a.status='pending') pending
     FROM workspaces w ORDER BY w.created_at,w.rowid`)
     return {
+      storage: this.backend.kind,
       readOnly: this.store.readOnly,
       picker: !!this.picker,
       workspaces,
@@ -463,13 +528,20 @@ export class Offices {
     const events = s.all<OfficeEvent>(eventSql + ' WHERE workspace_id=? ORDER BY seq DESC LIMIT 120', w)
     const tasks = s
       .all<DbTask>(
-        'SELECT * FROM tasks WHERE workspace_id=?' +
+        (s.version >= 13
+          ? `SELECT tasks.*,
+          (SELECT goal_id FROM goal_nodes n WHERE n.task_id=tasks.id) goal_id,
+          EXISTS (SELECT 1 FROM goal_nodes n JOIN goals g ON n.goal_id=g.id AND n.generation=g.generation
+           WHERE n.task_id=tasks.id AND g.status='running') goal_managed
+          FROM tasks WHERE workspace_id=?`
+          : 'SELECT * FROM tasks WHERE workspace_id=?') +
           s.visibleTasks +
           ' ORDER BY updated_at DESC,rowid DESC',
         w,
       )
-      .map(({ acceptanceJson, workspaceId, ...task }): Task => ({
+      .map(({ acceptanceJson, workspaceId, goalId, goalManaged, ...task }): Task => ({
         ...task,
+        ...(goalId ? { goalId, goalManaged: !!goalManaged } : {}),
         requirements: JSON.parse(acceptanceJson),
       }))
     const ids = new Set(tasks.map((t) => t.id))
@@ -515,13 +587,15 @@ export class Offices {
       tasks,
       roots: roots.filter((r) => !detached.has(r.id)).map((r) => this.directory(r)),
       detached: roots.filter((r) => detached.has(r.id)).map((r) => this.directory(r)),
-      runs: s.all<Run>(
-        `SELECT ${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,result,instruction FROM runs WHERE workspace_id=? ORDER BY rowid DESC`,
-        w,
-      ),
+      runs: s
+        .all<Run & { inputs?: string }>(
+          `SELECT ${s.version >= 11 && this.backend.versions ? '(SELECT json_group_array(revision_id) FROM run_inputs WHERE run_id=runs.id) inputs,' : ''}${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,result,instruction FROM runs WHERE workspace_id=? ORDER BY rowid DESC`,
+          w,
+        )
+        .map(({ inputs, ...r }) => (inputs ? { ...r, inputRevisionIds: JSON.parse(inputs) } : r)),
       revisions: s
         .all<DbRevision>(
-          `SELECT v.id,v.task_id,v.source_run_id,v.base_commit,v.tree_hash,v.files_json,v.created_at FROM revisions v JOIN tasks t ON v.task_id=t.id WHERE t.workspace_id=? ORDER BY v.rowid DESC`,
+          `SELECT v.id,v.task_id,v.source_run_id,v.base_commit,v.tree_hash,v.files_json,v.created_at${s.version >= 11 ? ',(SELECT commit_id FROM revision_checkpoints WHERE revision_id=v.id) AS checkpoint_id' : ''} FROM revisions v JOIN tasks t ON v.task_id=t.id WHERE t.workspace_id=? ORDER BY v.rowid DESC`,
           w,
         )
         .map(({ filesJson, ...r }) => ({ ...r, files: JSON.parse(filesJson) })),

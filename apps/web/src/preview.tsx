@@ -38,7 +38,7 @@ export function Preview({ s, close }: { s: Snapshot; close: () => void }) {
     <Modal title="项目预览" close={close} wide>
       <div className="pad stack preview-panel">
         {!root ? (
-          <div className="hint">请在仓库设置里连接一个已授权的 Git 仓库。内置样例使用固定的验收条件。</div>
+          <div className="hint">请在仓库设置里连接一个已授权的项目。内置样例使用固定的验收条件。</div>
         ) : (
           <>
             <div className="preview-bar">

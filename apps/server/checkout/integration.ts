@@ -1,3 +1,4 @@
+import { requireRunning } from '../domain/emergency.js'
 export { integrationSql } from '../store/git-schema.js'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
@@ -22,11 +23,19 @@ import { Vault } from '../domain/evidence.js'
 import type { Offices } from '../domain/offices.js'
 import { ensure, Problem, redact, sha, uid } from '../store/index.js'
 import { inspectTree, type Repository } from './git.js'
-import { assertHash, freshFile, git, gitBinary, isMissing, lines, MiB, validateName } from './io.js'
+import { assertHash, git, gitBinary, lines } from './git-cli.js'
+import { freshFile, isMissing, MiB, validateName } from './io.js'
 
 type Pull = Extract<GitIntent, { kind: 'pull' }>
 type Preview = Omit<GitPlan, 'ticket' | 'expires'>
-type Pending = { w: string; id: string; intent: GitIntent; digest: string; expires: number }
+type Pending = {
+  generation: number
+  w: string
+  id: string
+  intent: GitIntent
+  digest: string
+  expires: number
+}
 type Context = {
   dir: string
   repo: string
@@ -314,7 +323,7 @@ export async function publishPull(input: Pull, preview: Preview, remote: Transpo
   )
   return link
 }
-async function sendPull(ctx: Context, input: Pull, preview: Preview) {
+async function sendPull(ctx: Context, input: Pull, preview: Preview, guard: () => void) {
   const { gh, remote } = ctx
   ensure(gh && remote, '请先配置 GitHub origin 并安装、登录 gh。')
   const env = {
@@ -325,8 +334,9 @@ async function sendPull(ctx: Context, input: Pull, preview: Preview) {
     GH_PAGER: 'cat',
   }
   const url = 'https://github.com/' + remote + '.git'
-  const github = async (...args: string[]) =>
-    (
+  const github = async (...args: string[]) => {
+    guard()
+    return (
       await exec(gh, args, {
         cwd: ctx.dir,
         timeout: 30000,
@@ -335,10 +345,12 @@ async function sendPull(ctx: Context, input: Pull, preview: Preview) {
         env: { ...cleanEnv, ...env },
       })
     ).stdout.trim()
+  }
   // Both commands operate on a clean, server-owned bare repo. Never honor
   // .git/config URL rewrites, proxy settings, helpers or push hooks from the project.
-  const network = async (...args: string[]) =>
-    (
+  const network = async (...args: string[]) => {
+    guard()
+    return (
       await git(
         ctx.repo,
         [
@@ -353,6 +365,7 @@ async function sendPull(ctx: Context, input: Pull, preview: Preview) {
         { ...ctx.env, ...env },
       )
     ).toString()
+  }
   const source = ref(input.source)
   try {
     await github('auth', 'status', '--hostname', 'github.com')
@@ -438,6 +451,7 @@ async function updateBranch(
       [next, ...parents.map((x) => '^' + x), ''].join('\n'),
       32 * MiB,
     )
+    await verify()
     await pipe(
       ctx.repo,
       ['unpack-objects', '-q'],
@@ -716,12 +730,14 @@ export class GitIntegration {
     })
   }
   plan(w: string, id: string, input: GitIntent) {
+    const generation = requireRunning(this.store)
     return this.scratch(w, id, input, async (_, p, digest): Promise<GitPlan> => {
       const ticket = uid(),
         expires = Date.now() + 5 * 60_000
       for (const [key, item] of this.tickets)
         if (item.expires < Date.now() || this.tickets.size >= 64) this.tickets.delete(key)
-      this.tickets.set(ticket, { w, id, intent: input, expires, digest })
+      requireRunning(this.store, generation)
+      this.tickets.set(ticket, { w, id, intent: input, expires, digest, generation })
       return { ...p.preview, ticket, expires }
     })
   }
@@ -742,6 +758,8 @@ export class GitIntegration {
       pending && pending.id === id && pending.w === w && pending.expires > Date.now(),
       '预检已失效或已使用，请重新预检。',
     )
+    const guard = () => requireRunning(s, pending.generation)
+    guard()
     this.tickets.delete(body.ticket)
     const input = pending.intent
     return this.scratch(w, id, input, async (ctx, p, digest) => {
@@ -750,6 +768,7 @@ export class GitIntegration {
       const { dir: _, repo: __, env: ___, ...view } = ctx
       const verify = async () => {
         ensure(JSON.stringify(view) === JSON.stringify(await this.inspect(w, id)), changed)
+        guard()
         ensure(pending.expires > Date.now(), '预检已过期，请重新确认。')
       }
       await verify()
@@ -793,7 +812,7 @@ export class GitIntegration {
       let oid = p.preview.from,
         url: string | null = null
       try {
-        if (input.kind === 'pull') url = await sendPull(ctx, input, p.preview)
+        if (input.kind === 'pull') url = await sendPull(ctx, input, p.preview, guard)
         else oid = await updateBranch(ctx, input, p, body.resolutions, verify)
       } catch (error) {
         finish(input.kind === 'pull' ? 'unconfirmed' : 'failed', oid, null)

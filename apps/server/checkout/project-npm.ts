@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { assertHash, fixedFile, git, MiB } from './io.js'
+import { fixedFile, MiB } from './io.js'
 
 export class NpmCacheError extends Error {}
 
@@ -70,12 +70,16 @@ function tarballs(bytes: Buffer) {
 // Bind only the committed blob. No working-tree contents, user cache, npm
 // configuration or repository-controlled command is consulted for consent.
 export async function npmLock(root: string, base: string) {
+  const { git, assertHash } = await import('./git-cli.js')
   assertHash(base)
   const bytes = await git(root, ['cat-file', 'blob', base + ':package-lock.json'], {}, maxLock).catch(
     () => {
       throw new NpmCacheError('请在根目录提交不超过 2 MiB 的 package-lock.json。')
     },
   )
+  return lockInfo(bytes)
+}
+export function lockInfo(bytes: Buffer) {
   return { digest: digest(bytes), count: tarballs(bytes).size }
 }
 
