@@ -10,6 +10,7 @@ import type {
 } from '../../../packages/shared/planning.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
 import { Assignments } from './assignments.js'
+import { EngineeringSummary, RepositoryOverview, writeScopeLabel } from './engineering.js'
 import { client, useAction, useStudio } from './client.js'
 import { Warning } from './ui.js'
 import './planning.css'
@@ -36,6 +37,17 @@ type Reference = { query: PlanningQuery; plan: PlanningPreview }
 function Development({ s, plan }: { s: Snapshot; plan: PlanningPreview }) {
   const { proposal, goal } = plan
   if (!proposal.development.length && !goal) return null
+  const steps = goal
+    ? goal.nodes.map((node) => ({
+        ...node,
+        dependsOn: node.dependsOn.map((key) => goal.nodes.findIndex((parent) => parent.key === key)),
+      }))
+    : proposal.development.map((node) => ({
+        ...node,
+        review: false,
+        employeeId: undefined,
+        writeScope: undefined,
+      }))
   return (
     <section className="stack tight">
       <h3>{plan.action === 'text' ? '验收方案后再安排' : '研发步骤'}</h3>
@@ -59,13 +71,14 @@ function Development({ s, plan }: { s: Snapshot; plan: PlanningPreview }) {
         </div>
       )}
       <ol className="planning-path">
-        {proposal.development.map((step, i) => {
-          const member = s.staff?.find((p) => p.id === goal?.nodes[i]?.employeeId)
+        {steps.map((step, i) => {
+          const member = s.staff?.find((p) => p.id === step.employeeId)
           return (
             <li key={i}>
               <strong>{step.title}</strong>
               <small>
-                {step.mode === 'read' ? '只读分析' : '修改副本'}
+                {step.review ? '独立审查' : step.mode === 'read' ? '只读分析' : '修改副本'}
+                {plan.engineering && step.mode === 'write' && ' · ' + writeScopeLabel(step.writeScope)}
                 {member &&
                   ' · ' +
                     member.name +
@@ -120,7 +133,13 @@ function ReviewPlan({
       </div>
       <div className="hint stack tight">
         <strong>{model ? '本次只拟订计划' : proposal.title}</strong>
-        <p>{model ? '只向规划人发送目标、材料和验收要求。收到建议后由你确认下一步。' : proposal.summary}</p>
+        <p>
+          {model
+            ? plan.repository
+              ? '目标、材料、验收要求和仓库索引摘要将发送给规划人。请先核对摘要中的路径和脚本名称。'
+              : '只向规划人发送目标、材料和验收要求。收到建议后由你确认下一步。'
+            : proposal.summary}
+        </p>
         {!model && proposal.route === 'mixed' && !draft && (
           <p>本轮仅交付文字方案。验收后可在本机选择项目，另行核对研发草稿并授权。</p>
         )}
@@ -146,6 +165,10 @@ function ReviewPlan({
           </>
         )}
       </div>
+      {plan.repository && plan.repositoryBase && (
+        <RepositoryOverview index={plan.repository} base={plan.repositoryBase} />
+      )}
+      {plan.engineering && proposal.route !== 'read' && <EngineeringSummary config={plan.engineering} />}
       {text && <Assignments s={s} plan={text} />}
       {!model && <Development plan={plan} s={s} />}
       <details>
@@ -255,6 +278,7 @@ export function PlanningComposer({
   const [criteria, write] = useState(brief.requirements.join('\n'))
   const [supplement, explain] = useState('')
   const [review, preview] = useState<Reference>()
+  const [inspectRepository, allowIndex] = useState(false)
   const [questions, ask] = useState<string[]>([])
   // Changing the original request needs a fresh plan. The accepted handoff
   // and revision flows pin the original intent and cannot detach from it.
@@ -264,6 +288,9 @@ export function PlanningComposer({
   const revision = !fresh && !planner && !handoff
   const local = lobby.storage === 'layerfs' && !lobby.remote
   const roots = s.roots.filter((root) => root.available && !root.sample)
+  const selectedRoot = roots.find((root) => root.id === brief.rootId)
+  const mustInspect = !!((planner || handoff) && origin?.repository)
+  const canInspect = local && !revision && !!selectedRoot && (brief.route !== 'text' || mustInspect)
   const blocked = busy || network !== 'online' || s.workspace.status !== 'active'
   const requirements = criteria
     .split('\n')
@@ -275,7 +302,7 @@ export function PlanningComposer({
       : requirements.length !== new Set(requirements).size
         ? '请合并重复的验收标准。'
         : ''
-  const valid = brief.request.trim() && !problem
+  const valid = brief.request.trim() && !problem && (!mustInspect || (canInspect && inspectRepository))
   const patch = (changes: Partial<PlanningBrief>) => edit((prev) => ({ ...prev, ...changes }))
   const heading = useRef<HTMLDivElement>(null)
   const mounted = useRef(true)
@@ -287,8 +314,10 @@ export function PlanningComposer({
   }, [])
   useEffect(() => {
     // Preserve the draft across tab switches, never carry over authorization.
-    if (!active) preview(undefined)
-    else if (review || questions.length) heading.current?.scrollIntoView({ block: 'start' })
+    if (!active) {
+      preview(undefined)
+      allowIndex(false)
+    } else if (review || questions.length) heading.current?.scrollIntoView({ block: 'start' })
   }, [active, review, questions])
   if (!active) return null
   const inspect = (useModel = false) =>
@@ -306,8 +335,13 @@ export function PlanningComposer({
             }
           : {}),
         ...(useModel ? { useModel: true } : {}),
+        ...(canInspect && inspectRepository ? { inspectRepository: true } : {}),
       }
-      const plan = await client.post<PlanningPreview>('/planning/preview', query)
+      const plan = await client.post<PlanningPreview>(
+        '/planning/preview',
+        query,
+        query.inspectRepository ? 60000 : 20000,
+      )
       if (plan.action === 'ask') {
         if (planner) compose(true)
         ask(
@@ -402,7 +436,10 @@ export function PlanningComposer({
                         任务方向
                         <select
                           value={brief.route}
-                          onChange={(e) => patch({ route: e.target.value as PlanningBrief['route'] })}
+                          onChange={(e) => {
+                            allowIndex(false)
+                            patch({ route: e.target.value as PlanningBrief['route'] })
+                          }}
                         >
                           {Object.entries(routes).map(([key, name]) => (
                             <option key={key} value={key}>
@@ -444,6 +481,9 @@ export function PlanningComposer({
                 </label>
                 {team}
                 <p className="sub">原始需求和验收要求保持不变。仅在你确认后重新执行。</p>
+                {origin?.repository && (
+                  <p className="sub">保留原项目与索引关联，本轮仅调整文字方案，不读取仓库。</p>
+                )}
               </>
             )}
             {planner && <p className="hint">规划人已提交建议，尚未派发。查看计划不会调用模型。</p>}
@@ -460,7 +500,11 @@ export function PlanningComposer({
                 关联研发项目
                 <select
                   value={brief.rootId ?? ''}
-                  onChange={(e) => patch({ rootId: e.target.value || undefined })}
+                  disabled={mustInspect}
+                  onChange={(e) => {
+                    allowIndex(false)
+                    patch({ rootId: e.target.value || undefined })
+                  }}
                 >
                   <option value="">暂不选择</option>
                   {roots.map((root) => (
@@ -471,6 +515,25 @@ export function PlanningComposer({
                 </select>
               </label>
             )}
+            {canInspect && (
+              <div className="stack tight">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={inspectRepository}
+                    onChange={(e) => allowIndex(e.target.checked)}
+                  />
+                  允许读取仓库基线并分析相关文件
+                </label>
+                <p className="sub">
+                  {mustInspect
+                    ? '此方案已关联仓库索引，继续前需再次核对同一项目的基线。'
+                    : '工程写入须先读取仓库。只分析已提交的副本，不执行脚本。'}
+                  {fresh && '授权模型规划后，规划人会收到含相对路径的索引摘要。'}
+                </p>
+              </div>
+            )}
+            {mustInspect && !canInspect && <Warning text="请在本机恢复原项目连接，再读取仓库基线。" />}
             {fresh && (
               <p className="sub">本地预览不调用模型。也可先核对规划人和费用，再单独授权模型拟订计划。</p>
             )}

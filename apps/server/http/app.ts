@@ -325,7 +325,7 @@ export async function createApp(config: Config) {
   registerMaintenance(api, offices, queue)
   registerBoard(api, offices)
   registerStaff(api, offices)
-  if (!managed) registerProject(api, offices)
+  if (!managed) registerProject(api, offices, !!remote)
   registerVersions(api, offices, queue, !!remote)
   registerEmergency(api, queue, () => queue.goals.suspend())
   const learningEnabled = !!offices.backend.versions && db.version >= 14 && !db.readOnly && !managed

@@ -15,7 +15,7 @@ function policy(s: Store, r: DbRun) {
     '项目验证配置已变更，请重新确认。',
   )
   return JSON.stringify({
-    evaluatorVersion,
+    evaluatorVersion: project.engineering ? 'pine-engineering/1' : evaluatorVersion,
     projectNodeImage,
     project,
     isolation: getIsolation(s, r.workspaceId),

@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
-import { ArrowRightIcon, ClockIcon, ShieldCheckIcon } from '@phosphor-icons/react'
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { ArrowRightIcon, ClockIcon, MagnifyingGlassIcon, ShieldCheckIcon } from '@phosphor-icons/react'
 import { runLabel, type Task, type Run, type Snapshot } from '../../../packages/shared/index.js'
 import { formatLabel } from '../../../packages/shared/general.js'
 import { useStudio } from './client.js'
@@ -119,6 +119,9 @@ type Filter = keyof typeof filters
 export function Progress({ s, open }: ListProps) {
   const [filter, setFilter] = useState<Filter>()
   const [selected, select] = useState('')
+  const [query, search] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const needle = query.trim().toLocaleLowerCase()
   const running = new Map<string, Run>()
   for (const run of s.runs) {
     if (!live(run)) continue
@@ -126,20 +129,29 @@ export function Progress({ s, open }: ListProps) {
     if (!current || current.status === 'queued' || run.status === 'waiting_approval')
       running.set(run.taskId, run)
   }
+  const matches = (t: Task) =>
+    !needle ||
+    t.title.toLocaleLowerCase().includes(needle) ||
+    (t.details ?? '').toLocaleLowerCase().includes(needle)
   // Recent state contains every open task and every unresolved run. Count
   // tasks once, even if several actions are awaiting a decision on one run.
   const groups: Record<Filter, Task[]> = { active: [], approval: [], review: [] }
   const recent: Task[] = []
   for (const t of s.tasks) {
+    if (!matches(t)) continue
     const run = running.get(t.id)
     if (run?.status === 'waiting_approval') groups.approval.push(t)
     else if (run || t.status === 'active') groups.active.push(t)
     else if (t.status === 'in_review') groups.review.push(t)
-    else if (recent.length < 3) recent.push(t)
+    else if (needle || recent.length < 3) recent.push(t)
   }
-  const items = filter ? groups[filter] : [...groups.approval, ...groups.review, ...groups.active]
+  const items = filter
+    ? groups[filter]
+    : needle
+      ? [...groups.approval, ...groups.review, ...groups.active, ...recent]
+      : [...groups.approval, ...groups.review, ...groups.active]
   const previous = s.tasks.find((t) => t.id === selected)
-  const moved = previous && !items.includes(previous) && (filter || !recent.includes(previous))
+  const moved = !needle && previous && !items.includes(previous) && (filter || !recent.includes(previous))
   const row = (t: Task) => (
     <TaskRow
       key={t.id}
@@ -155,6 +167,34 @@ export function Progress({ s, open }: ListProps) {
   )
   return (
     <section className="progress" aria-label="工单进度">
+      <div className="row progress-search">
+        <MagnifyingGlassIcon />
+        <input
+          ref={searchInput}
+          className="grow"
+          type="search"
+          value={query}
+          aria-label="搜索工单"
+          placeholder="搜索标题或说明"
+          onChange={(e) => {
+            select('')
+            search(e.target.value)
+          }}
+        />
+        {query && (
+          <button
+            className="link"
+            type="button"
+            onClick={() => {
+              select('')
+              search('')
+              searchInput.current?.focus()
+            }}
+          >
+            清除关键词
+          </button>
+        )}
+      </div>
       <div className="progress-filters" role="group" aria-label="按工单状态筛选">
         {(Object.keys(filters) as Filter[]).map((key) => (
           <button
@@ -180,7 +220,9 @@ export function Progress({ s, open }: ListProps) {
       )}
       {items.map(row)}
       {!items.length && (filter || !recent.length) && (
-        <Empty>{filter ? '暂无' + filters[filter] + '工单' : '暂无工单'}</Empty>
+        <Empty>
+          {needle ? '没有找到匹配的工单' : filter ? '暂无' + filters[filter] + '工单' : '暂无工单'}
+        </Empty>
       )}
       {moved && (
         <>
@@ -188,7 +230,7 @@ export function Progress({ s, open }: ListProps) {
           {row(previous)}
         </>
       )}
-      {!filter && recent.length > 0 && (
+      {!filter && !needle && recent.length > 0 && (
         <>
           <h3 className="group-title">最近更新</h3>
           {recent.map(row)}

@@ -15,7 +15,7 @@ const project =
 const inspect =
   /查看|阅读|检查|审查|评审|审阅|梳理|分析|解释|只读|排查|查找|定位|理解|怎么实现|如何实现|\b(?:inspect|review|read|explain|analy[sz]e|audit|trace)\b/i
 const change =
-  /开发|实现|修复|修正|重构|新增|增加|增添|添加|改造|修改|调整|优化|更新|改成|改为|编程|搭建|构建|创建|制作|做一|做个|改下|编写|写一|写入|\b(?:build|develop|implement|launch|create|fix|refactor|change|add|update|modify)\b/i
+  /开发|实现|修复|修正|完善|重构|新增|增加|增添|添加|改造|修改|调整|优化|更新|改成|改为|编程|搭建|构建|创建|制作|做一|做个|改下|编写|写一|写入|\b(?:build|develop|implement|launch|create|fix|refactor|change|add|update|modify)\b/i
 const concept =
   /调研|策划|规划|需求分析|可行性|商业分析|市场分析|值得做|方案|评估|\b(?:research|feasibility|plans?|evaluate)\b/i
 const noWrite =
@@ -48,7 +48,7 @@ function inferRoute(original: string): PlanRoute {
   if (/什么是|如何开发|如何搭建|怎么开发|\bhow (?:to|can i)\b/i.test(request)) return 'text'
   if (
     inspect.test(request) &&
-    !/修复|修改|重构|新增|添加|优化|改成|改为|\b(?:fix|add|refactor|modify)\b/i.test(request)
+    !/修复|修改|完善|重构|新增|添加|优化|改成|改为|\b(?:fix|add|refactor|modify)\b/i.test(request)
   )
     return 'read'
   return change.test(request) ? 'write' : 'text'

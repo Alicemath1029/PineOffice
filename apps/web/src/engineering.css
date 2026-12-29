@@ -1,0 +1,20 @@
+.engineering-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.engineering-summary summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.engineering-summary code {
+  font-size: 12px;
+  user-select: all;
+}
+.engineering-summary details p,
+details.engineering-summary p {
+  margin-top: 6px;
+}
+.repository-context {
+  white-space: pre-wrap;
+  user-select: text;
+}

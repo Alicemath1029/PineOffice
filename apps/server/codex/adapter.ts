@@ -16,6 +16,8 @@ import {
 export interface CodexOptions extends ApprovalHooks {
   /** A single, ephemeral text request. No project snapshot, tools or proposals. */
   textOnly?: boolean
+  /** Bound by the scheduler to verified, immutable inputs of an engineering task. */
+  engineering?: { changed: string[]; integrated: boolean; review: boolean; writeScope?: 'source' | 'tests' }
   provider?: 'claude' | 'gemini' | 'codex'
   resume?: { threadId: string; input: number; output: number; cached: number }
   model?: string

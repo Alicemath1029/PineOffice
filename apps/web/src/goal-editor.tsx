@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowLeftIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react'
 import { sampleTitle, sampleDetails, type Snapshot } from '../../../packages/shared/index.js'
 import {
@@ -10,6 +10,8 @@ import {
 } from '../../../packages/shared/goals.js'
 import { client, useAction } from './client.js'
 import { Warning } from './ui.js'
+import type { ProjectConfig } from '../../../packages/shared/project.js'
+import { RepositoryDetails, ScopeNote, writeScopeLabel } from './engineering.js'
 
 function newStep(s: Snapshot, sample: boolean, nodes: GoalStep[] = []): GoalStep {
   let n = 1
@@ -48,6 +50,26 @@ const limits: [keyof GoalLimits, string, number, number][] = [
   ['dollars', '费用上限（美元）', 0, 1000],
 ]
 
+function finalWrite(nodes: GoalStep[], step: GoalStep) {
+  return step.mode === 'write' && !nodes.some((n) => n.mode === 'write' && n.dependsOn.includes(step.key))
+}
+
+function reviewProblem(nodes: GoalStep[]) {
+  for (const step of nodes) {
+    if (!step.review) continue
+    if (nodes.some((n) => n.mode === 'write' && n.employeeId === step.employeeId))
+      return '独立审查人不能参与本版的任何写入，请另选负责人。'
+    if (nodes.some((n) => n.dependsOn.includes(step.key)))
+      return '独立审查必须是最后一环，请先移除其他步骤对它的依赖。'
+    if (
+      step.dependsOn.length !== 1 ||
+      !nodes.some((n) => n.key === step.dependsOn[0] && finalWrite(nodes, n))
+    )
+      return '每项独立审查应只依赖一个最终交付的写入步骤。'
+  }
+  return ''
+}
+
 function dependencyChoices(nodes: GoalStep[], step: GoalStep) {
   const excluded = new Set([step.key])
   // Do not offer descendants, even if the plan was entered out of order.
@@ -57,7 +79,12 @@ function dependencyChoices(nodes: GoalStep[], step: GoalStep) {
   const hasSource =
     step.mode === 'read' && nodes.some((n) => n.mode === 'write' && step.dependsOn.includes(n.key))
   return nodes.filter(
-    (n) => !excluded.has(n.key) && !step.dependsOn.includes(n.key) && (!hasSource || n.mode !== 'write'),
+    (n) =>
+      !n.review &&
+      !excluded.has(n.key) &&
+      !step.dependsOn.includes(n.key) &&
+      (!hasSource || n.mode !== 'write') &&
+      (!step.review || (!step.dependsOn.length && finalWrite(nodes, n))),
   )
 }
 
@@ -95,6 +122,30 @@ export function GoalEditor({
       nodes.filter((item) => item.mode === 'write' && n.dependsOn.includes(item.key)).length > 1,
   )
   const needWrite = nodes.some((n) => n.mode !== 'read')
+  const writableId =
+    !sample && needWrite && root?.available && root.accessMode === 'write' ? root.id : undefined
+  const [profile, setProfile] = useState<{ id: string; engineering?: boolean }>()
+  useEffect(() => {
+    if (!writableId) return
+    let active = true
+    client
+      .get<{ config: ProjectConfig }>('/roots/' + encodeURIComponent(writableId) + '/preview')
+      .then(({ config }) => {
+        if (active) setProfile({ id: writableId, engineering: !!config.engineering })
+      })
+      .catch(() => {
+        if (active) setProfile({ id: writableId })
+      })
+    return () => {
+      active = false
+    }
+  }, [writableId])
+  const engineering =
+    writableId &&
+    (profile?.id === writableId
+      ? profile.engineering
+      : original?.plan.rootId === writableId && !!original.engineering)
+  const issue = reviewProblem(nodes)
   const unavailable =
     !root?.available ||
     (needWrite && root.accessMode !== 'write') ||
@@ -109,7 +160,7 @@ export function GoalEditor({
       className="pad stack goal-view"
       onSubmit={(e) => {
         e.preventDefault()
-        if (!complete || unavailable || invalidRead || busy) return
+        if (!complete || unavailable || invalidRead || issue || busy) return
         void act(async () => {
           const id = original
             ? await client.command('/goals/' + original.id + '/replan', {
@@ -153,14 +204,18 @@ export function GoalEditor({
                 const next = !!s.roots.find((r) => r.id === id)?.sample
                 patch({
                   rootId: id,
-                  nodes:
+                  repository: undefined,
+                  nodes: nodes.map((n) =>
                     next === sample
-                      ? nodes
-                      : nodes.map((n) => ({
+                      ? { ...n, writeScope: undefined }
+                      : {
                           ...n,
                           mode: next ? 'sample' : 'read',
+                          writeScope: undefined,
+                          review: undefined,
                           sampleFix: next ? true : undefined,
-                        })),
+                        },
+                  ),
                 })
               }}
             >
@@ -179,6 +234,15 @@ export function GoalEditor({
               ))}
             </select>
           </label>
+          {plan.repository && (
+            <>
+              <RepositoryDetails repository={plan.repository} />
+              <p className="sub">沿用当前基线的仓库索引。切换项目或修改原始需求会移除索引。</p>
+            </>
+          )}
+          {nodes.some((n) => n.writeScope) && (
+            <p className="sub">切换项目会清除所有步骤的写入范围。更改执行方式会清除该步范围。</p>
+          )}
           <label>
             原始需求
             <textarea
@@ -187,7 +251,7 @@ export function GoalEditor({
               rows={3}
               value={plan.requirement}
               placeholder="说明需求背景、范围与预期结果"
-              onChange={(e) => patch({ requirement: e.target.value })}
+              onChange={(e) => patch({ requirement: e.target.value, repository: undefined })}
             />
           </label>
           <label>
@@ -249,6 +313,10 @@ export function GoalEditor({
               ? '演练按依赖顺序执行，不调用模型。'
               : '只读步骤提供分析摘要。写入步骤传递独立检查点，多份输入须先通过集成。'}
           </p>
+          {engineering && <ScopeNote />}
+          {writableId && profile?.id === writableId && profile.engineering === undefined && (
+            <Warning text="未能读取项目验收配置，请重新打开目标核对写入范围。" />
+          )}
           {nodes.map((step, i) => {
             const candidates = dependencyChoices(nodes, step)
             return (
@@ -298,17 +366,46 @@ export function GoalEditor({
                     <label>
                       执行方式
                       <select
-                        value={step.mode}
-                        onChange={(e) => change(step.key, { mode: e.target.value as 'read' | 'write' })}
+                        value={step.review ? 'review' : step.mode}
+                        onChange={(e) =>
+                          change(step.key, {
+                            mode: e.target.value === 'write' ? 'write' : 'read',
+                            review: e.target.value === 'review' ? true : undefined,
+                            writeScope: undefined,
+                          })
+                        }
                       >
                         <option value="read">只读分析</option>
                         <option value="write" disabled={root?.accessMode !== 'write'}>
                           修改副本
                         </option>
+                        <option value="review" disabled={root?.accessMode !== 'write'}>
+                          独立审查
+                        </option>
                       </select>
                     </label>
                   )}
                 </div>
+                {step.mode === 'write' && (engineering || step.writeScope) && (
+                  <label>
+                    写入范围
+                    <select
+                      value={step.writeScope ?? ''}
+                      onChange={(e) =>
+                        change(step.key, {
+                          writeScope:
+                            e.target.value === 'source' || e.target.value === 'tests'
+                              ? e.target.value
+                              : undefined,
+                        })
+                      }
+                    >
+                      <option value="">{writeScopeLabel(undefined)}</option>
+                      <option value="source">{writeScopeLabel('source')}</option>
+                      <option value="tests">{writeScopeLabel('tests')}</option>
+                    </select>
+                  </label>
+                )}
                 {sample && (
                   <label className="check">
                     <input
@@ -318,6 +415,11 @@ export function GoalEditor({
                     />
                     首轮使用不完整修复，演练验收失败后返工
                   </label>
+                )}
+                {step.review && (
+                  <p className="sub">
+                    请由未参与写入的成员只读审查一个最终交付版本。审查结束后仍须由你验收。
+                  </p>
                 )}
                 {nodes.length > 1 && (
                   <>
@@ -348,9 +450,13 @@ export function GoalEditor({
                       onChange={(e) => change(step.key, { dependsOn: [...step.dependsOn, e.target.value] })}
                     >
                       <option value="" disabled>
-                        {step.dependsOn.length
-                          ? '添加前置步骤 · ' + step.dependsOn.length + ' / 4'
-                          : '无前置步骤 · 可独立开始'}
+                        {step.review
+                          ? step.dependsOn.length
+                            ? '已选择审查对象'
+                            : '选择待审查的交付步骤'
+                          : step.dependsOn.length
+                            ? '添加前置步骤 · ' + step.dependsOn.length + ' / 4'
+                            : '无前置步骤 · 可独立开始'}
                       </option>
                       {candidates.map((c) => (
                         <option key={c.key} value={c.key}>
@@ -374,7 +480,7 @@ export function GoalEditor({
           </button>
           {!sample && needWrite && (
             <p className="hint">
-              自动写入只适用于已配置页面检查的低风险静态项目。请关闭 npm 构建、测试和页面脚本。
+              工程写入须在「项目预览」启用工程验收，在「项目隔离」选择容器快照与提议试写，并为最终交付安排独立审查。静态项目须启用页面检查并关闭构建、测试和页面脚本。
             </p>
           )}
         </fieldset>
@@ -382,6 +488,7 @@ export function GoalEditor({
       <Warning
         text={
           error ||
+          issue ||
           (invalidRead
             ? '一个只读步骤最多接收一份写入结果。'
             : unavailable
@@ -391,7 +498,7 @@ export function GoalEditor({
       />
       <div className="goal-footer">
         <span className="sub">保存后核对计划和预算，授权后才会派发。</span>
-        <button className="primary" disabled={busy || !complete || unavailable || invalidRead}>
+        <button className="primary" disabled={busy || !complete || unavailable || invalidRead || !!issue}>
           {original ? '保存新版草稿' : '保存草稿'}
         </button>
       </div>

@@ -15,6 +15,7 @@ import { providerLabel } from '../../../packages/shared/staff.js'
 import { client, useAction } from './client.js'
 import { Avatar, Modal, Warning } from './ui.js'
 import { GoalEditor } from './goal-editor.js'
+import { EngineeringSummary, RepositoryDetails, writeScopeLabel } from './engineering.js'
 import './goals.css'
 
 const status: Record<GoalStatus, string> = {
@@ -57,7 +58,9 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
         {g.nodes.map((n, i) => {
           const member = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === n.employeeId)
           const staff = s.staff?.find((p) => p.id === n.employeeId)
-          const provider = s.runs.find((r) => r.id === n.runId)?.provider
+          const run = s.runs.find((r) => r.id === n.runId)
+          const provider = run?.provider
+          const waiting = run?.status === 'waiting_approval'
           const task = s.tasks.find((t) => t.id === n.taskId)
           const revision = s.revisions.find((r) => r.id === n.revisionId)
           const accepted = task?.status === 'accepted' && task.currentRevisionId === n.revisionId
@@ -70,13 +73,19 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                 <div className="goal-heading">
                   <strong className="grow">{n.title}</strong>
                   <span className={'goal-status ' + n.status}>
-                    {accepted ? '已验收' : current === 'draft' ? '待授权' : nodeStatus[n.status]}
+                    {accepted
+                      ? '已验收'
+                      : current === 'draft'
+                        ? '待授权'
+                        : waiting
+                          ? '待审批'
+                          : nodeStatus[n.status]}
                   </span>
                 </div>
                 <div className="goal-heading sub">
                   {member && <Avatar p={member} size={23} />}
                   <span>
-                    {member?.name ?? '成员不可用'} · {modes[n.mode]}
+                    {member?.name ?? '成员不可用'} · {n.review ? '独立审查' : modes[n.mode]}
                     {n.mode !== 'sample' &&
                       (provider
                         ? ' · ' + providerLabel[provider]
@@ -99,8 +108,12 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                 )}
                 {n.mode === 'sample' && n.sampleFix === false && <small>首轮使用不完整修复</small>}
                 {n.mode === 'write' && (
-                  <small>{n.delivery ? '交付版本 · 需人工验收' : '中间版本 · 供后续步骤使用'}</small>
+                  <small>
+                    {g.engineering && '写入范围 · ' + writeScopeLabel(n.writeScope) + ' · '}
+                    {n.delivery ? '交付版本 · 需人工验收' : '中间版本 · 供后续步骤使用'}
+                  </small>
                 )}
+                {n.review && <small>只读核对最终交付。审查通过后仍需人工验收。</small>}
                 {n.reason && current !== 'draft' && (
                   <p className={n.status === 'blocked' ? 'goal-reason' : 'sub'}>{n.reason}</p>
                 )}
@@ -129,7 +142,11 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                     task.status === 'in_review' &&
                     task.currentRevisionId === n.revisionId
                       ? '复核交付'
-                      : '查看工单'}
+                      : waiting
+                        ? '查看审批'
+                        : n.review && task.status === 'answered'
+                          ? '查看审查结论'
+                          : '查看工单'}
                     <ArrowRightIcon />
                   </button>
                 )}
@@ -210,6 +227,10 @@ function Plan({ g, s }: Pick<Details, 's' | 'g'>) {
         <div className="sub">
           {s.roots.find((r) => r.id === plan.rootId)?.name ?? '仓库已断开'} · 基线 {g.base.slice(0, 12)}
         </div>
+        {plan.repository && <RepositoryDetails repository={plan.repository} />}
+        {g.engineering && plan.nodes.some((step) => step.mode === 'write') && (
+          <EngineeringSummary config={g.engineering} showChecks={false} />
+        )}
         <p className="sub">
           {checks.length
             ? '自动检查 · ' +
@@ -302,6 +323,11 @@ function GoalActions({
           )}
           {draft && (
             <>
+              {goal.engineering && goal.plan.nodes.some((step) => step.mode === 'write') && (
+                <p className="hint">
+                  请在工单中审批容器试写的文件。每次修改都在固定镜像内断网验收，最终版本另由未参与写入的成员审查。
+                </p>
+              )}
               <p className="sub">
                 {sample
                   ? '使用内置商品页独立副本，不调用模型。'

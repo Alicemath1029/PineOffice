@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { command, identifier } from './index.js'
 import { capabilities, type Capability } from './staff.js'
 import type { GeneralPlan } from './general.js'
+import type { RepositoryIndex } from './repository.js'
 import type { GoalPlan } from './goals.js'
 
 const field = (max: number) =>
@@ -60,6 +61,7 @@ const source = {
   sourceVersion: z.int().nonnegative().optional(),
   supplement: field(1500).optional(),
   useModel: z.boolean().optional(),
+  inspectRepository: z.boolean().optional(),
 }
 export const planningQuery = z.strictObject(source)
 export type PlanningQuery = z.infer<typeof planningQuery>
@@ -67,6 +69,7 @@ export const planningStart = z.strictObject({ ...source, ...command, digest, con
 export type PlanningStart = z.infer<typeof planningStart>
 export type PlanningOrigin = {
   kind: 'planner' | 'work'
+  repository?: { base: string; digest: string; summary: string }
   brief: PlanningBrief
   proposal?: Proposal
   sourceId?: string
@@ -74,6 +77,9 @@ export type PlanningOrigin = {
   supplement?: string
 }
 export type PlanningPreview = {
+  engineering?: import('./project.js').EngineeringConfig
+  repository?: RepositoryIndex
+  repositoryBase?: string
   digest: string
   proposal: Proposal
   action: 'ask' | 'text' | 'goal' | 'model'

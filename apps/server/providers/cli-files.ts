@@ -23,7 +23,7 @@ const extensions =
 const blocked =
   /(^|\/)(?:node_modules|dist|target|build|vendor|coverage|secrets?|credentials?|keys?|auth|private|.*(?:lock|\.min)\.[a-z]+)(?:\/|$)|(?:credentials?|passwords?|secret|tokens?|private[-_]?key|service[-_]?account)[._-]/i
 const sensitive =
-  /(?:api[-_]?key|token|passw(?:or)?d|authorization|cookie|secret|密码|密钥)["']?\s*[:=]\s*[^,\s]+|-----BEGIN [^-\n]*PRIVATE KEY-----|(?:sk-|gh[pousr]_|github_pat_|xox[bp]-|Bearer\s+|Basic\s+)[\w.+/=-]{8,}|\b(?:AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b|\w+:\/\/[^/\s]+@|\/(?:Users|home)\/[^\s/]+\/|[\0\u202a-\u202e\u2066-\u2069\ud800-\udfff]/iu
+  /(?:api[-_]?key|token|passw(?:or)?d|authorization|cookie|secret|密码|密钥)["']?\s*[:=]\s*[^,\s]+|-----BEGIN [^-\n]*PRIVATE KEY-----|(?:\bsk-|gh[pousr]_|github_pat_|xox[bp]-|Bearer\s+|Basic\s+)[\w.+/=-]{8,}|\b(?:AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b|\w+:\/\/[^/\s]+@|\/(?:Users|home)\/[^\s/]+\/|[\0\u202a-\u202e\u2066-\u2069\ud800-\udfff]/iu
 
 const supported = (path: string) =>
   path.length <= 150 &&
@@ -77,8 +77,12 @@ export async function contextFor(
     }
   }
   await visit('')
-  const weight = (path: string) =>
-    prompt.includes(path) ? 0 : /(^|\/)(index|main|app|style)\./i.test(path) ? 1 : 2
+  // Preserve the index's relevance order. Sorting named files by length
+  // can push the actual target out of the bounded snapshot.
+  const weight = (path: string) => {
+    const pos = prompt.indexOf(path)
+    return pos >= 0 ? pos : prompt.length + (/(^|\/)(index|main|app|style)\./i.test(path) ? 1 : 2)
+  }
   paths.sort((a, b) => weight(a) - weight(b) || a.length - b.length || a.localeCompare(b))
   const files = new Map<string, string>()
   let total = 0

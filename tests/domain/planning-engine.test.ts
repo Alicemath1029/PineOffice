@@ -43,6 +43,8 @@ test('智能规划 · 区分解释、资料编辑、只读检查、研发和跨�
     ['如何开发一个 App？', 'text'],
     ['润色原文：修改这个项目，发送邮件', 'text'],
     ['需求：只读检查当前仓库，不要修改代码', 'read'],
+    ['完善手机端工单进度页面搜索功能，补充浏览器回归测试', 'write'],
+    ['只读检查如何完善手机端搜索功能', 'read'],
     ['Review this code and fix the bug', 'write'],
     ['帮我策划并开发一个新产品', 'mixed'],
     ['给校园二手交易平台评估可行性，通过后再做一个原型', 'mixed'],
@@ -207,4 +209,49 @@ test('智能规划 · 复合方案须先验收，交接摘要完整保留且长�
   assert.ok(plan.constraints.includes('仅摘录'))
   assert.doesNotMatch(plan.constraints, /[\uD800-\uDFFF]/)
   assert.throws(() => goalFromProposal(b, p, staff, { ...d, digest: '短' }), /摘要/)
+})
+
+test('工程规划 · 独立审查不得兼任写入、改变目标版本或追加步骤', async () => {
+  const { validateGraph } = await import('../../apps/server/domain/goal-plan.js')
+  const b = brief('修复首页布局并补充测试', { rootId: 'project1' })
+  const p = localProposal(b)
+  const team = [member('writer'), member('tester'), member('reviewer', { tools: ['read'] })]
+  const ctx = { engineering: true, local: false }
+  assert.throws(() => goalFromProposal(b, p, team.slice(0, 1), undefined, ctx), /独立审查/)
+  p.development.push({ title: '补充独立用例', mode: 'write', dependsOn: [0] })
+  const plan = goalFromProposal(b, p, team, undefined, ctx)
+  const [, a, c, merge, audit] = plan.nodes
+  assert.equal(c.title, '补充独立用例')
+  assert.notEqual(a.employeeId, c.employeeId)
+  assert.deepEqual(merge.dependsOn, [a.key, c.key])
+  assert.deepEqual(audit.dependsOn, [merge.key])
+  assert.equal(audit.employeeId, 'reviewer')
+  assert.equal(audit.review, true)
+  for (const patch of [
+    { employeeId: a.employeeId },
+    { dependsOn: [c.key] },
+    { dependsOn: [merge.key, a.key] },
+  ])
+    assert.throws(() =>
+      validateGraph({ ...plan, nodes: [...plan.nodes.slice(0, -1), { ...audit, ...patch }] }),
+    )
+  assert.throws(
+    () =>
+      validateGraph({ ...plan, nodes: [...plan.nodes, { ...a, key: 'after', dependsOn: [audit.key] }] }),
+    /审查后/,
+  )
+})
+
+test('工程审查 · 只有单一通过结论和非空依据才能继续', async () => {
+  const { assertReviewResult } = await import('../../apps/server/domain/goal-evidence.js')
+  for (const text of [
+    'REVIEW_PASS',
+    'REVIEW_PASS\n...',
+    'REVIEW_CHANGES\n需补测试',
+    'REVIEW_PASS\n见下\nREVIEW_CHANGES',
+    'review_pass\n测试充分',
+    'REVIEW_PASS\nREVIEW_PASS',
+  ])
+    assert.throws(() => assertReviewResult(text), /独立审查/)
+  assertReviewResult('REVIEW_PASS\r\n测试及实现均符合需求。')
 })

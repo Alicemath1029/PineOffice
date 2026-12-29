@@ -16,6 +16,9 @@ import {
   type VersionState,
 } from '../../../packages/shared/versions.js'
 import { Branches } from './branches.js'
+import { GoalStore } from './goal-store.js'
+import { GoalEvidence } from './goal-evidence.js'
+import { validateGraph } from './goal-plan.js'
 
 // SQLite records the intent before the external compare-and-set. A lost answer
 // must not trigger an automatic second publish, or be inferred from an old head.
@@ -37,9 +40,14 @@ export class Releases {
       .all<{ taskId: string }>(
         `SELECT n.task_id FROM goal_nodes n JOIN goals g ON g.id=n.goal_id
          JOIN tasks t ON t.id=n.task_id
+         JOIN goal_plans p ON p.goal_id=n.goal_id AND p.generation=n.generation
          WHERE t.workspace_id=? AND t.status='accepted'
          AND (g.status<>'completed' OR n.generation<>g.generation OR n.status<>'passed'
-              OR n.revision_id IS NOT t.current_revision_id)` + (taskId ? ' AND t.id=?' : ''),
+              OR n.revision_id IS NOT t.current_revision_id
+              OR (json_extract(p.scope_json,'$.project.engineering') IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM json_each(p.plan_json,'$.nodes') step
+                WHERE json_extract(step.value,'$.review')=1 AND json_extract(step.value,'$.dependsOn[0]')=n.node_key)))` +
+          (taskId ? ' AND t.id=?' : ''),
         w,
         ...(taskId ? [taskId] : []),
       )
@@ -77,6 +85,30 @@ export class Releases {
       ),
     }
   }
+  private verifyReviews(w: string, taskId: string, revision: string) {
+    const s = this.s
+    if (s.version < 13) return
+    const bindings = s.all<{ goalId: string; generation: number }>(
+      'SELECT goal_id,generation FROM goal_nodes WHERE task_id=?',
+      taskId,
+    )
+    for (const binding of bindings) {
+      const g = new GoalStore(s, () => {}).current(w, binding.goalId)
+      if (!g.scope.project.engineering) continue
+      validateGraph(g.plan)
+      const source = g.nodes.find((n) => n.delivery && n.taskId === taskId)
+      const reviews = g.nodes.filter((n) => n.review && n.dependsOn[0] === source?.key)
+      ensure(
+        g.status === 'completed' &&
+          g.generation === binding.generation &&
+          source?.revisionId === revision &&
+          reviews.length,
+        '工程交付缺少对应的独立审查。',
+      )
+      const evidence = new GoalEvidence(s, this.vault)
+      for (const review of reviews) evidence.output(g, review)
+    }
+  }
   private accepted(w: string, id: string, action: 'download' | 'publish' | 'recover', fresh = false) {
     const s = this.s
     const { taskId } = s.need<{ taskId: string }>(
@@ -86,11 +118,13 @@ export class Releases {
     )
     const task = s.task(w, taskId)
     ensure(task.status === 'accepted' && task.currentRevisionId === id, '仅支持当前已验收的版本。')
-    if (action === 'publish' && fresh)
+    if (action === 'publish' && fresh) {
       ensure(
         !this.goalBlocks(w, taskId).length,
         '请先确认关联研发目标完成。旧计划的候选须另建工单重新验收。',
       )
+      this.verifyReviews(w, taskId, id)
+    }
     const rev = s.revision(task.id, id)
     const ref = checkpoint(s, id)
     ensure(ref && rev.sourceRunId, '没有可交付的检查点。')

@@ -243,8 +243,11 @@ export class Offices {
       workspaceId: '',
     }
   }
+  rootBusy(id: string) {
+    return this.heldRoots.has(id)
+  }
   assertFree(id: string) {
-    ensure(!this.heldRoots.has(id), '此项目正在进行版本或预览操作，请完成后再试。')
+    ensure(!this.rootBusy(id), '此项目正在进行版本或预览操作，请完成后再试。')
   }
   private idle(w: string, id: string) {
     this.assertFree(id)

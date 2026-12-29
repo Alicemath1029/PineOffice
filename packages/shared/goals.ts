@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { command, identifier } from './index.js'
+import { command, identifier, versionId } from './index.js'
 
 const text = (limit: number) =>
   z
@@ -32,6 +32,8 @@ const step = z.strictObject({
   mode: z.enum(['sample', 'read', 'write']),
   dependsOn: z.array(key).max(4),
   sampleFix: z.boolean().optional(),
+  review: z.literal(true).optional(),
+  writeScope: z.enum(['source', 'tests']).optional(),
 })
 export const goalPlan = z.strictObject({
   title: text(100).min(1),
@@ -39,6 +41,14 @@ export const goalPlan = z.strictObject({
   criteria: text(1200).min(1),
   constraints: text(800),
   rootId: identifier,
+  repository: z
+    .strictObject({
+      rootId: identifier,
+      base: versionId,
+      digest: z.string().regex(/^[a-f0-9]{64}$/),
+      summary: text(1500).min(1),
+    })
+    .optional(),
   limits: limitsSchema,
   nodes: z.array(step).min(1).max(12),
 })
@@ -61,6 +71,7 @@ export type GoalNode = GoalStep & {
   delivery: boolean
 }
 export type GoalGeneration = {
+  engineering?: import('./project.js').EngineeringConfig
   generation: number
   plan: GoalPlan
   nodes: GoalNode[]

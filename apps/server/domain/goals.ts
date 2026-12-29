@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { z } from 'zod'
 import type {
   createGoal,
@@ -47,6 +48,16 @@ export class Goals extends GoalStore {
     const epoch = requireRunning(s)
     validateGraph(plan)
     if (target) this.checked(w, target, (input as z.infer<typeof replanGoal>).expectedVersion)
+    if (plan.repository) {
+      const previousPlan = target && this.current(w, target).plan
+      ensure(
+        previousPlan &&
+          previousPlan.rootId === plan.rootId &&
+          previousPlan.requirement === plan.requirement &&
+          isDeepStrictEqual(previousPlan.repository, plan.repository),
+        '手工计划不能指定或替换仓库索引，需求变更请重新规划。',
+      )
+    }
     const base = await this.head(w, plan)
     const result = s.command(w, name, input, () => {
       requireRunning(s, epoch)
@@ -193,7 +204,7 @@ export class Goals extends GoalStore {
       ensure(g.base === base, '正式版本已变化，请重新确认目标基线。')
       this.orchestrator.assertScope(g)
       for (const node of g.nodes) {
-        this.orchestrator.output(g, node)
+        this.orchestrator.evidence.output(g, node)
         if (node.delivery) ensure(s.task(w, node.taskId!).status === 'accepted', '请先验收所有交付工单。')
       }
       this.log(g, '所有者已核对完成条件，目标结束。未自动发布。', 'completed')

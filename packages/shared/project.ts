@@ -36,6 +36,21 @@ export const projectPage = z.strictObject({
   text: field,
   noOverflow: z.boolean(),
 })
+// Prepared by the local operator. Neither HTTP nor the agent can supply a
+// command, local path, mutable image tag or dependency installation options.
+export const engineeringConfig = z.strictObject({
+  image: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  digest: z.string().regex(/^[0-9a-f]{64}$/),
+  checks: z
+    .array(z.enum(['typecheck', 'lint', 'build', 'test']))
+    .min(2)
+    .max(4)
+    .refine(
+      (xs) => new Set(xs).size === xs.length && xs.includes('test') && xs.includes('build'),
+      '工程验收必须包含构建与测试，各项不能重复。',
+    ),
+})
+export type EngineeringConfig = z.infer<typeof engineeringConfig>
 export const projectSchema = z
   .strictObject({
     version: z.int().nonnegative(),
@@ -49,8 +64,22 @@ export const projectSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
     pages: z.array(projectPage).max(4),
+    engineering: engineeringConfig.optional(),
   })
   .superRefine((x, ctx) => {
+    if (x.engineering) {
+      if (
+        !x.enabled ||
+        x.directory !== '.' ||
+        x.npmLockDigest ||
+        x.pages.length ||
+        x.build ||
+        x.test ||
+        x.renderScripts
+      )
+        ctx.addIssue({ code: 'custom', message: '工程验收独立执行，不可混入预览脚本或页面。' })
+      return
+    }
     if (x.npmLockDigest && !x.build && !x.test)
       ctx.addIssue({ code: 'custom', message: '仅在构建或测试时可以使用 npm 离线缓存。' })
     if (x.enabled && !x.build && !x.test && !x.pages.length)
@@ -76,6 +105,7 @@ export function pageCase(index: number, device: (typeof viewports)[number]['name
 }
 export function projectRequirements(c: ProjectConfig): string[] {
   if (!c.enabled) return []
+  if (c.engineering) return c.engineering.checks.map((check) => 'engineering.' + check)
   return [
     ...(c.build ? ['build'] : []),
     ...(c.test ? ['test'] : []),
@@ -83,6 +113,10 @@ export function projectRequirements(c: ProjectConfig): string[] {
   ]
 }
 export function projectCaseLabel(id: string) {
+  if (id === 'engineering.build') return '工程构建'
+  if (id === 'engineering.typecheck') return '类型检查'
+  if (id === 'engineering.lint') return '代码规范'
+  if (id === 'engineering.test') return '工程测试'
   if (id === 'build') return 'npm 构建'
   if (id === 'test') return 'npm 测试'
   if (id === 'snapshot') return '版本完整性'

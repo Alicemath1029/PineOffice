@@ -10,7 +10,7 @@ export function registerPlanning(api: FastifyInstance, queue: Scheduler, remote:
   const scope = z.object({ workspaceId: identifier })
   const base = '/api/workspaces/:workspaceId/planning'
   api.post(base + '/preview', async (q) =>
-    planning.preview(scope.parse(q.params).workspaceId, planningQuery.parse(q.body)),
+    planning.previewWithRepository(scope.parse(q.params).workspaceId, planningQuery.parse(q.body)),
   )
   api.post(base + '/start', async (q, res) => {
     const result = await planning.start(scope.parse(q.params).workspaceId, planningStart.parse(q.body))

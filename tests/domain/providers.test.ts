@@ -306,3 +306,29 @@ test('CLI 拒绝审批、超时、停止、写入前链接替换，不修改原�
   assert.equal(await readFile(f.style, 'utf8'), original)
   await assert.rejects(readFile(join(f.original, 'site.ts')), { code: 'ENOENT' })
 })
+
+test('CLI 先读需求点名的源码，保留 task 文件并排除独立密钥前缀', async (t) => {
+  const { contextFor } = await import('../../apps/server/providers/cli-files.js')
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'pine-priority-')))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const target = 'task-list.tsx'
+  const ref = 'mobile-progress.spec.ts'
+  const key = 'sk-' + fakeKey
+  for (const [path, code] of [
+    ['main.ts', 'export {}'],
+    [target, 'export const group = "task-assignee"'],
+    [ref, 'export {}'],
+    [key + '.ts', 'export {}'],
+    ['config.ts', 'export const example = "' + key + '"'],
+  ])
+    await writeFile(join(cwd, path), code)
+  const ctx = await contextFor(
+    cwd,
+    target + ' ' + ref,
+    true,
+    () => {},
+    async () => {},
+  )
+  assert.deepEqual([...ctx.files.keys()], [target, ref, 'main.ts'])
+  assert.equal(ctx.prompt.includes(key), false)
+})

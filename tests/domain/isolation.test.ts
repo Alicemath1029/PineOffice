@@ -97,21 +97,23 @@ test('通用任务经容器核验完整文字，不加载项目或执行文件�
 })
 
 const content = 'h1 { color: green; }\n'
-const mock =
-  (path = 'style.css') =>
+type ProposedFile = { path: string; content: string }
+const mockFiles =
+  (files: ProposedFile[]) =>
   (o: CodexOptions): CodexRun => {
     assert.doesNotMatch(o.prompt, /NEVER_FORWARD/)
     assert.equal(o.write, false)
     return {
       result: Promise.resolve({
         status: 'completed',
-        text: JSON.stringify({ summary: '修改', files: [{ path, content }] }),
+        text: JSON.stringify({ summary: '修改', files }),
       }),
       async interrupt() {},
       async steer() {},
       dispose() {},
     }
   }
+const mock = (path = 'style.css') => mockFiles([{ path, content }])
 
 test('权限缺失与容器模式禁用时拒绝执行，不在本地回退', async (t) => {
   const { options } = await workspace(t)
@@ -159,6 +161,107 @@ test('隔离模型拒绝越界、只读写入和未批准的结果；中断等�
   await turn.interrupt()
   assert.equal((await turn.result).status, 'interrupted')
   assert.equal(await readFile(style, 'utf8'), before)
+})
+
+test('工程分工在试写与审批前整批拒绝越界提议，合法文件仍可交付', live, async (t) => {
+  const { cwd, options } = await workspace(t)
+  const prefix = '// existing line\n'.repeat(150)
+  const source = { path: 'search.ts', content: prefix + 'export const enabled = true\n' }
+  const added = { path: 'search.test.ts', content: "import './search'\n" }
+  const baseline = { path: 'existing.spec.ts', content: 'throw Error()\n' }
+  const original = prefix + 'export const enabled = false\n'
+  let display = ''
+  await writeFile(join(cwd, source.path), original)
+  await writeFile(join(cwd, baseline.path), 'export {}\n')
+  await writeFile(join(cwd, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+  const originalEntries = (await readdir(cwd)).sort()
+  const events: string[] = []
+  function propose(
+    writeScope: 'source' | 'tests' | undefined,
+    files: ProposedFile[],
+    task: { changed: string[]; integrated?: boolean; review?: boolean } = { changed: [] },
+  ) {
+    events.length = 0
+    return startIsolated(
+      {
+        ...options,
+        write: !task.review,
+        tools: task.review ? ['read'] : options.tools,
+        engineering: { writeScope, integrated: false, review: false, ...task },
+        onScreen(frame) {
+          display = frame.code ?? ''
+        },
+        onActivity(action) {
+          if (action.type === 'proposal') events.push(action.stage)
+        },
+        async onApproval() {
+          events.push('approval')
+          return true
+        },
+      },
+      policy,
+      (input) => {
+        events.push('model')
+        return mockFiles(files)(input)
+      },
+    ).result
+  }
+  for (const [scope, legal, blocked] of [
+    ['tests', added, source],
+    ['source', source, added],
+    ['tests', added, baseline],
+    [undefined, source, baseline],
+    [undefined, source, { path: 'scripts/build.ts', content: 'export {}' }],
+    [undefined, source, { path: 'vite.config.ts', content: 'export default {}' }],
+    [undefined, source, { path: 'packages/web/Package.json', content: '{}' }],
+    [undefined, source, { path: 'pnpm-lock.yaml', content: '{}' }],
+  ] as const) {
+    const result = await propose(scope, [legal, blocked])
+    assert.equal(result.status, 'failed', blocked.path)
+    assert.match(
+      result.text,
+      blocked.path === 'pnpm-lock.yaml' ? /不安全路径/ : /受保护文件|授权范围/,
+      blocked.path,
+    )
+    assert.deepEqual(events, ['model'], blocked.path)
+    assert.equal(await readFile(join(cwd, source.path), 'utf8'), original)
+    assert.equal(await readFile(join(cwd, baseline.path), 'utf8'), 'export {}\n')
+    assert.equal(await readFile(join(cwd, 'pnpm-lock.yaml'), 'utf8'), 'lockfileVersion: 9\n')
+    assert.deepEqual((await readdir(cwd)).sort(), originalEntries, blocked.path)
+  }
+  for (const [scope, file] of [
+    ['tests', added],
+    ['source', source],
+  ] as const) {
+    const result = await propose(scope, [file])
+    assert.equal(result.status, 'completed', result.text)
+    assert.deepEqual(events, ['model', 'proposed', 'staged', 'approval', 'written'])
+    if (scope === 'source') assert.match(display, /第 151 行[\s\S]{0,100}enabled = true/)
+    assert.equal(await readFile(join(cwd, file.path), 'utf8'), file.content)
+  }
+  const updated = { path: added.path, content: "import './search.ts'\n" }
+  const integration = { integrated: true, changed: [source.path, added.path] }
+  const integrated = await propose(undefined, [updated], integration)
+  assert.equal(integrated.status, 'completed', integrated.text)
+  assert.deepEqual(events, ['model', 'proposed', 'staged', 'approval', 'written'])
+  assert.equal(await readFile(join(cwd, added.path), 'utf8'), updated.content)
+  const verified = await propose(undefined, [], integration)
+  assert.equal(verified.status, 'completed', verified.text)
+  assert.deepEqual(events, ['model'])
+  for (const scope of [undefined, 'tests', 'source'] as const) {
+    const empty = await propose(scope, [], { changed: scope ? [] : [source.path] })
+    assert.equal(empty.status, 'failed')
+    assert.match(empty.text, /未提出可交付的修改/)
+    assert.deepEqual(events, ['model'])
+  }
+  for (const task of [{ integrated: true }, { review: true }]) {
+    for (const changed of [[], [source.path, '.env']]) {
+      const incomplete = await propose(undefined, [], { ...task, changed })
+      assert.equal(incomplete.status, 'failed')
+      assert.match(incomplete.text, /快照未覆盖全部变更/)
+      assert.deepEqual(events, [])
+    }
+  }
 })
 
 test('Claude 与 Gemini 无工具适配器使用容器筛选的快照，提议经人工确认后才落入副本', live, async (t) => {

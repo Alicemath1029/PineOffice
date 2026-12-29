@@ -9,6 +9,7 @@ import {
 } from '../../../packages/shared/isolation.js'
 import { activeSql, ensure, uid, type Store } from '../store/index.js'
 import { containerSnapshot } from '../checkout/project-container.js'
+import { permittedEngineeringPath } from '../checkout/engineering-snapshot.js'
 import {
   contextFor,
   parseProposal,
@@ -83,8 +84,24 @@ async function isolatedText(o: CodexOptions, policy: IsolationPolicy, signal: Ab
 }
 
 async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortSignal): Promise<Context> {
-  const original = await contextFor(o.cwd, o.prompt, o.write, () => signal.throwIfAborted(), o.assertOwned)
-  const envelope = encode(o.prompt)
+  const scope = o.engineering
+  const instruction = [
+    scope?.changed.length ? '本次固定输入包含以下变更，路径仅供定位。' + encode(scope.changed) : '',
+    scope?.integrated
+      ? '服务器已将上游成果合并进当前副本。核对修改兼容性。若无需再修改，请返回空 files 和核对依据。'
+      : '',
+    o.prompt,
+  ]
+    .filter(Boolean)
+    .join('\n')
+  const original = await contextFor(
+    o.cwd,
+    instruction,
+    o.write,
+    () => signal.throwIfAborted(),
+    o.assertOwned,
+  )
+  const envelope = encode(instruction)
   const limit = (o.provider === 'claude' || o.provider === 'gemini' ? 500000 : 62000) - envelope.length
   if (limit <= 0) throw new CliError('指令过长，请缩短后重试。')
   const raw = await containerSnapshot(policy, original.files, limit, signal)
@@ -95,6 +112,12 @@ async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortS
       throw new CliError('隔离容器返回的文本与副本不一致。')
     files.set(path, content)
   }
+  if (
+    scope &&
+    (scope.review || scope.integrated) &&
+    (!scope.changed.length || scope.changed.some((p) => !files.has(p)))
+  )
+    throw new CliError('本轮快照未覆盖全部变更，不能自动集成或独立审查，请拆分交付。')
   if (!files.size) throw new CliError('没有适合本次上下文的文本文件。请缩短指令或拆分项目。')
   const omitted = original.omitted + original.files.size - files.size
   const prompt = [
@@ -103,8 +126,20 @@ async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortS
     o.write
       ? '只提出文本修改建议，服务端另行审批。仅改动列出的文件或新建源码文件，不得删除或重命名。至多 8 个文件，每个最多 48 KiB。'
       : '本次只读，files 必须为空数组。',
-    o.provider === 'codex' || !o.provider ? '完整回复不超过 7800 个字符。' : '',
-    encode({ task: o.prompt, files: selected, omitted }),
+    scope?.review
+      ? 'summary 的第一行必须严格按独立审查要求填写 REVIEW_PASS 或 REVIEW_CHANGES，换行后说明核对依据。'
+      : '',
+    scope && o.write
+      ? '沿用项目代码格式，按需返回修改文件的完整内容，勿省略。不得修改受保护的既有测试、脚本、配置和依赖。'
+      : o.provider === 'codex' || !o.provider
+        ? '完整回复不超过 7800 个字符。'
+        : '',
+    scope?.writeScope === 'tests'
+      ? '本次唯一职责是新增自动化测试。files 只能包含测试文件。应用源码仅供参考，绝对不要返回业务文件，即使它尚未实现需求。业务改动由并行步骤交付，越界将拒绝整次提议。'
+      : scope?.writeScope === 'source'
+        ? '本次唯一职责是实现业务功能。files 不能包含测试文件，测试由并行步骤交付，越界将拒绝整次提议。'
+        : '',
+    encode({ task: instruction, files: selected, omitted }),
   ]
     .filter(Boolean)
     .join('\n')
@@ -112,6 +147,19 @@ async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortS
 }
 
 type Start = (o: CodexOptions) => CodexRun
+
+// The monitor is a short, redacted excerpt. Skip unchanged leading lines
+// so a change near the end of a large file is visible before approval.
+function proposalExcerpt(ctx: Context, file: Proposal['files'][number]) {
+  const before = ctx.files.get(file.path)?.split('\n') ?? []
+  const next = file.content.split('\n')
+  let first = 0
+  while (first < before.length && before[first] === next[first]) first++
+  const start = Math.max(0, first - 2)
+  const title = file.path + ' · 提议节选，首处变更在第 ' + (first + 1) + ' 行'
+  return title + '\n' + answer(next.slice(start).join('\n'), ctx.cwd)
+}
+
 /**
  * Keep credentials in the host's trusted provider. No CLI receives a repository as its
  * working directory. Containers only handle filtered snapshots and untrusted proposals.
@@ -136,7 +184,7 @@ export function startIsolated(
       plan.files.map((f) => f.path + ' (' + Buffer.byteLength(f.content) + ' B)').join('、')
     o.onScreen?.({
       code: plan.files
-        .map((f) => f.path + '\n' + answer(f.content, ctx.cwd))
+        .map((f) => proposalExcerpt(ctx, f))
         .join('\n\n')
         .slice(0, 8000),
     })
@@ -220,7 +268,19 @@ export function startIsolated(
       // Codex delivers original text through an internal callback. Other CLI
       // adapters already return a validated JSON plan as their private result.
       const plan = parseProposal(rawProposal ?? result.text, ctx)
-      if (o.write && !plan.files.length)
+      if (
+        o.engineering &&
+        plan.files.some(
+          (f) =>
+            !permittedEngineeringPath(
+              f.path,
+              o.engineering?.writeScope,
+              ctx.files.has(f.path) && !o.engineering?.changed.includes(f.path),
+            ),
+        )
+      )
+        throw new CliError('工程提议包含受保护文件或超出本步骤授权范围，未写入副本。')
+      if (o.write && !plan.files.length && !o.engineering?.integrated)
         throw new CliError('模型未提出可交付的修改。' + answer(plan.summary, ctx.cwd))
       if (plan.files.length) {
         o.onActivity?.({ type: 'proposal', stage: 'proposed', count: plan.files.length })

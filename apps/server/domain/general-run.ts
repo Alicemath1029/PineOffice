@@ -75,7 +75,7 @@ export async function executeGeneral(o: Offices, control: Control, r: DbRun) {
   const origin = plan.planning
   const prompt =
     origin?.kind === 'planner'
-      ? plannerPrompt(origin.brief)
+      ? plannerPrompt(origin.brief, origin.repository?.summary)
       : [
           origin
             ? '这是一项通用文字任务。本轮角色与工作说明在下方 assignment 中，按用户原始要求完成任务。'

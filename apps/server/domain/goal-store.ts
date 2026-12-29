@@ -58,6 +58,7 @@ export class GoalStore {
       scope,
       base: scope.base,
       checks: scope.checks,
+      ...(scope.project.engineering ? { engineering: scope.project.engineering } : {}),
       digest,
       approvedAt,
       expiresAt,

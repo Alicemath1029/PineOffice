@@ -56,7 +56,9 @@ function publicRun(row: Row): PreviewRun {
 
 function confirm(config: ProjectConfig, confirmed: boolean) {
   ensure(
-    !config.enabled || !(config.build || config.test || config.renderScripts) || confirmed,
+    !config.enabled ||
+      !(config.build || config.test || config.renderScripts || config.engineering) ||
+      confirmed,
     '运行项目脚本前，请确认信任仓库和所选执行范围。',
   )
 }
@@ -86,7 +88,7 @@ async function secureSubdir(base: string, component: string) {
   return full
 }
 
-export function registerProject(api: FastifyInstance, offices: Offices) {
+export function registerProject(api: FastifyInstance, offices: Offices, remote = false) {
   const s = offices.store
   const running = new Set<Promise<void>>()
   let closing = false
@@ -103,6 +105,15 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
     const root = offices.root(w, id)
     ensure(!root.sample, '内置样例使用独立的固定验证。')
     return root
+  }
+  function confirmEngineering(w: string, id: string, body: z.infer<typeof configure>) {
+    if (!body.config.engineering && !projectConfig(s, w, id).engineering) return
+    ensure(
+      !remote && offices.backend.versions && s.version >= 15,
+      '工程验收配置仅限本机 LayerFS 工作室。',
+      403,
+    )
+    ensure(body.confirmContainer && body.expectedBase, '请先核对基线并确认工程验收范围。')
   }
   api.post(path + '/npm-lock', async (req) => {
     const { workspaceId: w, id } = params.parse(req.params)
@@ -128,12 +139,15 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
   api.post(path, async (req) => {
     const { workspaceId: w, id } = params.parse(req.params),
       body = configure.parse(req.body)
+    confirmEngineering(w, id, body)
     const name = 'project.configure/' + id
     const prior = s.replay<{ id: string }>(w, name, body)
     if (prior) return prior
     return offices.withRoots(w, [id], async () => {
-      if (body.config.npmLockDigest) {
+      const engineering = !!(body.config.engineering || projectConfig(s, w, id).engineering)
+      if (body.config.npmLockDigest || engineering) {
         const { root, info } = await offices.inspect(w, id, false)
+        if (engineering) ensure(info.base === body.expectedBase, '项目基线已变化，请重新核对工程方案。')
         await confirmCache(offices, root.rootPath, info.base, body)
       }
       return s.command(w, name, body, () => {
@@ -239,6 +253,7 @@ export function registerProject(api: FastifyInstance, offices: Offices) {
   api.post(path + '/run', async (req, res) => {
     const { workspaceId: w, id } = params.parse(req.params),
       body = launch.parse(req.body)
+    confirmEngineering(w, id, body)
     const name = 'project.preview/' + id
     const prior = s.replay<{ id: string }>(w, name, body)
     if (prior) return prior

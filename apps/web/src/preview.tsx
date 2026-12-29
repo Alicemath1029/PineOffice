@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   ArrowSquareOutIcon,
   CheckCircleIcon,
+  CodeIcon,
   DesktopIcon,
   DeviceMobileIcon,
   FloppyDiskIcon,
@@ -18,17 +19,30 @@ import {
   type ProjectPage,
   type PreviewRun,
   blankPage,
+  defaultProject,
+  engineeringConfig,
   projectCaseLabel,
   projectNodeImage,
   projectSchema,
 } from '../../../packages/shared/project.js'
 import { client, pathFor, useAction, useStudio } from './client.js'
 import { Modal, Warning } from './ui.js'
+import { EngineeringSummary } from './engineering.js'
 import './preview.css'
 
 type Saved = { config: ProjectConfig; run: PreviewRun | null }
 type Head = { base: string; dirty: boolean }
 const failure = (e: unknown) => (e instanceof Error ? e.message : '无法加载仓库信息，请稍后重试。')
+
+function parseBundle(json: string) {
+  if (!json.trim()) return
+  try {
+    const parsed = engineeringConfig.safeParse(JSON.parse(json))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    // A partial paste must never fall back to the previous configuration.
+  }
+}
 
 export function Preview({ s, close }: { s: Snapshot; close: () => void }) {
   const roots = s.roots.filter((r) => !r.sample && r.available)
@@ -68,6 +82,9 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
     action = useAction()
   const path = '/roots/' + encodeURIComponent(id) + '/preview'
   const [config, setConfig] = useState<ProjectConfig>()
+  const [engineering, selectEngineering] = useState(false)
+  const [savedEngineering, setSavedEngineering] = useState(false)
+  const [bundle, editBundle] = useState('')
   const [head, setHead] = useState<Head>()
   const [run, setRun] = useState<PreviewRun | null>(null)
   const [trusted, setTrusted] = useState(false)
@@ -81,7 +98,13 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
       .then(([saved, baseline]) => {
         if (!active) return
         setHead(baseline)
-        setConfig(saved.config)
+        const setup = saved.config.engineering
+        setConfig(setup ? { ...defaultProject(), version: saved.config.version } : saved.config)
+        selectEngineering(!!setup)
+        setSavedEngineering(!!setup)
+        editBundle(setup ? JSON.stringify(setup, null, 2) : '')
+        setTrusted(false)
+        setNotice('')
         setRun(saved.run)
         setPending(saved.run?.status === 'running' ? saved.run.id : '')
         setError('')
@@ -140,21 +163,28 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
     )
 
   const c = config
+  const local = studio.lobby?.storage === 'layerfs' && !studio.lobby.remote && studio.lobby.planningEnabled
+  const candidate = engineering ? parseBundle(bundle) : undefined
+  const requiresTrust = engineering || savedEngineering
   const locked =
+    (savedEngineering && !local) ||
     !!studio.lobby?.account ||
     !!studio.lobby?.readOnly ||
     studio.network !== 'online' ||
     s.workspace.status === 'archived'
   const busy = !!pending || action.busy,
     scripts = c.build || c.test || !!c.renderScripts
-  function patch(next: Partial<ProjectConfig>) {
+  function resetTrust() {
     action.clear()
     setNotice('')
+    setTrusted(false)
+  }
+  function patch(next: Partial<ProjectConfig>) {
+    resetTrust()
     const config = { ...c, ...next }
     if (!config.build && !config.test) delete config.npmLockDigest
     if (!config.pages.length) delete config.renderScripts
     setConfig(config)
-    setTrusted(false)
   }
   function page(index: number, next: Partial<ProjectPage>) {
     patch({ pages: c.pages.map((p, i) => (i === index ? { ...p, ...next } : p)) })
@@ -162,12 +192,18 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
   function submit(preview: boolean, base: string) {
     void action.act(async () => {
       setNotice('')
-      const value = projectSchema.safeParse({ ...c, enabled: preview || c.enabled })
+      const value = projectSchema.safeParse(
+        engineering
+          ? { ...defaultProject(), version: c.version, enabled: true, pages: [], engineering: candidate }
+          : { ...c, enabled: preview || c.enabled },
+      )
       if (!value.success) throw new Error(value.error.issues[0].message)
-      if (scripts && value.data.enabled && !trusted) throw new Error('请先确认信任此仓库并允许隔离执行。')
+      if ((requiresTrust || (scripts && value.data.enabled)) && !trusted)
+        throw new Error('请先确认信任此仓库并允许隔离执行。')
       const input = {
         config: value.data,
         confirmContainer: trusted,
+        ...(requiresTrust ? { expectedBase: base } : {}),
         ...(value.data.npmLockDigest ? { confirmNpmCache: true, expectedBase: base } : {}),
       }
       if (preview) {
@@ -176,9 +212,13 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
         setPending(next)
       } else {
         await client.command(path, input)
-        setConfig({ ...value.data, version: c.version + 1 })
+        setConfig({ ...(engineering ? c : value.data), version: c.version + 1 })
+        setSavedEngineering(engineering)
+        if (requiresTrust) setTrusted(false)
         setNotice(
-          '已保存方案 v' + (c.version + 1) + (c.enabled ? '，后续派单采用新条件。' : '，自动验收已关闭。'),
+          '已保存方案 v' +
+            (c.version + 1) +
+            (value.data.enabled ? '，后续派单采用新条件。' : '，自动验收已关闭。'),
         )
       }
     })
@@ -190,7 +230,80 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
           <h3>验收方案</h3>
           <span className="sub">{c.version ? 'v' + c.version : '未保存'}</span>
         </div>
-        <fieldset className="stack" disabled={busy || locked}>
+        <fieldset className="stack" hidden={!local && !engineering} disabled={busy || locked}>
+          {local && (
+            <div className="segmented" role="group" aria-label="验收类型">
+              {[false, true].map((useEngineeringChecks) => (
+                <button
+                  key={String(useEngineeringChecks)}
+                  type="button"
+                  aria-pressed={engineering === useEngineeringChecks}
+                  onClick={() => {
+                    if (engineering === useEngineeringChecks) return
+                    resetTrust()
+                    selectEngineering(useEngineeringChecks)
+                  }}
+                >
+                  {useEngineeringChecks ? '工程验收' : '常规验收'}
+                </button>
+              ))}
+            </div>
+          )}
+          {engineering && (
+            <>
+              <div className="stack tight">
+                <strong>Node.js 工程 · 断网容器</strong>
+                <p className="sub">
+                  用可信基线准备依赖镜像。验收时只使用本机固定镜像，在隔离副本中运行检查。
+                </p>
+                <p className="sub">
+                  自动写入前，在「项目隔离」选择「容器快照与提议试写」。建议 2 核 CPU、2048 MiB 内存、384
+                  MiB 工作区和 180 秒超时。
+                </p>
+                {local && (
+                  <details className="sub">
+                    <summary>如何准备工程配置？</summary>
+                    <p>
+                      在 PineOffice
+                      源码目录运行以下命令，将路径替换为已审核的项目副本，按项目脚本调整检查项。工程验收须包含构建与测试。
+                    </p>
+                    <code>
+                      node --import tsx scripts/prepare-engineering.mjs ./trusted-snapshot --checks
+                      typecheck,build,test
+                    </code>
+                    <p>准备时可能访问公开 npm 源。只粘贴脚本输出的配置，不要粘贴凭据。</p>
+                  </details>
+                )}
+              </div>
+              {local ? (
+                <label>
+                  工程配置 JSON
+                  <textarea
+                    rows={5}
+                    maxLength={2048}
+                    spellCheck={false}
+                    value={bundle}
+                    placeholder="粘贴包含 image、digest 和 checks 的配置"
+                    onChange={(e) => {
+                      resetTrust()
+                      editBundle(e.target.value)
+                    }}
+                  />
+                </label>
+              ) : (
+                <p className="notice">请在本机查看和修改工程验收方案。</p>
+              )}
+              {candidate ? (
+                <EngineeringSummary config={candidate} />
+              ) : (
+                bundle.trim() && (
+                  <Warning text="配置无效，请核对镜像 ID、摘要和检查项。须包含构建与测试，不能重复。" />
+                )
+              )}
+            </>
+          )}
+        </fieldset>
+        <fieldset className="stack" hidden={engineering} disabled={engineering || busy || locked}>
           <div className="stack tight">
             <div className="row preview-tools">
               <label className="check">
@@ -373,13 +486,36 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
                   </details>
                 </>
               )}
-              <label className="check">
-                <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />
-                信任此仓库并允许隔离执行
-              </label>
+              {!savedEngineering && (
+                <label className="check">
+                  <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />
+                  信任此仓库并允许隔离执行
+                </label>
+              )}
             </div>
           )}
         </fieldset>
+        {requiresTrust && local && (
+          <div className="hint stack tight engineering-summary">
+            <p>
+              基线版本 <code>{head.base}</code>
+            </p>
+            <p>
+              {engineering
+                ? '预览将运行基线代码。保存后，后续工单会在固定环境中执行候选代码和测试。'
+                : '保存将停用工程验收并替换为当前方案。已安排的任务可能需要重新授权。'}
+            </p>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={trusted}
+                disabled={locked || busy || (engineering && !candidate)}
+                onChange={(e) => setTrusted(e.target.checked)}
+              />
+              {engineering ? '已核对基线和镜像，信任并允许隔离执行' : '同意替换工程验收方案并授权所选检查'}
+            </label>
+          </div>
+        )}
         <Warning text={action.error} />
         {notice && (
           <span className="preview-pass" role="status">
@@ -387,13 +523,17 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
           </span>
         )}
         <div className="actions">
-          <button className="secondary" disabled={locked || busy} onClick={() => submit(false, head.base)}>
+          <button
+            className="secondary"
+            disabled={locked || busy || (requiresTrust && !trusted)}
+            onClick={() => submit(false, head.base)}
+          >
             <FloppyDiskIcon />
             保存方案
           </button>
           <button
             className="primary"
-            disabled={locked || busy || s.workspace.status !== 'active'}
+            disabled={locked || busy || (requiresTrust && !trusted) || s.workspace.status !== 'active'}
             onClick={() => submit(true, head.base)}
           >
             <PlayIcon weight="fill" />
@@ -416,14 +556,20 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
           <Report key={run.id} prefix={pathFor(s.workspace.id) + path + '/' + run.id + '/'} run={run} />
         ) : (
           <div className="preview-empty">
-            <ImageIcon size={47} weight="duotone" />
+            {engineering ? (
+              <CodeIcon size={47} weight="duotone" />
+            ) : (
+              <ImageIcon size={47} weight="duotone" />
+            )}
             <strong>还没有预览记录</strong>
             <p>按当前方案运行一次预览。你可以先看结果，再决定是否保存到后续工单。</p>
-            <span>
-              <DesktopIcon />
-              1440 × 900 <DeviceMobileIcon />
-              390 × 844
-            </span>
+            {!engineering && (
+              <span>
+                <DesktopIcon />
+                1440 × 900 <DeviceMobileIcon />
+                390 × 844
+              </span>
+            )}
           </div>
         )}
       </section>
@@ -499,6 +645,7 @@ function Report({ run, prefix }: { run: PreviewRun; prefix: string }) {
       })}
       <details className="sub">
         <summary>本次检查的条件</summary>
+        {run.config.engineering && <EngineeringSummary config={run.config.engineering} />}
         <p>
           目录 {run.config.directory}
           {run.config.build ? ' · npm run build' : ''}

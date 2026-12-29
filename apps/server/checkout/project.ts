@@ -1,3 +1,4 @@
+import { verifyEngineering } from './engineering.js'
 import { browserLaunchFailure } from './browser.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -285,6 +286,10 @@ export async function verifyProject(
   try {
     const root = await realDir(cwd),
       output = await outside(outputDir, root)
+    if (c.engineering) {
+      reason = '无法在固定容器中完成工程验证。'
+      return await verifyEngineering(root, c.engineering, isolation, progress, signal)
+    }
     let assets: Assets
     if (c.build || c.test || isolation.requireContainer) {
       progress?.('container')

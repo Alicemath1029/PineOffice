@@ -29,10 +29,24 @@ export function validateGraph(plan: GoalPlan) {
     }
     ensure(step.mode !== 'read' || writes <= 1, '只读步骤最多接收一个写入版本。')
     ensure(step.mode === 'sample' || step.sampleFix === undefined, '只有演练步骤可以指定修复方式。')
+    ensure(!step.writeScope || step.mode === 'write', '只有写入步骤可以限定文件范围。')
     open.delete(step.key)
     seen.add(step.key)
   }
   for (const step of plan.nodes) visit(step)
+  const writers = new Set(plan.nodes.filter((n) => n.mode === 'write').map((n) => n.employeeId))
+  for (const node of plan.nodes.filter((n) => n.review)) {
+    const source = map.get(node.dependsOn[0])
+    ensure(
+      node.mode === 'read' &&
+        node.dependsOn.length === 1 &&
+        source?.mode === 'write' &&
+        isDelivery(plan, source),
+      '独立审查必须只读并直接核对一份最终写入版本。',
+    )
+    ensure(!writers.has(node.employeeId), '独立审查人不能参与本轮写入。')
+    ensure(!plan.nodes.some((n) => n.dependsOn.includes(node.key)), '独立审查后不可继续派生步骤。')
+  }
 }
 export function isDelivery(plan: GoalPlan, step: GoalStep) {
   return (
@@ -50,10 +64,30 @@ export function scopeFor(o: Offices, w: string, plan: GoalPlan, base: string) {
   const isolation = getIsolation(s, w)
   const budget = currentBudget(s, w)
   const sample = !!root.sample
-  if (!sample && writes(plan))
+  ensure(
+    !plan.nodes.some((n) => n.writeScope) || (!sample && cfg.engineering),
+    '分区写入仅适用于工程验收。',
+  )
+  if (plan.repository)
+    ensure(
+      plan.repository.rootId === plan.rootId && plan.repository.base === base && !sample,
+      '仓库索引对应的项目或基线已改变，请重新规划。',
+    )
+  if (!sample && writes(plan) && cfg.engineering) {
+    ensure(
+      s.version >= 15 && cfg.enabled && isolation.ai === 'container',
+      '工程写入须在隔离设置中启用容器处理模型任务。',
+    )
+    const final = plan.nodes.filter((n) => isDelivery(plan, n))
+    ensure(
+      final.length === 1 && plan.nodes.some((n) => n.review && n.dependsOn[0] === final[0].key),
+      '工程写入必须合成一个最终版本并安排独立审查。',
+    )
+    ensure(plan.limits.attempts >= plan.nodes.length, '目标尝试次数不足以完成全部工程步骤。')
+  } else if (!sample && writes(plan))
     ensure(
       cfg.enabled && cfg.pages.length && !cfg.build && !cfg.test && !cfg.renderScripts,
-      '自动写入仅支持已开启页面验收的静态项目，请关闭构建、测试和页面脚本。',
+      '请配置工程容器验收，或对静态项目开启页面验收并关闭构建、测试和页面脚本。',
     )
   const staff = plan.nodes.map((step) => {
     const person = staffFor(o, w, step.employeeId)

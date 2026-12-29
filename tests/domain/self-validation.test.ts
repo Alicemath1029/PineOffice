@@ -28,6 +28,14 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
     'tests/workspace/state.test.ts',
     'tests/http/autonomy.test.ts',
     'tests/http/collab.test.ts',
+    'tests/workspace/engineering-live.test.ts',
+    'tests/workspace/engineering.test.ts',
+    'tests/workspace/repository-concurrency.test.ts',
+    'tests/domain/engineering.test.ts',
+    'tests/domain/repository.test.ts',
+    'tests/browser/engineering.spec.ts',
+    'tests/browser/mobile-search-coverage.spec.ts',
+    'tests/browser/mobile-progress-search.spec.ts',
     'tests/workspace/planning.test.ts',
     'tests/domain/planning-engine.test.ts',
     'tests/domain/plan-benchmark.test.ts',
@@ -188,6 +196,16 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '协作审查绑定完整候选，只读调用迟到后标注旧修订',
     '历史分页按事件游标同步，三千条长答复',
     '增量替换同一工单的修订证据',
+    '工程协作 · 真实挂载与断网构建、有限返工、独立审查及人工验收',
+    '工程配置 · 启用、预览和撤回均需本机核对基线与隔离授权',
+    '仓库索引 · 同号并发合并，基线推进后阻止旧确认并保留已完成命令的回执',
+    '工程规划 · 索引只能由规划器生成，编辑不得替换来源或撤掉独立审查',
+    '索引交接 · 模型拟案、文字返工和已验收方案只关联同一项目与基线',
+    '仓库索引 · 只暂停同项目派发，解锁后心跳自动执行一次',
+    '仓库索引 · 等待不延长授权时限，过期后解锁不派发',
+    '仓库索引 · 急停使在途导出失效，解除后不自动恢复目标',
+    '仓库索引 · 导出失败清理目录和锁，同号重试可正常创建草稿',
+    '仓库索引 · 跨办公室拒绝读取，导出期间基线变化不保存草稿',
     '智能协作 · 模型只拟订计划，重启后单次授权并校验依赖和用量',
     '智能协作 · 缺少原文先澄清，模型越权和伪造验收要求均阻断',
     '智能协作 · 执行中请求澄清，已停止的并行步骤不能继续汇总',
@@ -209,6 +227,20 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
   ]
   const full = [
     ...names,
+    '工程验收 · 按职责区分源码与测试，所有步骤保护脚本、配置和依赖',
+    '工程验收 · 冻结脚本、锁文件、已有测试和指定用例',
+    '工程验收 · 排除凭据与依赖，拒绝未授权路径',
+    '工程验收 · 真实断网构建、独立测试、失败定位和摘要核对',
+    '工程验收 · 取消在途检查后清理容器',
+    '仓库理解 · 从工作区识别技术栈、规范和跨包依赖',
+    '仓库理解 · 需求、内容与索引摘要绑定，顺序和导出目录不影响结果',
+    '仓库理解 · 排除敏感路径、隐藏目录、依赖、链接与生成物',
+    '仓库理解 · 不执行项目和脚本，清单异常或包管理器冲突时显式降级',
+    '仓库理解 · 大文件、过深目录、导入数量和模型摘要均有界',
+    '工程规划 · 独立审查不得兼任写入、改变目标版本或追加步骤',
+    '工程审查 · 只有单一通过结论和非空依据才能继续',
+    'CLI 先读需求点名的源码，保留 task 文件并排除独立密钥前缀',
+    '工程分工在试写与审批前整批拒绝越界提议，合法文件仍可交付',
     '智能规划 · 区分解释、资料编辑、只读检查、研发和跨领域交接',
     '智能规划 · 缺少材料和请求外部操作时提出澄清，文字替代由所有者明确',
     '智能规划 · 提示仅传需求，结构拒绝越权字段、截断和包裹文本',
@@ -301,8 +333,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     ].join('\n')
   }
   for (const [suite, count, titles] of [
-    ['without-git', 153, names],
-    ['node', 391, full],
+    ['without-git', 163, names],
+    ['node', 415, full],
   ] as const) {
     const log = tap(count, titles)
     assert.deepEqual(evidence(suite, log), { passed: count })
@@ -318,8 +350,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
 })
 
 test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须匹配基准与阈值', () => {
-  const tests = Array.from({ length: 62 }, (_, i) => ({
-    projectName: i < 47 ? 'desktop' : 'mobile',
+  const tests = Array.from({ length: 66 }, (_, i) => ({
+    projectName: i < 49 ? 'desktop' : 'mobile',
     expectedStatus: 'passed',
     status: 'expected',
     results: [{ status: 'passed' }],
@@ -336,21 +368,25 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
   ]
   titles[8] = '远程 LayerFS · HTTPS 独立挂载、验收、源码与发布'
   titles[9] = '手机进度 · 远程审批、成员只读与未决任务跟踪'
-  titles[50] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
-  titles[51] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
-  titles[48] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
-  titles[49] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
-  titles[47] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[52] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
+  titles[53] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
+  titles[50] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
+  titles[51] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
+  titles[49] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
   titles[10] = '通用任务 · 无仓库分工、退回重做、逐项验收与能力成长'
   titles[11] = '通用任务 · 核对未知状态后重新授权，停止整轮分工'
-  titles[52] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
+  titles[54] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
   titles[12] = '通用任务 · 没有执行器也可预览分工'
   titles[13] = '招聘、配置工具与外观、分工和交接后历史可查'
-  titles[53] = '手机可修改默认成员并预览造型 @no-webgl'
+  titles[55] = '手机可修改默认成员并预览造型 @no-webgl'
   titles[14] = '智能规划 · 模型建议独立授权、交接与逐项验收'
   titles[15] = '智能规划 · 复合任务先验收方案再保存研发草稿'
   titles[16] = '智能规划 · 无执行器仍可预览、不派单'
-  titles[54] = '智能规划 · 手机澄清、暂停调整和离线保护 @no-webgl'
+  titles[56] = '智能规划 · 手机澄清、暂停调整和离线保护 @no-webgl'
+  titles[17] = '工程验收 · 固定镜像配置、确认撤回和基线校验'
+  titles[18] = '工程研发 · 读取仓库、并行计划与独立审查草稿'
+  titles[57] = '手机进度 · 在已加载但不在最近三条内的工单中搜索并返回 @no-webgl'
+  titles[58] = '手机进度搜索 · 标题、说明和状态交集 @no-webgl'
   const browser = () =>
     evidence(
       'browser',
@@ -362,7 +398,7 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
         stats: { expected: tests.length, skipped: 0, unexpected: 0, flaky: 0 },
       }),
     )
-  assert.deepEqual(browser(), { desktop: 47, mobile: 15 })
+  assert.deepEqual(browser(), { desktop: 49, mobile: 17 })
   tests[0].results[0].status = 'skipped'
   assert.throws(browser)
   tests[0].results[0].status = 'passed'
@@ -374,9 +410,9 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
     titles[index] = title
   }
   // Keep both device counts intact while swapping the newly required flows.
-  ;[titles[2], titles[47]] = [titles[47], titles[2]]
+  ;[titles[2], titles[49]] = [titles[49], titles[2]]
   assert.throws(browser)
-  ;[titles[2], titles[47]] = [titles[47], titles[2]]
+  ;[titles[2], titles[49]] = [titles[49], titles[2]]
   tests.pop()
   assert.throws(browser)
   tests.forEach((t) => (t.projectName = 'desktop'))

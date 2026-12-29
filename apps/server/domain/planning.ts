@@ -1,3 +1,6 @@
+import { projectConfig } from '../checkout/project.js'
+import { repositorySummary } from '../../../packages/shared/repository.js'
+import { repositoryFor, type RepositorySnapshot } from './repository-planning.js'
 import { isDeepStrictEqual } from 'node:util'
 import type { GeneralInput, GeneralPlan } from '../../../packages/shared/general.js'
 import type {
@@ -26,6 +29,7 @@ type Source = {
   source: PlanningPreview['source']
   handoff?: Material
   revision?: GeneralInput
+  inherited?: PlanningOrigin['repository']
   supplement?: string
 }
 type Prepared = { view: PlanningPreview; scope?: Scope }
@@ -71,7 +75,7 @@ function estimate(s: Store, w: string, plan: GeneralPlan): PlanningPreview['esti
 
 // Only trusted server records can supply an earlier plan or accepted material.
 // The caller can select a project for the next stage, never replace the text.
-function sourceFor(s: Store, w: string, q: PlanningQuery): Source {
+function sourceFor(s: Store, w: string, q: PlanningQuery, snapshot?: RepositorySnapshot): Source {
   const { brief, sourceId: id, sourceVersion, sourceDigest, supplement } = q
   if (!id) {
     ensure(sourceVersion === undefined && !sourceDigest && !supplement, '规划来源不完整。')
@@ -90,6 +94,14 @@ function sourceFor(s: Store, w: string, q: PlanningQuery): Source {
   const origin = old.plan.planning
   ensure(origin, '该工单没有规划记录。')
   const retry = origin.kind === 'work' && ['cancelled', 'changes_requested'].includes(task.status)
+  if (origin.repository) {
+    ensure(brief.rootId === origin.brief.rootId, '已绑定仓库，不得更改项目。')
+    if (!retry || snapshot)
+      ensure(
+        snapshot?.base === origin.repository.base && snapshot.index.digest === origin.repository.digest,
+        '请重新读取规划时的同一项目，基线改变后需重新规划。',
+      )
+  }
   const authorized = { ...origin.brief, rootId: brief.rootId, ...(retry ? { size: brief.size } : {}) }
   ensure(
     isDeepStrictEqual(authorized, { ...brief, rootId: brief.rootId }),
@@ -108,7 +120,13 @@ function sourceFor(s: Store, w: string, q: PlanningQuery): Source {
       proposal = { ...proposal, steps: fresh.steps }
     }
     if (change?.request === 'clarify' && !supplement) proposal = { ...proposal, questions: [change.reason] }
-    return { source: 'revision', proposal, revision: old.plan.input, supplement: notes }
+    return {
+      source: 'revision',
+      proposal,
+      revision: old.plan.input,
+      inherited: origin.repository,
+      supplement: notes,
+    }
   }
   ensure(!supplement, '如需修改原始材料，请重新规划。')
   const d = delivery(s, old)
@@ -156,12 +174,16 @@ export class Planning {
     private queue: Scheduler,
     private remote: boolean,
   ) {}
-  private prepare(w: string, q: PlanningQuery): Prepared {
+  private prepare(w: string, q: PlanningQuery, snapshot?: RepositorySnapshot): Prepared {
     const { s, offices, general } = this.queue
     const generation = requireRunning(s)
     ensure(s.office(w).status === 'active', '请先恢复办公室。')
     const { brief, sourceId, sourceDigest, sourceVersion } = q
-    const { proposal, source, revision, handoff, supplement } = sourceFor(s, w, q)
+    ensure(!!q.inspectRepository === !!snapshot, '请重新读取所选项目。')
+    const { proposal, source, revision, handoff, supplement, inherited } = sourceFor(s, w, q, snapshot)
+    const repository = snapshot
+      ? { base: snapshot.base, digest: snapshot.index.digest, summary: repositorySummary(snapshot.index) }
+      : inherited
     const action = q.useModel
       ? 'model'
       : proposal.questions.length
@@ -170,6 +192,10 @@ export class Planning {
           ? 'goal'
           : 'text'
     const view: PlanningPreview = { action, source, proposal, calls: 0, digest: '' }
+    if (snapshot) {
+      view.repository = snapshot.index
+      view.repositoryBase = snapshot.base
+    }
     let scope: Scope | undefined
     let goalScope
     const context = [brief.context, supplement].filter(Boolean).join('\n')
@@ -196,14 +222,31 @@ export class Planning {
       else if (!brief.rootId) view.block = '请先选择已授权的普通项目。'
       else
         try {
+          ensure(!offices.root(w, brief.rootId).sample, '请选择普通项目。')
+          const engineering = projectConfig(s, w, brief.rootId).engineering
+          if (engineering) {
+            view.engineering = engineering
+            ensure(snapshot || proposal.route === 'read', '请先勾选读取仓库，核对工程范围。')
+          }
           const team = general
             .candidates(w)
             .filter(({ profile: p }) => offices.providers.includes(p.provider))
-          const goal = goalFromProposal({ ...brief, context }, proposal, team, handoff)
+          const goal = goalFromProposal({ ...brief, context }, proposal, team, handoff, {
+            repository: repository && { ...repository, rootId: brief.rootId },
+            index: snapshot?.index,
+            engineering: !!engineering,
+            local:
+              source === 'local' ||
+              (source === 'handoff' &&
+                isDeepStrictEqual(
+                  proposal.development,
+                  localProposal({ ...brief, route: 'mixed' }).development,
+                )),
+          })
           validateGraph(goal)
           // Saving reads the real project head. Its distinct approval binds
           // that base and rechecks the scope before any model may run.
-          goalScope = scopeFor(offices, w, goal, '')
+          goalScope = scopeFor(offices, w, goal, snapshot?.base ?? '')
           view.goal = goal
           view.calls = goal.nodes.length
         } catch (e) {
@@ -213,9 +256,10 @@ export class Planning {
     } else if (!view.block && (action === 'model' || action === 'text')) {
       const origin: PlanningOrigin =
         action === 'model'
-          ? { kind: 'planner', brief }
+          ? { kind: 'planner', brief, ...(repository ? { repository } : {}) }
           : {
               kind: 'work',
+              ...(proposal.route === 'mixed' && repository ? { repository } : {}),
               brief,
               proposal,
               ...(sourceId ? { sourceId, sourceDigest } : {}),
@@ -247,7 +291,32 @@ export class Planning {
   preview(w: string, q: PlanningQuery) {
     return this.prepare(w, q).view
   }
+  async previewWithRepository(w: string, q: PlanningQuery) {
+    const snapshot = await repositoryFor(this.queue.offices, this.remote, w, q)
+    return this.prepare(w, q, snapshot).view
+  }
+  // Concurrent retries of one indexed command must join the existing export,
+  // not contend for the project lock or launch a second model request.
+  private readonly pending = new Map<string, { hash: string; result: Promise<PlanningResult> }>()
   async start(w: string, body: PlanningStart): Promise<PlanningResult> {
+    if (!body.inspectRepository) return this.submit(w, body)
+    ensure(!this.remote, '仓库分析仅限本机 LayerFS 所有者。', 403)
+    const key = w + '/' + body.commandId
+    const hash = sha(JSON.stringify(body))
+    const prior = this.pending.get(key)
+    if (prior) {
+      ensure(hash === prior.hash, '请求编号已用于其他内容。')
+      return prior.result
+    }
+    const result = this.submit(w, body)
+    this.pending.set(key, { hash, result })
+    try {
+      return await result
+    } finally {
+      this.pending.delete(key)
+    }
+  }
+  private async submit(w: string, body: PlanningStart): Promise<PlanningResult> {
     const { s, goals, general } = this.queue
     const { commandId, digest, confirm, ...q } = body
     ensure(commandId, '缺少请求编号。')
@@ -257,8 +326,15 @@ export class Planning {
       ensure(!this.remote || previous.kind !== 'goal', '只能在本机核对研发草稿。')
       return previous
     }
+    const snapshot = q.inspectRepository
+      ? await repositoryFor(this.queue.offices, this.remote, w, q)
+      : undefined
+    if (snapshot) {
+      const replay = s.replay<PlanningResult>(w, name, body)
+      if (replay) return replay
+    }
     const checked = () => {
-      const result = this.prepare(w, q)
+      const result = this.prepare(w, q, snapshot)
       const { view } = result
       ensure(confirm && view.digest === digest, '计划、来源或授权范围已变化，请重新预览。')
       ensure(!view.block, view.block ?? '当前计划不可执行。')
@@ -267,6 +343,7 @@ export class Planning {
     }
     const first = checked()
     const base = first.view.goal ? await goals.head(w, first.view.goal) : undefined
+    if (base && snapshot) ensure(snapshot.base === base, '仓库基线变化，请重新预览。')
     const command = s.command<PlanningResult>(w, name, body, () => {
       const { view, scope } = base === undefined ? first : checked()
       if (view.action === 'goal') {

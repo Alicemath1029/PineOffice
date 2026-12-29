@@ -133,7 +133,7 @@ const modules = {
   },
   preview: {
     name: '项目预览',
-    description: '构建、测试与多页面截图',
+    description: '工程验收、构建与多页面截图',
     icon: BrowsersIcon,
     view: lazy(() => import('./preview.js').then((m) => ({ default: m.Preview }))),
   },
