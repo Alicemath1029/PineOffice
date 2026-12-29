@@ -25,7 +25,7 @@ export class LayerBackend implements WorkspaceBackend {
   readonly versions: LayerStore
   private readonly home: string
   private sampleRoot = ''
-  private readonly owned = new Map<string, DirectoryId & { mountTarget?: DirectoryId }>()
+  private readonly owned = new Map<string, DirectoryId & { mountTarget?: DirectoryId; digest?: string }>()
   constructor(
     private s: Store,
     call?: Call,
@@ -64,9 +64,15 @@ export class LayerBackend implements WorkspaceBackend {
     )
     ensure((await directory(sample)) === sample, '演练目录无效。')
   }
-  async identify(root: string, source?: ImportSource) {
+  async identify(
+    root: string,
+    source?: ImportSource,
+    guard?: () => void,
+    beforeImport?: (project: string, digest: string) => void,
+  ) {
     const existing = this.find(root)
     if (existing) return existing.identity
+    guard?.()
     ensure(
       !this.s.one('SELECT 1 FROM workspace_roots WHERE root_path=?', root),
       '项目存储记录丢失，请从完整备份恢复。',
@@ -82,6 +88,8 @@ export class LayerBackend implements WorkspaceBackend {
         await scan(copy, stage, true)
       } else await scan(root, stage)
       const before = await scan(stage)
+      guard?.()
+      beforeImport?.(project, before.digest)
       const commit = await this.versions.import(project, stage)
       const check = join(dir, 'check')
       await this.versions.export(main(project, commit), check)
@@ -103,10 +111,10 @@ export class LayerBackend implements WorkspaceBackend {
     const base = await this.versions.head(project)
     return { identity, base, fingerprint: base, dirty: false }
   }
-  private async track(cwd: string, mountTarget?: DirectoryId) {
+  private async track(cwd: string, mountTarget?: DirectoryId, digest?: string) {
     const { dev, ino } = await lstat(cwd)
     ensure((await realDir(cwd)) === cwd, '工作目录已改变。')
-    this.owned.set(cwd, { dev, ino, mountTarget })
+    this.owned.set(cwd, { dev, ino, mountTarget, digest })
   }
   async assertOwned(cwd: string) {
     const entry = this.owned.get(cwd),
@@ -138,14 +146,22 @@ export class LayerBackend implements WorkspaceBackend {
     guard?.()
     ensure(previous || info.base === base, stale)
     if (!write) {
-      await this.materialize(root, cwd, base, previous)
-      if (!previous) await this.track(cwd)
+      await this.materialize(root, cwd, base, previous, true)
       return info
     }
     await this.prepare(root, cwd)
     const { project } = this.project(root)
     const start = previous ? previous.checkpoint : main(project, base)
     ensure(start && start.project === project, '找不到同项目的返工版本。')
+    // Pin the expected tree independently of the mutable mount. The commit
+    // returned by mount alone does not attest to its visible bytes or modes.
+    const inputDigest = previous
+      ? previous.digest
+      : await this.scratch(async (dir) => {
+          const clean = join(dir, 'base')
+          await this.versions.export(start, clean)
+          return (await scan(clean)).digest
+        })
     const branch = unique('r'),
       run = basename(cwd)
     guard?.()
@@ -164,7 +180,8 @@ export class LayerBackend implements WorkspaceBackend {
       await this.versions.mount(project, branch, cwd, start.commit)
       await this.track(cwd, target)
       this.s.run("UPDATE workspace_leases SET state='mounted' WHERE run_id=?", run)
-      if (previous) ensure((await scan(cwd)).digest === previous.digest, '输入检查点内容不符。')
+      ensure((await scan(cwd)).digest === inputDigest, '输入检查点内容不符。')
+      await this.assertOwned(cwd)
       return info
     } catch (e) {
       // The scheduler also calls release after a failed open. Leave this mount for inspection.
@@ -173,7 +190,7 @@ export class LayerBackend implements WorkspaceBackend {
       throw e
     }
   }
-  async materialize(root: string, cwd: string, base: string, proof?: Proof) {
+  async materialize(root: string, cwd: string, base: string, proof?: Proof, track = false) {
     await this.prepare(root, cwd)
     const { project } = this.project(root)
     const ref = proof ? proof.checkpoint : main(project, base)
@@ -182,8 +199,8 @@ export class LayerBackend implements WorkspaceBackend {
     const tree = await scan(cwd)
     if (proof) {
       ensure(tree.digest === proof.digest, '验证环境与候选版本内容不一致。')
-      await this.track(cwd)
     }
+    if (proof || track) await this.track(cwd, undefined, tree.digest)
   }
   async sample(cwd: string, fix: boolean) {
     await this.assertOwned(cwd)
@@ -263,6 +280,9 @@ export class LayerBackend implements WorkspaceBackend {
       return { digest, files, patch, checkpoint }
     })
   }
+  forget(cwd: string) {
+    this.owned.delete(cwd)
+  }
   async release(cwd: string) {
     const entry = this.owned.get(cwd)
     if (!entry) return
@@ -281,7 +301,13 @@ export class LayerBackend implements WorkspaceBackend {
         )
         await rmdir(cwd)
         this.s.run("UPDATE workspace_leases SET state='closed' WHERE run_id=?", basename(cwd))
-      } else await rm(cwd, { recursive: true })
+      } else {
+        // Only a pristine, still-owned export is disposable. Unexpected
+        // output or a replaced directory must go through owner review.
+        ensure(entry.digest && entry.digest === (await scan(cwd)).digest, '导出副本有变动，已保留现场。')
+        await this.assertOwned(cwd)
+        await rm(cwd, { recursive: true })
+      }
     } catch (e) {
       if (entry.mountTarget)
         this.s.run("UPDATE workspace_leases SET state='retained' WHERE run_id=?", basename(cwd))

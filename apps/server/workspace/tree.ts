@@ -9,8 +9,19 @@ const excluded =
 
 // LayerFS imports an entire folder, including ignored files. Give it only a
 // private staged tree. Never let a source link redirect an import or an export.
-export async function scan(root: string, stage?: string, committed = false) {
+export function scan(root: string, stage?: string, committed = false) {
+  return inspectTree(root, stage, committed, false)
+}
+
+// Quarantine must include unexpected files and exact permission bits. Its
+// digest cannot serve as a deliverable or an admission check for an import.
+export function scanPreserved(root: string) {
+  return inspectTree(root, undefined, false, true)
+}
+
+async function inspectTree(root: string, stage: string | undefined, committed: boolean, preserve: boolean) {
   const entries = new Map<string, Entry>()
+  const origin = !stage ? await lstat(root) : undefined
   let size = 0
   async function visit(sub: string) {
     const dir = join(root, sub)
@@ -23,14 +34,19 @@ export async function scan(root: string, stage?: string, committed = false) {
           '目录内有 Git 仓库。请通过 --import-git 导入已提交版本，或选择只包含需导入文件的独立目录。',
         )
       if (stage && excluded.test(part)) continue
-      ensure(!excluded.test(part), '候选版本含受限文件或构建缓存，请先移除。')
+      ensure(preserve || !excluded.test(part), '候选版本含受限文件或构建缓存，请先移除。')
       const key = sub ? sub + '/' + part : part
       validateName(key)
       ensure(entries.size < 30000 && key.split('/').length <= 100, '项目超出文件数量或深度限制。')
       const path = join(root, key),
         st = await lstat(path)
+      if (origin)
+        ensure(
+          st.dev === origin.dev && (!preserve || (st.uid === origin.uid && !(st.mode & 0o6000))),
+          '副本中存在挂载、特殊权限或非本机文件。',
+        )
       if (st.isDirectory()) {
-        entries.set(key, { mode: 0, hash: '', size: 0 })
+        entries.set(key, { mode: preserve ? st.mode : 0, hash: '', size: 0 })
         if (stage) await mkdir(join(stage, key), { mode: 0o700 })
         await visit(key)
         continue
@@ -46,7 +62,7 @@ export async function scan(root: string, stage?: string, committed = false) {
         if (st.mode & 0o111) await chmod(dest, 0o700)
         hash = sha(bytes)
       } else hash = (await fileDigest(path, st.size)).toString('hex')
-      entries.set(key, { hash, size: st.size, mode: st.mode & 0o111 ? 755 : 644 })
+      entries.set(key, { hash, size: st.size, mode: preserve ? st.mode : st.mode & 0o111 ? 755 : 644 })
     }
   }
   await visit('')

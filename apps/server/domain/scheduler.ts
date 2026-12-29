@@ -1,7 +1,8 @@
+import { ExportRecovery } from './export-recovery.js'
 import { LearningEngine } from './learning.js'
 import { Goals } from './goals.js'
 import { managed, goalBinding } from './goal-budget.js'
-import { emergencySignal, requireRunning, isStopped } from './emergency.js'
+import { emergencySignal, requireRunning, requireSettledWorkspace, isStopped } from './emergency.js'
 import { freezePolicy, checkPolicy, recordSuite } from './quality.js'
 import { Integration } from './integration.js'
 import { getIsolation } from './isolation.js'
@@ -38,6 +39,7 @@ const message = (error: unknown) =>
     : '执行出错。请检查可用空间、仓库访问权限与本机依赖。'
 const cancel = '已停止。已有记录和工作副本均保留。'
 export class Scheduler {
+  readonly exports = new ExportRecovery(this)
   readonly s: Store
   readonly vault: Vault
   readonly integration: Integration
@@ -161,6 +163,7 @@ export class Scheduler {
     const writing = input.mode !== 'read',
       root = this.offices.root(w, input.rootId, writing)
     this.offices.assertFree(root.id)
+    if (writing) requireSettledWorkspace(s, root.id)
     ensure(this.offices.backend.acceptsVersion(input.expectedBase), '基线与存储模式不匹配。')
     if (input.mode === 'sample')
       ensure(root.sample && input.sampleFix !== undefined, '本地演练只适用于内置商品页。')
@@ -380,17 +383,20 @@ export class Scheduler {
       const done = this.perform(r)
         .catch((e) => {
           if (this.closing || this.stopped(r)) return this.end(r, 'interrupted', cancel)
-          this.end(r, 'failed', message(e))
+          const retained = s.one("SELECT 1 FROM workspace_leases WHERE run_id=? AND state='retained'", r.id)
+          this.end(r, 'failed', retained ? '工作区状态待核对，已保留现场。' + message(e) : message(e))
         })
         .then(async () => {
           const job = s.job(r.workspaceId, r.id)
           if (!this.offices.backend.versions) return
           if (job.status === 'unknown') {
+            this.offices.backend.forget?.(workDir(s, r))
             s.run("UPDATE workspace_leases SET state='retained' WHERE run_id=? AND state<>'closed'", r.id)
             return
           }
           try {
             await this.offices.backend.release(workDir(s, r))
+            this.exports.record(r, 'release')
           } catch {
             this.progress(r, '工作空间有未保存改动或仍在使用，保留现场，请在版本中心核对。')
           }
@@ -408,6 +414,7 @@ export class Scheduler {
   }
   private guard(r: DbRun) {
     requireRunning(this.s)
+    if (r.rootId) requireSettledWorkspace(this.s, r.rootId)
     const goal = goalBinding(this.s, r.id)
     if (goal) ensure(goal.active && goal.expiresAt > Date.now(), '目标超时或授权已终止。')
     ensure(!this.closing && !this.stopped(r), cancel)
@@ -530,6 +537,7 @@ export class Scheduler {
     const snapshot = await this.offices.backend.open(root.rootPath, cwd, r.base, writing, previous, () =>
       this.guard(r),
     )
+    if (!writing) this.exports.record(r, 'open')
     if (request) {
       this.guard(r)
       const commit = await this.integration.combine(r, cwd, inputs, request.decision, () => this.guard(r))
@@ -748,6 +756,7 @@ export class Scheduler {
     const integrity = this.offices.backend.versions ? 'snapshot' : 'rebuild'
     checks.observe(integrity)
     await this.offices.backend.materialize(root.rootPath, cwd, r.base, this.proof(w, r.taskId, v.id))
+    this.exports.record(r, 'open')
     this.guard(r)
     checks.observe(integrity, 'passed')
     if (this.offices.backend.versions) checkPolicy(s, source)

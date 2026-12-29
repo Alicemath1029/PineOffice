@@ -123,6 +123,12 @@ export class TaskBoard {
   edit(w: string, id: string, body: z.infer<typeof editItem>) {
     const t = this.item(w, id, body.expectedVersion)
     ensure(editableStatus(t.status), '执行中、待验收或已验收的工单不能修改。')
+    const details = body.details ?? ''
+    ensure(
+      t.status !== 'answered' ||
+        (t.title === body.title && t.details === details && t.employeeId === body.employeeId),
+      '已答复工单保留原题目和负责人。如需调整，请新建工单。',
+    )
     ensure(
       this.offices.team(w).some((p) => p.id === body.employeeId),
       '请选择当前办公室的员工。',
@@ -132,7 +138,6 @@ export class TaskBoard {
     const to = body.parent?.id ?? null
     if (from !== to && body.parent) this.checkLink(w, id, body.parent.id, body.parent.version)
     if (from !== to && from) this.detach(w, from, t.title)
-    const details = body.details ?? ''
     ensure(
       from !== to ||
         body.title !== t.title ||

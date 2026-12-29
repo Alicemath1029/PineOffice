@@ -3,7 +3,7 @@ import { migrations } from '../../apps/server/store/migrations.js'
 import { Releases } from '../../apps/server/domain/releases.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { setup } from './fixture.js'
 import { planIntegration } from '../../apps/server/domain/integration.js'
@@ -207,7 +207,71 @@ test('目录删除或替换与子项新增只允许一次整棵子树裁决', ()
       [1, 2],
     )
   }
+  const nested = { dir: '', 'dir/sub': '', 'dir/sub/x': '1', 'dir/y': '1' }
+  const merged = planIntegration(tree(nested), [
+    { dir: 'a', tree: tree({ ...nested, 'dir/sub/x': '2' }), source: 1 },
+    { dir: 'b', tree: tree({ ...nested, 'dir/y': '2' }), source: 2 },
+    { dir: 'c', tree: tree({ ...nested, unrelated: '3' }), source: 3 },
+    { dir: 'main', tree: tree({}), source: 0 },
+  ])
+  assert.deepEqual(
+    merged.conflicts.map((c) => [c.path, c.options.map((o) => o.source)]),
+    [['dir', [1, 2, 0]]],
+  )
 })
+
+for (const replace of [false, true]) {
+  test(
+    '目录' + (replace ? '被文件替换' : '删除') + '与子项修改冲突，调换来源和换基线仍按整棵子树裁决',
+    async (t) => {
+      const { app, w, rootId, behavior, run, runAt, releases } = await setup(t)
+      const { integration } = app.queue
+      behavior.disjoint = true
+      behavior.barrier = async (cwd) => {
+        mkdirSync(join(cwd, 'dir'))
+        writeFileSync(join(cwd, 'dir/x'), 'old')
+        writeFileSync(join(cwd, 'dir/y'), 'unchanged')
+      }
+      const base = await releases.publish(w, (await run()).body)
+      behavior.barrier = async (cwd) => {
+        writeFileSync(join(cwd, 'dir/x'), 'new')
+      }
+      const edit = await runAt(rootId, base.id)
+      behavior.barrier = async (cwd) => {
+        rmSync(join(cwd, 'dir'), { recursive: true })
+        if (replace) writeFileSync(join(cwd, 'dir'), 'file')
+      }
+      const remove = await runAt(rootId, base.id)
+      behavior.barrier = undefined
+      const a = edit.body.revisionId,
+        b = remove.body.revisionId
+      for (const ids of [[a, b], [b, a], [a]]) {
+        const rebase = ids.length === 1
+        if (rebase) await releases.publish(w, remove.body)
+        const review = await integration.preview(w, rootId, ids, rebase)
+        assert.deepEqual(
+          review.conflicts.map((c) => c.path),
+          ['dir'],
+        )
+        assert.deepEqual(
+          review.conflicts[0].options.map((o) => o.source),
+          rebase ? [1, 0] : [1, 2],
+        )
+        for (const keep of [a, b]) {
+          const pick = ids.indexOf(keep) + 1
+          const result = await run(undefined, 'accept', 0, ids, approve(review, [pick]))
+          await releases.download(w, result.body.revisionId, async (dir) => {
+            if (keep === a) {
+              assert.equal(readFileSync(join(dir, 'dir/x'), 'utf8'), 'new')
+              assert.equal(readFileSync(join(dir, 'dir/y'), 'utf8'), 'unchanged')
+            } else if (replace) assert.equal(readFileSync(join(dir, 'dir'), 'utf8'), 'file')
+            else assert.equal(existsSync(join(dir, 'dir')), false)
+          })
+        }
+      }
+    },
+  )
+}
 
 test('v11 旧候选升级后可下载并核对未知发布，不能冒用当前验收凭证', async (t) => {
   const f = await setup(t)

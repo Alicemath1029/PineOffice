@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { Snapshot } from '../../../packages/shared/index.js'
-import type { Experience, Budget, UsageReport } from '../../../packages/shared/execution.js'
+import type { Experience, Budget, UsageReport, Meter } from '../../../packages/shared/execution.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
 import { Modal, Warning, Empty, prettyTime } from './ui.js'
 import { client, useAction, useStudio } from './client.js'
@@ -19,6 +19,82 @@ const fields: Record<Exclude<keyof Budget, 'version'>, string> = {
 }
 function money(n: number) {
   return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+}
+function Reconciliation({ row, refresh }: { row: Meter; refresh: () => void }) {
+  const { lobby } = useStudio()
+  const { act, busy, error } = useAction()
+  if (row.reconciliation) {
+    const { decidedAt, reason } = row.reconciliation
+    return (
+      <p className="sub">
+        本机所有者已核对 · {prettyTime(decidedAt)} · 原回报
+        {row.reported ? '含用量' : '缺少用量'}，{row.costUsd == null ? '费用未知' : money(row.costUsd)}
+        {reason && ' · ' + reason}
+      </p>
+    )
+  }
+  if (row.reported && row.costUsd != null) return null
+  if (row.status === 'unknown') return <p className="sub">请先核对运行状态，再按账单核对。</p>
+  if (!['completed', 'failed', 'interrupted'].includes(row.status)) return null
+  if (lobby?.remote || lobby?.account || lobby?.readOnly)
+    return <p className="sub">请由本机所有者按账单核对。</p>
+  return (
+    <details className="hint">
+      <summary>按账单核对</summary>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const data = new FormData(e.currentTarget)
+          void act(async () => {
+            await client.command('/usage/reconcile', {
+              runId: row.runId,
+              input: Number(data.get('input')),
+              cached: Number(data.get('cached')),
+              output: Number(data.get('output')),
+              costUsd: Number(data.get('costUsd')),
+              reason: data.get('reason'),
+              confirmed: true,
+            })
+            refresh()
+          })
+        }}
+      >
+        <p className="sub">运行 {row.runId} · 按服务商账单补全未知项目，原回报保留。</p>
+        <div className="usage-fields">
+          {(['input', 'cached', 'output', 'costUsd'] as const).map((field, index) => {
+            const known = field === 'costUsd' ? row.costUsd != null : !!row.reported
+            return (
+              <label key={field}>
+                {['输入 Token（含缓存）', '缓存 Token', '输出 Token', '实付费用（美元）'][index]}
+                <input
+                  name={field}
+                  type="number"
+                  required
+                  min={0}
+                  step={field === 'costUsd' ? 'any' : 1}
+                  readOnly={known}
+                  defaultValue={known ? row[field] : undefined}
+                />
+              </label>
+            )
+          })}
+        </div>
+        <label>
+          核对依据
+          <input name="reason" required maxLength={500} placeholder="账单日期和条目，请勿填写密钥" />
+        </label>
+        <label className="check">
+          <input type="checkbox" required />
+          已核对运行和账单，确认计入累计预算。每次调用只能核对一次。
+        </label>
+        <Warning text={error} />
+        <button className="primary" disabled={busy}>
+          确认核对用量
+        </button>
+      </form>
+    </details>
+  )
 }
 export function Usage({ s, close, open }: Props) {
   const [report, setReport] = useState<UsageReport>()
@@ -55,7 +131,7 @@ export function Usage({ s, close, open }: Props) {
             <div className="usage-totals">
               {[
                 [total.calls, '已发起请求'],
-                [total.tokens.toLocaleString(), '已回报 Token'],
+                [total.tokens.toLocaleString(), '已知 Token'],
                 [money(total.dollars), '已知及估算费用'],
               ].map(([n, label]) => (
                 <div key={label} className="box">
@@ -80,24 +156,38 @@ export function Usage({ s, close, open }: Props) {
                 <div className="office-list">
                   {report.rows.map((r) => {
                     const person = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === r.employeeId)
+                    const charged = r.reconciliation ?? r
                     return (
-                      <button key={r.runId} className="choice" onClick={() => open(r.taskId)}>
-                        <span className="grow">
-                          <strong>
-                            {person?.name} · {providerLabel[r.provider]} / {r.model || '默认模型'}
-                          </strong>
-                          <small>
-                            {prettyTime(r.beganAt!)} ·{' '}
-                            {r.reported
-                              ? '输入 ' + r.input + '（缓存 ' + r.cached + '） · 输出 ' + r.output
-                              : '尚无用量'}
-                          </small>
-                          <small>{s.tasks.find((t) => t.id === r.taskId)?.title}</small>
-                        </span>
-                        <span>
-                          {r.costUsd == null ? '费用未知' : (r.estimate ? '约 ' : '') + money(r.costUsd)}
-                        </span>
-                      </button>
+                      <div className="stack tight usage-call" key={r.runId}>
+                        <button className="choice" onClick={() => open(r.taskId)}>
+                          <span className="grow">
+                            <strong>
+                              {person?.name} · {providerLabel[r.provider]} / {r.model || '默认模型'}
+                            </strong>
+                            <small>
+                              {prettyTime(r.beganAt!)} ·{' '}
+                              {r.reported || r.reconciliation
+                                ? '输入 ' +
+                                  charged.input +
+                                  '（缓存 ' +
+                                  charged.cached +
+                                  '） · 输出 ' +
+                                  charged.output
+                                : '尚无用量'}
+                            </small>
+                            <small>
+                              {s.tasks.find((t) => t.id === r.taskId)?.title ??
+                                '工单 ' + r.taskId.slice(0, 8)}
+                            </small>
+                          </span>
+                          <span>
+                            {charged.costUsd == null
+                              ? '费用未知'
+                              : (r.estimate ? '约 ' : '') + money(charged.costUsd)}
+                          </span>
+                        </button>
+                        <Reconciliation row={r} refresh={() => retry((v) => v + 1)} />
+                      </div>
                     )
                   })}
                 </div>

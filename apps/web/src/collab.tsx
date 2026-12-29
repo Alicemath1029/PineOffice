@@ -20,7 +20,7 @@ import {
 } from '../../../packages/shared/collab.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
 import { canParent } from '../../../packages/shared/board.js'
-import { client, fileUrl, useAction, useStudio } from './client.js'
+import { client, fileUrl, useAction, useStudio, useDetail } from './client.js'
 import { Modal, Warning, Badge, latestChecks, prettyTime } from './ui.js'
 import './collab.css'
 
@@ -236,6 +236,7 @@ function Thread({ s, task, writable, data, apply }: Common & { apply: (parts: Su
   const model = op !== 'comment' && op !== 'delegate'
   const v = s.revisions.find((v) => v.id === task.currentRevisionId)
   const source = s.runs.find((r) => r.id === v?.sourceRunId)
+  const canReview = !!v?.checkpointId && s.roots.some((r) => r.id === source?.rootId && !r.sample)
   const root =
     op === 'review' ? s.roots.find((r) => r.id === source?.rootId) : s.roots.find((r) => r.isPrimary)
   const intent = JSON.stringify([op, task.version, person?.id, person?.version, root?.id, content])
@@ -243,6 +244,7 @@ function Thread({ s, task, writable, data, apply }: Common & { apply: (parts: Su
   const enabled = person && lobby?.providers?.includes(person.provider)
   const ready = model
     ? agree &&
+      (op !== 'review' || canReview) &&
       data.models &&
       enabled &&
       root?.available &&
@@ -308,6 +310,17 @@ function Thread({ s, task, writable, data, apply }: Common & { apply: (parts: Su
                   {m.employeeId ? owner(s, m.employeeId) : m.kind === 'error' ? '执行记录' : '项目成员'} ·{' '}
                   {prettyTime(m.createdAt)}
                 </small>
+                {m.kind === 'review' && (
+                  <small title={m.revisionId && '修订 ' + m.revisionId + ' · 运行 ' + m.runId}>
+                    {m.revisionId
+                      ? (m.stale ? '已过期' : '当前版本') +
+                        ' · 审查修订 ' +
+                        m.revisionId.slice(0, 12) +
+                        ' · 运行 ' +
+                        m.runId?.slice(0, 12)
+                      : '历史审查未绑定修订，不能作为当前版本意见'}
+                  </small>
+                )}
                 <p>{parts ? parts.map((p, i) => i + 1 + '. ' + p.title).join('\n') : m.content}</p>
                 {!lobby?.account && parts && canParent(task.status) && (
                   <button className="link" onClick={() => apply(parts)}>
@@ -338,7 +351,7 @@ function Thread({ s, task, writable, data, apply }: Common & { apply: (parts: Su
                     <>
                       <option value="discussion">请成员分析问题</option>
                       {canParent(task.status) && <option value="plan">请负责人拆单</option>}
-                      {v?.sourceRunId && <option value="review">追加模型审查</option>}
+                      {canReview && <option value="review">追加模型审查</option>}
                     </>
                   )}
                 </select>
@@ -381,8 +394,9 @@ function Thread({ s, task, writable, data, apply }: Common & { apply: (parts: Su
                     checked={agree}
                     onChange={(e) => consent(e.target.checked ? intent : '')}
                   />
-                  同意 {person?.name} 通过 {person && providerLabel[person.provider]} 读取「{root.name}
-                  」副本、工单和近期讨论{op === 'review' ? '及补丁节选' : ''}，消耗一次模型调用。
+                  同意 {person?.name} 通过 {person && providerLabel[person.provider]} 读取「{root.name}」
+                  {op === 'review' ? '候选修订 ' + v?.id.slice(0, 12) + ' 的完整只读' : ''}
+                  副本、工单和近期讨论{op === 'review' ? '及变更节选' : ''}，消耗一次模型调用。
                 </label>
               ))}
           </fieldset>
@@ -481,12 +495,20 @@ function Branch({
       {rev && (
         <>
           <p>
-            版本 {rev.treeHash.slice(0, 9)} · 变更 {rev.files.length} 个文件 · 检查{' '}
+            版本 {rev.treeHash.slice(0, 9)} · 变更 {rev.fileCount ?? rev.files.length} 个文件 · 检查{' '}
             {checks.filter((c) => c.status === 'passed').length} / {checks.length} 通过
           </p>
           <details>
             <summary>变更与证据</summary>
-            <p>{rev.files.join('\n')}</p>
+            {rev.files.length ? (
+              <p>{rev.files.join('\n')}</p>
+            ) : (
+              !!rev.fileCount && (
+                <button className="link" onClick={() => open(task.id)}>
+                  查看变更文件
+                </button>
+              )
+            )}
             {checks.map((c) => (
               <p key={c.caseId}>
                 {c.caseId} · {c.summary}
@@ -742,6 +764,7 @@ export function Collab({ s, close, open, initialId }: Props) {
   const task = s.tasks.find((t) => t.id === (id ?? data?.plans[0]?.taskId)) ?? s.tasks[0]
   const groups = data?.plans.filter((p) => p.taskId === task?.id) ?? []
   const current = tab ?? (groups.length ? 2 : isOwner ? 0 : 1)
+  const ready = useDetail(current === 1 ? task?.id : undefined)
   const thread = (target: string) => {
     select(target)
     show(1)
@@ -835,6 +858,8 @@ export function Collab({ s, close, open, initialId }: Props) {
                   seedPlan(undefined)
                 }}
               />
+            ) : current === 1 && !ready ? (
+              <p role="status">正在读取修订…</p>
             ) : current === 1 ? (
               <Thread
                 key={task.id}

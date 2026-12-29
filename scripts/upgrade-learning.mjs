@@ -7,6 +7,29 @@ export const defaultWindowMs = 5000
 const extendedMs = 10000
 const approvalPeriod = 30 * 60_000
 
+// Completed data-plane writes can interleave with health samples and a
+// successful drain. Preserve any unmatched intent as a break in the handoff.
+function handoffs(history) {
+  const pending = new Map()
+  const settled = new Set()
+  for (const event of history) {
+    if (event.action === 'write.intent') pending.set(event.detail.commandId, event)
+    if (event.action !== 'write.confirmed') continue
+    const intent = pending.get(event.detail.commandId)
+    if (
+      !intent ||
+      !['generation', 'artifact', 'identity', 'requestDigest'].every(
+        (key) => intent.detail[key] !== undefined && intent.detail[key] === event.detail[key],
+      )
+    )
+      continue
+    pending.delete(event.detail.commandId)
+    settled.add(intent)
+    settled.add(event)
+  }
+  return history.filter((event) => !settled.has(event))
+}
+
 // Take only complete, timed health failures with a confirmed return to the
 // same stable artifact and office. Ignore historical wall-clock-only records,
 // preflight failures, manual reversals and observations under a different rule.
@@ -76,7 +99,7 @@ export function learningReport(history, state) {
       deployment?.detail.artifact === state.staged.artifact,
     '须先部署有稳定回退目标的候选。',
   )
-  const samples = rollbacks(history, state)
+  const samples = rollbacks(handoffs(history), state)
   const covers = (sample) => sample && sample.elapsedMs >= defaultWindowMs && sample.elapsedMs < extendedMs
   const [training, validation] = samples
   const status =

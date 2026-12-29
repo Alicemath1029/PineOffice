@@ -1,9 +1,20 @@
 import type { FastifyReply } from 'fastify'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { emergencyState } from '../domain/emergency.js'
 import type { Scheduler } from '../domain/scheduler.js'
 import { ensure } from '../store/index.js'
 import { restorePending } from '../store/managed.js'
+
+const page = z.union([
+  z.strictObject({ summary: z.literal('1') }),
+  z.strictObject({
+    offset: z
+      .string()
+      .regex(/^(?:0|[1-9]\d{0,14})$/)
+      .default('0'),
+  }),
+])
 
 // A rehearsal starts closed. The only durable HTTP mutation is synchronous
 // creation of an empty test office. A request admitted before a drain may
@@ -15,6 +26,28 @@ export class ManagedControl {
 
   constructor(private queue: Scheduler) {}
 
+  lobby(query: unknown) {
+    const input = page.parse(query)
+    const { s, offices } = this.queue
+    const { total, identity } = s.need<{ total: number; identity: string | null }>(
+      'SELECT count(*) total, (SELECT id FROM workspaces ORDER BY rowid LIMIT 1) identity FROM workspaces',
+    )
+    if ('summary' in input)
+      return {
+        total,
+        identity,
+        storage: offices.backend.kind,
+        readOnly: s.readOnly,
+        picker: !!offices.picker,
+        providers: offices.providers,
+        codex: offices.codex,
+      }
+    const offset = Number(input.offset)
+    const result = offices.lobby({ limit: 100, offset })
+    const next = offset + result.workspaces.length
+    return { ...result, total, nextOffset: next < total ? next : null }
+  }
+
   status() {
     const s = this.queue.s
     const e = emergencyState(this.queue)
@@ -25,6 +58,7 @@ export class ManagedControl {
       (SELECT count(*) FROM workspace_leases WHERE state<>'closed') unknown`)
     return {
       schema: s.version,
+      paged: true,
       draining: this.draining,
       pending: e.pending + extra.pending,
       unknown: e.unknown + e.gitUnconfirmed + extra.unknown + Number(restorePending(s.data)),

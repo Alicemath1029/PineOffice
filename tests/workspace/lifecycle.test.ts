@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
+import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Branches } from '../../apps/server/domain/branches.js'
+import { changeEmergency, emergencyState } from '../../apps/server/domain/emergency.js'
 import { Releases } from '../../apps/server/domain/releases.js'
 import { uid } from '../../apps/server/store/index.js'
 import { VersionConflict } from '../../apps/server/workspace/backend.js'
@@ -216,12 +218,12 @@ test(
   },
 )
 
-async function lostBeforePublish(ctx: Case) {
+async function lostBeforePublish(ctx: Case, run = ctx.run) {
   const {
     w,
     app: { offices, queue },
   } = ctx
-  const { body } = await ctx.run()
+  const { body } = await run()
   const store = offices.backend.versions!
   const fault = new Releases(offices, queue.vault, {
     head: store.head.bind(store),
@@ -233,6 +235,105 @@ async function lostBeforePublish(ctx: Case) {
   await assert.rejects(fault.publish(w, body), /before CAS/)
   return body
 }
+
+for (const action of ['read', 'detach'] as const) {
+  for (const advanced of [false, true]) {
+    test(`自建项目 ${action} 后在紧急停止期间${advanced ? '核对正式版本' : '人工裁决'}，保留原权限`, async (t) => {
+      const ctx = await setup(t, process.env.PINE_LAYERFS_LIVE === '1')
+      const {
+        w,
+        app: { offices },
+        behavior,
+      } = ctx
+      const s = offices.store
+      const { id } = await offices.newProject(w, {
+        commandId: uid(),
+        name: '自建项目',
+        expectedVersion: s.office(w).version,
+      })
+      const { root, info } = await offices.inspect(w, id, true)
+      behavior.disjoint = true
+      const run = () => ctx.runAt(id, info.base)
+      const body = advanced ? (await run()).body : await lostBeforePublish(ctx, run)
+      if (advanced) {
+        behavior.dropReply = true
+        await assert.rejects(ctx.releases.publish(w, body), /lost/)
+      }
+      s.transaction(() => {
+        offices.changeRoot(w, { action, rootId: id, expectedVersion: s.office(w).version })
+        if (action === 'detach') offices.manage(w, s.office(w).version, 'archived')
+      })
+      changeEmergency(ctx.app.queue, w, true, { ...review(), expectedVersion: 0 })
+      await ctx.app.api.close()
+      if (action === 'detach') await rename(root.rootPath, root.rootPath + '.offline')
+      const restarted = await ctx.restart()
+      const { queue } = ctx.app
+      const releases = new Releases(restarted, queue.vault, restarted.backend.versions!)
+      const reset = () => changeEmergency(queue, w, false, { ...review(), expectedVersion: 1 })
+      assert.equal(emergencyState(queue).unknown, 1)
+      assert.throws(reset, /核对/)
+      const access = () => {
+        const { roots, detached, workspace } = restarted.snapshot(w)
+        return { roots, detached, workspace }
+      }
+      const before = access()
+      await assert.rejects(releases.reconcile(uid(), body.revisionId), /没有待核对/)
+      await assert.rejects(releases.previewDecision(uid(), body.revisionId), /没有待核对/)
+      if (action === 'detach')
+        await assert.rejects(
+          releases.download(w, body.revisionId, async () => {}),
+          /移除/,
+        )
+      if (advanced) {
+        await assert.rejects(releases.previewDecision(w, body.revisionId), /一致/)
+        await releases.reconcile(w, body.revisionId)
+      } else {
+        await assert.rejects(releases.reconcile(w, body.revisionId), /没有前进/)
+        const preview = await releases.previewDecision(w, body.revisionId)
+        await releases.decide(w, { ...review(), settled: true, ...preview })
+      }
+      assert.equal(releases.list(w).releases[0].state, advanced ? 'published' : 'closed')
+      assert.equal(emergencyState(queue).unknown, 0)
+      assert.equal(reset().stopped, false)
+      assert.deepEqual(access(), before)
+      await assert.rejects(releases.publish(w, body), /授权|移除/)
+      await assert.rejects(releases.previewDecision(w, body.revisionId), /没有待核对/)
+      assert.equal(behavior.publications, Number(advanced))
+    })
+  }
+}
+
+test('移除项目后仍须核对原项目身份和交付凭证', async (t) => {
+  const ctx = await setup(t)
+  const {
+    w,
+    rootId,
+    releases,
+    app: { offices, queue },
+  } = ctx
+  const { revisionId } = await lostBeforePublish(ctx)
+  const s = offices.store
+  const root = offices.root(w, rootId)
+  s.transaction(() =>
+    offices.changeRoot(w, { action: 'detach', rootId, expectedVersion: s.office(w).version }),
+  )
+  const setOrigin = (path: string) =>
+    s.run('UPDATE version_projects SET origin=? WHERE identity=?', path, root.identity)
+  setOrigin(root.rootPath + '.other')
+  await assert.rejects(releases.previewDecision(w, revisionId), /不属于/)
+  await assert.rejects(releases.reconcile(w, revisionId), /不属于/)
+  setOrigin(root.rootPath)
+  const report = s.need<{ id: string }>(
+    "SELECT id FROM artifacts WHERE revision_id=? AND kind='report'",
+    revisionId,
+  )
+  const { file } = queue.vault.get(w, report.id)
+  await rename(file, file + '.missing')
+  await assert.rejects(releases.previewDecision(w, revisionId), /报告不可读/)
+  await assert.rejects(releases.reconcile(w, revisionId), /报告不可读/)
+  assert.equal(releases.list(w).releases[0].state, 'unknown')
+  assert.equal(ctx.behavior.publications, 0)
+})
 
 test('异常发布裁决固定候选、主版本、摘要与审批状态，重启后不重发，只允许新候选', async (t) => {
   const ctx = await setup(t),
@@ -312,15 +413,13 @@ test('发布成功后导出发生冲突仍须人工核对，不能当作发布�
 })
 
 test('HTTP 分支清理与裁决需要所有者、显式审批和理由', async (t) => {
-  const ctx = await setup(t),
-    {
-      w,
-      app: { api, ticket },
-    } = ctx
+  const ctx = await setup(t)
+  const { w } = ctx
   const lost = await lostBeforePublish(ctx)
-  const host = '127.0.0.1:undefined',
-    origin = 'http://' + host
-  async function session(key: string) {
+  async function session(key: string, remote?: string) {
+    const { api } = ctx.app
+    const host = remote ? new URL(remote).host : '127.0.0.1:undefined'
+    const origin = remote ?? 'http://' + host
     const login = await api.inject({
       url: '/api/session',
       method: 'POST',
@@ -342,17 +441,17 @@ test('HTTP 分支清理与裁决需要所有者、显式审批和理由', async 
         headers,
       })
   }
-  const post = await session(ticket)
+  const post = await session(ctx.app.ticket)
   const account = await post('/accounts', { commandId: uid(), role: 'editor', name: '协作', days: 1 })
   const member = await session(account.json().key)
   const preview = '/versions/' + lost.revisionId + '/decision-preview'
-  for (const path of [
+  const recovery = [
     preview,
+    '/versions/' + lost.revisionId + '/reconcile',
     '/versions/decide',
-    '/versions/branches/clean',
-    '/versions/branches/' + uid() + '/preview',
     '/versions/branches/' + uid() + '/reconcile',
-  ])
+  ]
+  for (const path of [...recovery, '/versions/branches/clean', '/versions/branches/' + uid() + '/preview'])
     assert.equal((await member(path)).statusCode, 403)
   const response = await post(preview)
   assert.equal(response.statusCode, 200, response.body)
@@ -360,4 +459,9 @@ test('HTTP 分支清理与裁决需要所有者、显式审批和理由', async 
   for (const invalid of [{ reason: ' ' }, { confirmed: false }, { settled: false }, { force: true }])
     assert.equal((await post('/versions/decide', { ...body, ...invalid })).statusCode, 400)
   assert.equal((await post('/versions/decide', body)).statusCode, 200)
+  const origin = 'https://pine.invalid'
+  await ctx.restart(undefined, origin)
+  const remote = await session(ctx.app.ticket, origin)
+  for (const path of recovery)
+    assert.equal((await remote(path, path === '/versions/decide' ? body : {})).statusCode, 403)
 })

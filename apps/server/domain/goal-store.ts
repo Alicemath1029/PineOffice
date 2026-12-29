@@ -153,6 +153,13 @@ export class GoalStore {
           job.taskId,
           job.taskId,
         )
+        s.event(
+          g.workspaceId,
+          job.status === 'queued' ? 'run.interrupted' : 'run.handoff_cancelled',
+          '所属目标已停止。',
+          job.taskId,
+          job.id,
+        )
       } else {
         s.run(
           "UPDATE approvals SET status='expired',resolved_at=? WHERE run_id=? AND status='pending'",

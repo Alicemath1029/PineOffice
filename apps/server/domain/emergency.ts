@@ -24,6 +24,20 @@ export function requireRunning(s: Store, generation?: number) {
   return state.version
 }
 
+// A failed run is not proof that its external write failed. Check the
+// persistent lease both at admission and immediately before each new write.
+export function requireSettledWorkspace(s: Store, rootId: string) {
+  if (s.version < 11) return
+  ensure(
+    !s.one(
+      `SELECT 1 FROM workspace_leases l JOIN version_projects p ON p.project=l.project
+       JOIN workspace_roots r ON r.identity=p.identity WHERE r.id=? AND l.state='retained'`,
+      rootId,
+    ),
+    '有保留的工作区，请先在版本中心人工核对。',
+  )
+}
+
 const controllers = new WeakMap<Store, AbortController>()
 export function emergencySignal(s: Store) {
   requireRunning(s)
@@ -48,6 +62,8 @@ export function emergencyState(queue: Scheduler): EmergencyState {
       + (SELECT count(*) FROM project_preview WHERE status='running')
       + (SELECT count(*) FROM version_releases WHERE state='pending') pending,
       (SELECT count(*) FROM runs WHERE status='unknown')
+      + (SELECT count(*) FROM workspace_leases l JOIN runs r ON r.id=l.run_id
+        WHERE l.state='retained' AND r.status<>'unknown')
       + (SELECT count(*) FROM version_releases l WHERE state='unknown' AND NOT EXISTS
         (SELECT 1 FROM release_decisions d WHERE d.revision_id=l.revision_id))
       + (SELECT count(*) FROM branch_cleanups WHERE state='unknown') unknown,
@@ -105,7 +121,7 @@ export function changeEmergency(
     )
     if (!stop) {
       ensure(!state.pending, '正在等待运行、预览或版本操作结束。')
-      ensure(!state.unknown, '请先核对结果未知的运行、发布和分支清理。')
+      ensure(!state.unknown, '请先核对未知运行、保留工作区、发布和分支清理。')
       // Legacy Git operations have no automatic reconciliation. Require
       // explicit owner acknowledgement without altering their original status.
       ensure((command.gitUnconfirmed ?? 0) === state.gitUnconfirmed, '请先人工核对未确认的 Git 操作。')

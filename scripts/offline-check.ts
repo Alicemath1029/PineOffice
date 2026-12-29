@@ -2,7 +2,9 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
+import { pendingImports } from '../apps/server/domain/project-import.js'
 import { activeSql, ensure } from '../apps/server/store/index.js'
 import { openStudio, validate } from '../apps/server/store/database.js'
 import { lockRestored } from '../apps/server/store/emergency-schema.js'
@@ -15,7 +17,8 @@ import {
   LayerStore,
   type Call,
 } from '../apps/server/workspace/layer-cli.js'
-import { scan } from '../apps/server/workspace/tree.js'
+import { scan, scanPreserved } from '../apps/server/workspace/tree.js'
+import { workspaceReceipt, exportReceipt } from '../packages/shared/versions.js'
 
 const busy = '请先停止自动推进的研发目标，排空队列和审批，核对未知运行、工作区、分支清理及发布结果。'
 const offline = '请确认 LayerFS 已正常卸载，等待守护进程退出后再试。'
@@ -36,7 +39,7 @@ async function idle(call: Call) {
     .object({ items: z.array(host).max(1), next_cursor: z.null() })
     .safeParse(await call('sandbox', 'list', '--detail'))
   ensure(list.success, offline)
-  if (!list.data.items.length) return
+  if (!list.data.items.length) return false
   const daemon = z.object({ store: z.literal('pine'), ended: z.literal(true), mounted: z.null() })
   const detail = z.object({
     state: z.literal('ready'),
@@ -45,6 +48,7 @@ async function idle(call: Call) {
     daemons: z.array(daemon).length(1),
   })
   ensure(detail.safeParse(await call('sandbox', 'get', 'host', '--detail')).success, offline)
+  return true
 }
 
 function metadata(db: DatabaseSync, data: string) {
@@ -55,6 +59,7 @@ function metadata(db: DatabaseSync, data: string) {
     db.prepare('SELECT kind FROM workspace_storage WHERE singleton=1').get()?.kind === 'layerfs',
     '仅支持 LayerFS 工作室。',
   )
+  ensure(!pendingImports(db).length, '请先在本机版本中心核对未完成的导入。')
   const closed =
     version >= 12
       ? ' AND NOT EXISTS(SELECT 1 FROM release_decisions d WHERE d.revision_id=l.revision_id)'
@@ -91,8 +96,70 @@ function metadata(db: DatabaseSync, data: string) {
   return { version, evidence: inventory(db) }
 }
 
+export async function reviewedWorkspaces(db: DatabaseSync, store: LayerStore) {
+  const reviewed = new Map<string, string>()
+  const snapshots: { project: string; branch: string; commit_id: string; digest: string }[] = []
+  const invalid = '工作区结案回执、租约或分支不一致。'
+  // A receipt and its audit event are written in one transaction. Start
+  // from every command, so a missing lease cannot silently drop a receipt.
+  const rows = db
+    .prepare("SELECT workspace_id,result_json FROM commands WHERE name='workspace.close'")
+    .all()
+  const events = db.prepare("SELECT workspace_id,run_id FROM events WHERE type='workspace.closed'").all()
+  const pending = new Set(events.map((e) => e.workspace_id + '/' + e.run_id))
+  ensure(rows.length === events.length && pending.size === rows.length, invalid)
+  if (!rows.length) return { reviewed, snapshots } // Includes v11, before branch_cleanups.
+  const lease = db.prepare(`SELECT l.project,l.commit_id,i.commit_id integrated,v.tree_hash
+    FROM runs r JOIN workspace_leases l ON l.run_id=r.id
+    JOIN workspace_roots d ON d.workspace_id=r.workspace_id AND d.id=r.root_id
+    JOIN version_projects p ON p.project=l.project AND p.identity=d.identity AND p.origin=d.root_path
+    LEFT JOIN integration_versions i ON i.run_id=r.id
+    LEFT JOIN revisions v ON v.source_run_id=r.id
+    WHERE r.workspace_id=? AND r.id=? AND r.kind='implementation'
+      AND r.status IN ('failed','completed','interrupted') AND r.ended_at IS NOT NULL AND r.followup IS NULL
+      AND l.branch=? AND l.start_id=? AND l.state='closed'
+      AND NOT EXISTS(SELECT 1 FROM branch_cleanups c WHERE c.run_id=r.id)`)
+  for (const row of rows) {
+    const receipt = workspaceReceipt.safeParse(JSON.parse(String(row.result_json)))
+    ensure(receipt.success, invalid)
+    const { runId, branch, expected, branchId, observedHead, observedTree, directory } = receipt.data
+    const key = row.workspace_id + '/' + runId
+    ensure(pending.delete(key), invalid)
+    const item = lease.get(row.workspace_id, runId, branch, expected)
+    ensure(
+      item &&
+        (item.commit_id === null || item.commit_id === observedHead) &&
+        (item.tree_hash === null || item.tree_hash === observedTree) &&
+        (item.integrated === null || observedHead !== null),
+      invalid,
+    )
+    const project = projectName.parse(item.project)
+    const head = await store.detachedBranch({ project, branch, commit: expected })
+    ensure((head?.id ?? null) === branchId && (head?.commit ?? null) === observedHead, invalid)
+    if (observedHead && observedTree)
+      snapshots.push({ project, branch, commit_id: observedHead, digest: observedTree })
+    if (directory) reviewed.set('copies/' + key, directory)
+  }
+  return { reviewed, snapshots }
+}
+
 async function checkVersions(call: Call, db: DatabaseSync, version: number) {
   const store = new LayerStore(call)
+  for (const row of db.prepare("SELECT result_json FROM commands WHERE name='import.absent'").all()) {
+    const project = projectName.parse(JSON.parse(String(row.result_json)).project)
+    if (await store.hasProject(project)) {
+      ensure(
+        db
+          .prepare(
+            `SELECT 1 FROM commands c JOIN version_projects p ON p.project=json_extract(c.result_json,'$.project')
+        AND p.initial_id=json_extract(c.result_json,'$.initialId')
+        WHERE c.name='import.result' AND p.project=? AND json_extract(c.result_json,'$.review.stored')=?`,
+          )
+          .get(project, JSON.parse(String(row.result_json)).digest),
+        '已关闭的导入出现迟到项目，请先人工核对。',
+      )
+    }
+  }
   const projects = db.prepare('SELECT project,identity,initial_id FROM version_projects').all()
   ensure(projects.length, mismatch)
   for (const row of projects) {
@@ -120,6 +187,11 @@ async function checkVersions(call: Call, db: DatabaseSync, version: number) {
     }`,
     )
     .all()
+  const closures = await reviewedWorkspaces(db, store)
+  // Preserve the manifest's UNION count when a reviewed head was also delivered.
+  const key = (r: Record<string, unknown>) => JSON.stringify([r.project, r.branch, r.commit_id, r.digest])
+  const known = new Set(snapshots.map(key))
+  for (const row of closures.snapshots) if (!known.has(key(row))) snapshots.push(row)
   // Export fixed references into a private, disposable directory. We never
   // mount, change a branch or remove anything under the source data path.
   for (const row of snapshots) {
@@ -135,7 +207,51 @@ async function checkVersions(call: Call, db: DatabaseSync, version: number) {
       rmSync(dir, { recursive: true })
     }
   }
-  return { projects: projects.length, versions: snapshots.length }
+  return { projects: projects.length, versions: snapshots.length, reviewed: closures.reviewed }
+}
+
+export async function reviewedExports(db: DatabaseSync, data: string) {
+  const invalid = '请先在版本中心核对已转存的导出副本、目录和回执。'
+  const rows = db.prepare("SELECT workspace_id,result_json FROM commands WHERE name='export.close'").all()
+  const pending = db
+    .prepare("SELECT workspace_id,result_json FROM commands WHERE name='export.preserve'")
+    .all()
+  const events = db.prepare("SELECT workspace_id,run_id FROM events WHERE type='export.closed'").all()
+  ensure(events.length === rows.length && pending.length === rows.length, invalid)
+  const opened = new Set(
+    pending.map((row) => {
+      const plan = JSON.parse(String(row.result_json))
+      return JSON.stringify([row.workspace_id, plan.runId, plan.archive, plan.purpose, plan.digest])
+    }),
+  )
+  const closed = new Set(events.map((row) => row.workspace_id + '/' + row.run_id))
+  const run = db.prepare(
+    "SELECT 1 FROM runs WHERE workspace_id=? AND id=? AND mode=? AND kind<>'implementation' AND status IN ('failed','completed','interrupted') AND ended_at IS NOT NULL AND followup IS NULL",
+  )
+  for (const row of rows) {
+    const receipt = exportReceipt.safeParse(JSON.parse(String(row.result_json)))
+    ensure(receipt.success, invalid)
+    const { runId, purpose, archive, digest, entries } = receipt.data
+    ensure(
+      opened.delete(JSON.stringify([row.workspace_id, runId, archive, purpose, digest])) &&
+        closed.delete(row.workspace_id + '/' + runId) &&
+        run.get(row.workspace_id, runId, purpose),
+      invalid,
+    )
+    const saved = await scanPreserved(join(data, 'preserved', archive, runId))
+    ensure(saved.digest === digest && saved.entries.size === entries, invalid)
+  }
+}
+
+export async function reviewArchivedExports(data: string, payload: string) {
+  const db = new DatabaseSync(join(data, 'studio.sqlite'), { readOnly: true, allowExtension: false })
+  try {
+    db.enableDefensive?.(true)
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON')
+    await reviewedExports(db, payload)
+  } finally {
+    db.close()
+  }
 }
 
 export async function inspect(data: string) {
@@ -145,6 +261,7 @@ export async function inspect(data: string) {
     db.enableDefensive?.(true)
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON')
     const info = metadata(db, data)
+    await reviewedExports(db, data)
     const root = join(data, 'layerfs')
     const call = layerCLI(root)
     const home = z.object({
@@ -156,7 +273,7 @@ export async function inspect(data: string) {
       home.safeParse(await call('home', 'get', '--detail')).success,
       '请检查 LayerFS 2.0.1 及其本机目录。',
     )
-    await idle(call)
+    const ended = await idle(call)
     const verified = z.object({
       store: z.literal('pine'),
       engine: z.literal('sqlite'),
@@ -165,6 +282,8 @@ export async function inspect(data: string) {
     })
     ensure(verified.safeParse(await call('store', 'verify', 'pine')).success, mismatch)
     const refs = await checkVersions(call, db, info.version)
+    // LayerFS 2.0.1 can append final worker logs after the host daemon reports ended.
+    if (ended) await sleep(1500)
     await idle(call)
     return { ...info, ...refs }
   } finally {

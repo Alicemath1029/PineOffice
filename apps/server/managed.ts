@@ -7,8 +7,8 @@ import { createApp } from './http/app.js'
 import { ensure } from './store/index.js'
 
 const command = z.strictObject({
-  id: z.string().min(1).max(128),
-  op: z.enum(['status', 'drain', 'resume', 'stop']),
+  id: z.uuid(),
+  op: z.enum(['status', 'drain', 'resume', 'stop', 'renew']),
 })
 
 async function main() {
@@ -23,8 +23,8 @@ async function main() {
     '受管模式需要独立控制器和专用数据目录。',
   )
   const web = fileURLToPath(new URL('../../web/', import.meta.url))
-  const { api, ticket, managed } = await createApp({ data, web, managed: true })
-  ensure(managed, '受管模式未启用。')
+  const { api, ticket, managed, renewManagedSession } = await createApp({ data, web, managed: true })
+  ensure(managed && renewManagedSession, '受管模式未启用。')
   let closing = false
   const close = async () => {
     if (closing) return
@@ -67,6 +67,10 @@ async function main() {
       const { id, op } = input.data
       let status
       try {
+        if (op === 'renew') {
+          send({ id, ok: true, session: renewManagedSession() })
+          return
+        }
         if (op === 'drain') managed.drain()
         if (op === 'resume') managed.resume()
         status = managed.status()

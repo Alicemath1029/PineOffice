@@ -20,6 +20,16 @@
 .usage-fields input {
   min-width: 0;
 }
+.usage-call {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.usage-call summary {
+  cursor: pointer;
+}
+.usage-call input[readonly] {
+  background: #eef4ea;
+}
 @media (max-width: 530px) {
   .usage-totals {
     gap: 6px;

@@ -28,6 +28,10 @@ import { Maintenance, applyRestore } from '../../apps/server/store/maintenance.j
 import { lockRestored } from '../../apps/server/store/emergency-schema.js'
 import { restoreConfirmation } from '../../packages/shared/maintenance.js'
 import { defaultBudget } from '../../packages/shared/execution.js'
+import { defaultProject } from '../../packages/shared/project.js'
+import { defaultIsolation } from '../../packages/shared/isolation.js'
+import { getIsolation } from '../../apps/server/domain/isolation.js'
+import { projectConfig } from '../../apps/server/checkout/project.js'
 import { migrations } from '../../apps/server/store/migrations.js'
 import { layerCLI, layerId, LayerStore, type Call } from '../../apps/server/workspace/layer-cli.js'
 import { Releases } from '../../apps/server/domain/releases.js'
@@ -83,6 +87,165 @@ test('快照恢复在预约和重启时都检查紧急停止，不允许恢复�
   assert.equal(view.pending, null)
   assert.match(view.last, /未恢复.*紧急停止/)
   await assert.rejects(after.restore(), /紧急停止/)
+})
+
+test('恢复快照不能放松页面验收或容器要求，重启后旧候选仍被拒绝', async (t) => {
+  const f = await setup(t)
+  const { w, rootId, releases } = f
+  const { body } = await f.run()
+  const s = f.app.offices.store
+  const before = snapshots(f)
+  await before.create()
+  await before.restore()
+  // Keep seq unchanged to exercise the second, pre-replacement check.
+  const page = JSON.stringify({ ...defaultProject(), enabled: true, version: 1 })
+  const container = JSON.stringify({
+    ...defaultIsolation(),
+    ai: 'container',
+    requireContainer: true,
+    version: 1,
+  })
+  s.run('INSERT INTO project_config VALUES(?,?,1,?)', w, rootId, page)
+  s.run('INSERT INTO project_isolation VALUES(?,?)', w, container)
+  await assert.rejects(releases.publish(w, body), /项目验证配置已变更/)
+  await f.app.api.close()
+  await applyRestore(s.data)
+  const o = await f.restart()
+  const after = snapshots(f)
+  assert.match((await after.state()).last, /未恢复.*隔离要求/)
+  assert.ok(getIsolation(o.store, w).requireContainer)
+  assert.ok(projectConfig(o.store, w, rootId).enabled)
+  const verified = new Releases(o, f.app.queue.vault, o.backend.versions!)
+  await assert.rejects(verified.publish(w, body), /项目验证配置已变更/)
+  await assert.rejects(after.restore(), /验收方案/)
+  o.store.run('DELETE FROM project_config')
+  await assert.rejects(after.restore(), /隔离要求/)
+  o.store.run('INSERT INTO project_config VALUES(?,?,1,?)', w, rootId, page)
+  await after.create()
+  o.store.run('UPDATE project_config SET version=2')
+  await assert.rejects(after.restore(), /验收方案/)
+  o.store.run('UPDATE project_config SET version=1')
+  o.store.run('DELETE FROM project_isolation')
+  await assert.rejects(after.restore(), /隔离要求/)
+})
+
+test('快照保护配置、授权、核账和导出副本的独立命令回执', async (t) => {
+  const f = await setup(t)
+  const { create, restore } = snapshots(f)
+  const s = f.app.offices.store
+  await create()
+  for (const name of [
+    'project.configure/' + f.rootId,
+    'isolation',
+    'usage.reconcile',
+    'import.intent',
+    'project.write',
+    'export.preserve',
+  ]) {
+    const commandId = uid()
+    s.command(f.w, name, { commandId }, () => ({ id: f.rootId }))
+    await assert.rejects(restore(), /回执与快照不同/)
+    s.run('DELETE FROM commands WHERE command_id=?', commandId)
+  }
+  await restore()
+})
+
+test('快照不能抹去中断的 Git 操作、后续状态或单次命令回执', async (t) => {
+  const f = await setup(t)
+  const { w, rootId } = f
+  const s = f.app.offices.store
+  const before = snapshots(f)
+  await before.create()
+  await before.restore()
+  // Match the pre-I/O transaction of GitIntegration.apply. A process can
+  // die after the external write but before finish() emits any event.
+  const body = { commandId: uid() }
+  const name = 'git:' + rootId
+  s.command(w, name, body, () => {
+    s.run(
+      `INSERT INTO git_operations(id,workspace_id,root_id,kind,branch,state,created_at)
+       VALUES(?,?,?,'branch','review','unconfirmed',?)`,
+      body.commandId,
+      w,
+      rootId,
+      Date.now(),
+    )
+    return { id: body.commandId }
+  })
+  await f.app.api.close()
+  await applyRestore(s.data)
+  const { store } = await f.restart()
+  const after = snapshots(f)
+  const view = await after.state()
+  assert.equal(view.pending, null)
+  assert.match(view.last, /未恢复.*Git/)
+  assert.equal(store.db.prepare('SELECT state FROM git_operations').get()?.state, 'unconfirmed')
+  assert.deepEqual(store.replay(w, name, body), { id: body.commandId })
+  await assert.rejects(after.restore(), /Git/)
+  await after.create()
+  store.run("UPDATE git_operations SET state='completed' WHERE id=?", body.commandId)
+  await assert.rejects(after.restore(), /Git/)
+  await after.create()
+  await after.restore()
+  store.run('UPDATE commands SET request_digest=? WHERE command_id=?', sha('changed'), body.commandId)
+  await f.app.api.close()
+  await applyRestore(store.data)
+  const restarted = await f.restart()
+  const changed = snapshots(f)
+  assert.match((await changed.state()).last, /未恢复.*Git/)
+  await assert.rejects(changed.restore(), /Git/)
+  assert.throws(() => restarted.store.replay(w, name, body), /请求编号/)
+})
+
+test('自建项目降为只读或移除后，旧快照不能恢复授权', async (t) => {
+  const f = await setup(t)
+  const {
+    w,
+    app: { offices },
+  } = f
+  const s = offices.store
+  const { id } = await offices.newProject(w, {
+    commandId: uid(),
+    name: '内部工具',
+    expectedVersion: s.office(w).version,
+  })
+  const before = snapshots(f)
+  await before.create()
+  s.transaction(() =>
+    offices.changeRoot(w, { action: 'read', rootId: id, expectedVersion: s.office(w).version }),
+  )
+  await assert.rejects(before.restore(), /授权/)
+  assert.throws(() => offices.root(w, id, true), /授权/)
+  await before.create()
+  await before.restore()
+  // Isolate detachment from the access mode, primary flag and event cursor.
+  s.run('INSERT INTO detached_roots(workspace_id,root_id) VALUES(?,?)', w, id)
+  await f.app.api.close()
+  await applyRestore(s.data)
+  const restarted = await f.restart()
+  const after = snapshots(f)
+  assert.match((await after.state()).last, /未恢复.*授权/)
+  await assert.rejects(after.restore(), /授权/)
+  assert.throws(() => restarted.root(w, id), /移除/)
+  assert.equal(restarted.snapshot(w).detached?.find((r) => r.id === id)?.accessMode, 'read')
+  await after.create()
+  await after.restore()
+  await f.app.api.close()
+  await applyRestore(s.data)
+  const restored = await f.restart()
+  assert.match((await snapshots(f).state()).last, /^已恢复/)
+  assert.throws(() => restored.root(w, id), /移除/)
+})
+
+test('快照保留工作区人工核对的命令回执', async (t) => {
+  const f = await setup(t)
+  const { create, restore } = snapshots(f)
+  const s = f.app.offices.store
+  const body = { commandId: uid() }
+  s.command(f.w, 'workspace.close', body, () => ({ reason: '已人工核对' }))
+  await create()
+  s.run("UPDATE commands SET result_json='{}' WHERE command_id=?", body.commandId)
+  await assert.rejects(restore(), /工作区/)
 })
 
 test('快照恢复保留只新增了审计事件的目标，不能丢失目标历史', async (t) => {

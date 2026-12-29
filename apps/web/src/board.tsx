@@ -100,6 +100,7 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
   const active = task.status === 'active' || history.some(live)
   const blocked = active || stale || !writable || busy
   const edit = child ? canParent(task.status) : editableStatus(task.status)
+  const answered = task.status === 'answered'
   const changed =
     child ||
     title.trim() !== initial.task.title ||
@@ -205,9 +206,11 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
               }}
             >
               <fieldset disabled={blocked || !edit} className="stack">
+                {answered && <p className="hint">已答复工单保留原题目和负责人。如需调整，请新建工单。</p>}
                 <label>
                   {child ? '子任务标题' : '任务标题'}
                   <input
+                    readOnly={answered}
                     required
                     maxLength={140}
                     value={title}
@@ -218,6 +221,7 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
                 <label>
                   任务说明
                   <textarea
+                    readOnly={answered}
                     value={details}
                     rows={4}
                     maxLength={6000}
@@ -228,7 +232,7 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
                 <div className="board-selects">
                   <label>
                     负责人
-                    <select value={owner} onChange={(e) => setOwner(e.target.value)}>
+                    <select disabled={answered} value={owner} onChange={(e) => setOwner(e.target.value)}>
                       {retired && (
                         <option value={retired.id} disabled>
                           {retired.name} · 已离职

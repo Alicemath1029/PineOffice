@@ -1,19 +1,28 @@
 import type { GoalPlan, GoalGeneration } from '../../../packages/shared/goals.js'
 import { ensure, type Store, type DbRun } from '../store/index.js'
 
+// Both budget gates count the same owner receipts. Keep the provider row
+// untouched, including the pricing in force when that call began.
+export const usageReceipts = `WITH receipts AS MATERIALIZED (
+  SELECT workspace_id, json_extract(result_json,'$.runId') run_id, result_json receipt
+  FROM commands WHERE name='usage.reconcile'
+)`
+
 export function goalUsage(s: Store, id: string, generation: number) {
   return s.need<GoalGeneration['usage']>(
-    `
+    `${usageReceipts}
     SELECT count(*) attempts,count(m.began_at) calls,
-      coalesce(sum(m.input+m.output),0) tokens,coalesce(sum(m.cost_usd),0) dollars,
+      coalesce(sum(coalesce(json_extract(c.receipt,'$.input')+json_extract(c.receipt,'$.output'),m.input+m.output)),0) tokens,
+      coalesce(sum(coalesce(json_extract(c.receipt,'$.costUsd'),m.cost_usd)),0) dollars,
       count(*) FILTER(WHERE r.mode IN ('read','write') AND
         ((r.status='completed' AND m.began_at IS NULL) OR
-        (m.began_at IS NOT NULL AND r.status IN ('completed','unknown','failed','interrupted') AND
+        (m.began_at IS NOT NULL AND c.receipt IS NULL AND r.status IN ('completed','unknown','failed','interrupted') AND
         (m.reported=0 OR m.input+m.output=0 OR (m.cost_usd IS NULL AND
           (json_extract(p.plan_json,'$.limits.dollars')>0 OR json_extract(p.scope_json,'$.budget.dollars')>0)))))) unknown
     FROM goal_attempts a JOIN runs r ON r.id=a.run_id
     JOIN goal_plans p ON p.goal_id=a.goal_id AND p.generation=a.generation
     LEFT JOIN model_runs m ON m.run_id=a.run_id
+    LEFT JOIN receipts c ON c.run_id=m.run_id AND c.workspace_id=m.workspace_id
     WHERE a.goal_id=? AND a.generation=?`,
     id,
     generation,

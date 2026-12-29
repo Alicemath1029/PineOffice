@@ -4,6 +4,8 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { git } from '../../apps/server/checkout/git-cli.js'
 import { publishPull } from '../../apps/server/checkout/integration.js'
+import { applyRestore, Maintenance } from '../../apps/server/store/maintenance.js'
+import { restoreConfirmation } from '../../packages/shared/maintenance.js'
 import { denied, id, scope, setup } from '../http/client.js'
 import type {
   GitApproval,
@@ -14,7 +16,7 @@ import type {
 } from '../../packages/shared/integration.js'
 
 async function workspace(t: TestContext) {
-  const { client: c, config } = await setup(t, [false])
+  const { client: c, config, boot } = await setup(t, [false])
   await c.login()
   const lobby = await c.lobby()
   const w = lobby.workspaces[0].id
@@ -25,7 +27,7 @@ async function workspace(t: TestContext) {
   const plan = (input: GitIntent) => c.json<GitPlan>(c.write(path + '/plan', input))
   const apply = (body: GitApproval) => c.json<GitEntry>(c.write(path + '/apply', body))
   const state = () => c.json<GitState>(c.get(path))
-  return { c, lobby, w, path, root, run, plan, apply, state, rootId }
+  return { c, boot, lobby, w, path, root, run, plan, apply, state, rootId }
 }
 const approve = ({ ticket, branch }: GitPlan): GitApproval => ({
   ticket,
@@ -35,6 +37,43 @@ const approve = ({ ticket, branch }: GitPlan): GitApproval => ({
   resolutions: [],
 })
 const branch = { kind: 'branch', branch: 'test/spring', source: 'main' } as const
+
+test('Git 分支已创建但完成事务中断，重启拒绝旧快照并保留未确认回执', async (t) => {
+  const { c, boot, w, path, run, plan } = await workspace(t)
+  const store = c.app.offices.store
+  const maintenance = new Maintenance(c.app.offices)
+  const proof = await plan(branch)
+  const body = approve(proof)
+  await maintenance.run(w, { action: 'create', commandId: id(), confirm: true })
+  const { token, backups } = await maintenance.state(w)
+  await maintenance.run(w, {
+    action: 'restore',
+    commandId: id(),
+    id: backups[0].id,
+    token,
+    phrase: restoreConfirmation,
+    confirm: true,
+  })
+  // Roll back only the acknowledgement transaction, after Git wrote the
+  // ref. The intent committed earlier without advancing the event cursor.
+  const cursor = (await c.snapshot(w)).cursor
+  store.db.exec(`CREATE TEMP TRIGGER lose_git_ack BEFORE INSERT ON events
+    WHEN NEW.type='git.completed' BEGIN SELECT RAISE(ABORT,'lost response'); END`)
+  await denied(c.write(path + '/apply', body), 409)
+  assert.equal(await run('rev-parse', branch.branch), proof.from)
+  assert.equal((await c.snapshot(w)).cursor, cursor)
+  await c.app.api.close()
+  await applyRestore(store.data)
+  const next = await boot()
+  await next.login()
+  const view = await new Maintenance(next.app.offices).state(w)
+  assert.equal(view.pending, null)
+  assert.match(view.last, /未恢复.*Git/)
+  const replay = await next.json<GitEntry>(next.write(path + '/apply', body))
+  assert.equal(replay.id, body.commandId)
+  assert.equal(replay.state, 'unconfirmed')
+  assert.equal(await run('rev-parse', branch.branch), proof.from)
+})
 
 test('分支预检不写入、要求二次确认，拒绝跨办公室、只读、脏工作树与重复操作', async (t) => {
   const { c, lobby, w, path, root, run, plan, apply, state, rootId } = await workspace(t)

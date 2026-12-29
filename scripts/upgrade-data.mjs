@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { hash } from './self-policy.mjs'
 
 // Pinned from a fresh application of migrations 1..13. Changing a supported
 // schema requires a new controller policy and compatibility rehearsal.
@@ -152,7 +153,33 @@ function ready(db, data) {
   return root.id
 }
 
-export function inspectData(data) {
+// The v13 create transaction inserts the office and its command receipt
+// atomically. Never infer the outcome from an office name alone.
+function writeResult(db, intent) {
+  const { commandId, requestDigest } = intent
+  const digest = (name) => hash([null, 'create', { commandId, name, roots: [] }])
+  const row = db
+    .prepare(
+      `SELECT c.*, w.name office FROM commands c
+    JOIN workspaces w ON w.id=c.workspace_id WHERE command_id=?`,
+    )
+    .get(commandId)
+  if (!row) {
+    for (const { name } of db.prepare('SELECT name FROM workspaces').iterate())
+      if (digest(name) === requestDigest) throw new Error('同名办公室缺少匹配回执，须保留现场。')
+    return { outcome: 'absent' }
+  }
+  if (
+    row.name !== 'create' ||
+    row.request_digest !== requestDigest ||
+    digest(row.office) !== requestDigest ||
+    row.result_json !== JSON.stringify({ id: row.workspace_id })
+  )
+    throw new Error('写入命令与受管数据不一致。')
+  return { outcome: 'committed', workspaceId: row.workspace_id }
+}
+
+export function inspectData(data, intent) {
   const dir = stat(data)
   if (!owned(dir) || !dir.isDirectory() || dir.mode & 0o077 || realpathSync(data) !== data)
     throw new Error(unsafe)
@@ -173,7 +200,8 @@ export function inspectData(data) {
       }
       checkMigration(actual, expected)
       const identity = ready(db, data)
-      return { ...actual, identity, fingerprint: fingerprint(db) }
+      const result = intent ? { write: writeResult(db, intent) } : {}
+      return { ...actual, identity, fingerprint: fingerprint(db), ...result }
     } finally {
       db.close()
     }

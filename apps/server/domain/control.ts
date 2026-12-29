@@ -1,5 +1,5 @@
 import { managed, checkGoalCall } from './goal-budget.js'
-import { isStopped, requireRunning } from './emergency.js'
+import { isStopped, requireRunning, requireSettledWorkspace } from './emergency.js'
 import { startIsolated, getIsolation } from './isolation.js'
 import { startProvider } from '../providers/cli.js'
 import { prepareCall } from './meter.js'
@@ -173,9 +173,11 @@ export class Control {
       tools: staff.tools,
       onDispatch: () => {
         requireRunning(s, generation)
+        if (r.rootId) requireSettledWorkspace(s, r.rootId)
         meter.start()
       },
       onUsage: (usage) => {
+        if (closed) return
         if (meter.record(usage) && !requested) {
           requested = true
           queueMicrotask(() => {

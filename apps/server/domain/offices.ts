@@ -9,6 +9,7 @@ import {
   sampleDetails,
   starterTeam,
   type Office,
+  type ImportReview,
   type Directory,
   type Lobby,
   type Snapshot,
@@ -32,12 +33,22 @@ import {
   type DbRevision,
 } from '../store/index.js'
 import { Memory } from './memory.js'
+import { nativeProject, projectIdentity } from './project-import.js'
+import { isStopped, requireRunning, requireSettledWorkspace } from './emergency.js'
 import type { WorkspaceBackend, ImportSource } from '../workspace/backend.js'
 
 export interface Grant {
   source?: ImportSource
   path: string
   write: boolean
+}
+type Selection = {
+  mode: 'register' | 'prepare'
+  expectedVersion: number
+  write: boolean
+  commandId: string
+  rootId?: string
+  review?: ImportReview & { confirmed: true }
 }
 interface Root {
   id: string
@@ -79,12 +90,34 @@ export class Offices {
     await this.backend.init(samplePath)
     if (!registered) s.run('INSERT INTO workspace_storage(singleton,kind) VALUES(1,?)', this.backend.kind)
     for (const [index, item] of [{ path: samplePath, write: true }, ...grants].entries()) {
-      const grant = await this.prepare(item, index === 0)
+      // A stopped office must still boot so the owner can reconcile it.
+      // Ignore newly supplied roots until an explicitly authorized restart.
+      if (
+        index &&
+        isStopped(s) &&
+        !s.one('SELECT 1 FROM workspace_roots WHERE root_path=?', resolve(item.path))
+      )
+        continue
+      const grant = await this.prepare(item, index === 0, () => requireRunning(s))
+      if ('review' in grant) {
+        console.warn('存在未登记的历史项目，请在本机选择原目录并核对后连接。')
+        continue
+      }
       this.granted.set(grant.id, grant)
+      if (!index && !s.one('SELECT 1 FROM workspaces')) {
+        s.transaction(() => {
+          const w = this.create('松林商店', [grant.id])
+          const emp = this.team(w.id)[0]
+          this.newTask(w.id, { employeeId: emp.id, title: sampleTitle, details: sampleDetails })
+        })
+      }
+
       if (!s.readOnly) {
         const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE id=?', grant.id)
         if (
           registered &&
+          !isStopped(s) &&
+          !s.one('SELECT 1 FROM detached_roots WHERE root_id=?', grant.id) &&
           registered.accessMode !== grant.accessMode &&
           !s.one('SELECT 1 FROM runs WHERE root_id=? AND status IN ' + activeSql, grant.id)
         ) {
@@ -97,35 +130,30 @@ export class Offices {
         if (
           row.rootPath === join(s.data, 'projects', row.id) &&
           this.granted.get(row.id) === undefined &&
-          (await this.backend.identify(row.rootPath)) === row.identity
+          nativeProject(s, row.rootPath)?.identity === row.identity
         )
           this.granted.set(row.id, row)
       }
-    if (!s.one('SELECT 1 FROM workspaces')) {
-      s.transaction(() => {
-        const w = this.create('松林商店', [[...this.granted.keys()][0]])
-        const emp = this.team(w.id)[0]
-        this.newTask(w.id, { employeeId: emp.id, title: sampleTitle, details: sampleDetails })
-      })
-    }
   }
   async newProject(w: string, b: { commandId: string; name: string; expectedVersion: number }) {
     const s = this.store
     const prior = s.replay<{ id: string }>(w, 'project.new', b)
     if (prior) return prior
+    const generation = requireRunning(s)
+    const guard = () => requireRunning(s, generation)
     ensure(this.backend.versions && !this.choosing, '请等待当前导入完成。')
     this.editable(w, b.expectedVersion)
     this.choosing = true
     try {
       const id = 'project_' + uid()
       const rootPath = join(s.data, 'projects', id)
-      ensure(
-        (await directory(join(s.data, 'projects'))) === join(s.data, 'projects') &&
-          (await directory(rootPath)) === rootPath,
-        '项目目录不安全。',
-      )
+      ensure((await directory(join(s.data, 'projects'))) === join(s.data, 'projects'), '项目目录不安全。')
+      guard()
+      ensure((await directory(rootPath)) === rootPath, '项目目录不安全。')
+      guard()
       await freshFile(join(rootPath, 'README.md'), '# ' + b.name + '\n')
-      const identity = await this.backend.identify(rootPath)
+      guard()
+      const identity = await this.backend.identify(rootPath, undefined, guard)
       const grant: Root = {
         id,
         rootPath,
@@ -137,6 +165,7 @@ export class Offices {
         sample: 0,
       }
       const result = s.command(w, 'project.new', b, () => {
+        guard()
         this.editable(w, b.expectedVersion)
         this.attach(w, grant)
         this.rootChanged(w, '已创建项目 · ' + b.name)
@@ -148,7 +177,12 @@ export class Offices {
       this.choosing = false
     }
   }
-  private async prepare(item: Grant, sample = false, reselect = false): Promise<Root> {
+  private async prepare(
+    item: Grant,
+    sample: boolean,
+    guard: () => void,
+    selection?: { w: string; input: Selection },
+  ): Promise<Root | { review: ImportReview | null }> {
     const s = this.store
     const path = resolve(item.path)
     ensure(!lstatSync(path).isSymbolicLink(), '请指定原始项目目录。')
@@ -158,19 +192,41 @@ export class Offices {
       '请为项目选择独立的非主目录。',
     )
     const registered = s.one<Root>('SELECT * FROM workspace_roots WHERE root_path=?', root)
+    if (selection) {
+      const { input, w } = selection
+      ensure(
+        !input.rootId || (input.mode === 'register' && registered?.id === input.rootId),
+        '选中的仓库和要重新连接的仓库不同。',
+      )
+      ensure(
+        !registered || (input.mode === 'register' && registered.workspaceId === w && !registered.sample),
+        '已登记的仓库请在所属办公室中重新连接。',
+      )
+      if (registered) this.idle(w, registered.id)
+    }
     const others = [
       ...this.granted.values(),
       ...s.all<Root>('SELECT * FROM workspace_roots WHERE root_path!=?', root),
     ]
     for (const other of others) {
-      if (reselect && other.rootPath === root) continue
+      if (selection && other.rootPath === root) continue
       ensure(!overlaps(other.rootPath, root), '禁止重复、嵌套或共享底层仓库的目录。')
     }
-    const identity = await this.backend.identify(root, item.source)
+    const identity = await projectIdentity(
+      s,
+      this.backend,
+      root,
+      item,
+      sample,
+      registered?.identity,
+      guard,
+      selection,
+    )
+    if (typeof identity !== 'string') return identity
     ensure(sample || !this.backend.pathIdentity || !overlaps(identity, s.data), '项目元数据与工作室重叠。')
     ensure(!registered || registered.identity === identity, '登记的仓库身份已改变，请检查项目目录。')
     for (const other of others) {
-      if (reselect && other.rootPath === root && other.identity === identity) continue
+      if (selection && other.rootPath === root && other.identity === identity) continue
       ensure(
         other.identity !== identity && !overlaps(other.rootPath, root),
         '禁止重复、嵌套或共享底层仓库的目录。',
@@ -204,12 +260,31 @@ export class Offices {
       '请等待相关运行及交接结束，先核对结果未知的任务。',
     )
   }
+  // Recovery may observe internal version records after a grant is revoked.
+  // Do not resolve the source directory or return any filesystem capability.
+  recoveryRoot(w: string, id: string) {
+    ensure(this.backend.versions, '当前存储不支持历史核对。')
+    return this.store.need<Pick<Root, 'id' | 'identity' | 'sample'>>(
+      `SELECT r.id,r.identity,r.sample FROM workspace_roots r JOIN version_projects p
+       ON p.identity=r.identity AND p.origin=r.root_path WHERE r.workspace_id=? AND r.id=?`,
+      w,
+      id,
+    )
+  }
+  async withRecovery<T>(w: string, id: string, op: () => Promise<T>) {
+    this.recoveryRoot(w, id)
+    this.idle(w, id)
+    return this.hold(w, [id], op)
+  }
   async withRoots<T>(w: string, ids: string[], op: () => Promise<T>) {
     this.editable(w)
     for (const id of ids) {
       this.root(w, id)
       this.idle(w, id)
     }
+    return this.hold(w, ids, op)
+  }
+  private async hold<T>(w: string, ids: string[], op: () => Promise<T>) {
     for (const id of ids) this.heldRoots.set(id, w)
     try {
       return await op()
@@ -218,35 +293,46 @@ export class Offices {
     }
   }
   private choosing = false
-  async pick(
-    w: string,
-    input: {
-      mode: 'register' | 'prepare'
-      expectedVersion: number
-      write: boolean
-      commandId: string
-      rootId?: string
-    },
-  ) {
+  async pick(w: string, input: Selection) {
     const s = this.store
     const prior = s.replay<{ id: string }>(w, 'pick', input)
     if (prior) return prior
+    const generation = requireRunning(s)
+    const guard = () => requireRunning(s, generation)
     ensure(this.picker, '本机未启用系统文件夹选择器。')
     ensure(!this.choosing, '已有选择窗口，请先完成或取消。')
     const register = input.mode === 'register'
+    if (input.rootId)
+      ensure(
+        register &&
+          s.one(
+            'SELECT 1 FROM workspace_roots WHERE workspace_id=? AND id=? AND sample=0',
+            w,
+            input.rootId,
+          ),
+        '请在所属办公室重新连接已登记的仓库。',
+      )
     if (register) this.editable(w, input.expectedVersion)
     else s.office(w)
     this.choosing = true
     try {
       const path = await this.picker(input.write)
       if (!path) return { id: '' }
-      const grant = await this.prepare({ path, write: input.write }, false, true).catch((e) => {
-        if (e instanceof Problem) throw e
-        throw new Problem('请选择本地项目根目录，检查权限和项目大小。')
-      })
+      const check = () => {
+        guard()
+        if (register) this.editable(w, input.expectedVersion)
+      }
+      check()
+      const grant = await this.prepare({ path, write: input.write }, false, check, { w, input }).catch(
+        (e) => {
+          if (e instanceof Problem) throw e
+          throw new Problem('请选择本地项目根目录，检查权限和项目大小。')
+        },
+      )
+      if ('review' in grant) return { id: '', review: grant.review }
       const id = grant.id
-      ensure(!input.rootId || input.rootId === id, '选中的仓库和要重新连接的仓库不同。')
       const result = s.command(w, 'pick', input, () => {
+        guard()
         const existing = s.one<Root>('SELECT * FROM workspace_roots WHERE id=?', id)
         ensure(
           !existing || (register && existing.workspaceId === w),
@@ -269,6 +355,44 @@ export class Offices {
     } finally {
       this.choosing = false
     }
+  }
+  grantWrite(
+    w: string,
+    b: { rootId: string; commandId: string; expectedVersion: number; confirmed: true },
+  ) {
+    const s = this.store
+    const { data, replay } = s.command(w, 'project.write', b, () => {
+      requireRunning(s)
+      this.editable(w, b.expectedVersion)
+      const root = this.root(w, b.rootId)
+      ensure(
+        b.confirmed &&
+          this.managed(root) &&
+          root.accessMode === 'read' &&
+          lstatSync(root.rootPath).isDirectory(),
+        '仅能为已连接的只读自建项目授权。',
+      )
+      ensure(
+        this.granted.get(root.id)?.identity === root.identity &&
+          nativeProject(s, root.rootPath)?.identity === root.identity,
+        '自建项目身份不一致。',
+      )
+      this.idle(w, root.id)
+      requireSettledWorkspace(s, root.id)
+      s.run("UPDATE workspace_roots SET access_mode='write' WHERE id=?", root.id)
+      this.rootChanged(w, '本机所有者已授权修改自建项目独立副本 · ' + root.label)
+      return { id: root.id }
+    })
+    if (!replay) this.granted.get(data.id)!.accessMode = 'write'
+    return data
+  }
+  private managed(root: Root) {
+    return (
+      !!this.backend.versions &&
+      !root.sample &&
+      root.id.startsWith('project_') &&
+      root.rootPath === join(this.store.data, 'projects', root.id)
+    )
   }
   private rootChanged(w: string, message: string) {
     this.store.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
@@ -298,6 +422,7 @@ export class Offices {
       s.run('UPDATE workspace_roots SET is_primary=1 WHERE id=?', id)
       this.rootChanged(w, '已设为主仓库 · ' + entry.label)
     } else if (input.action === 'restore') {
+      requireRunning(s)
       ensure(this.granted.has(id), '请先在本机重新授权。')
       this.reactivate(w, id)
       this.rootChanged(w, '已恢复连接 · ' + entry.label)
@@ -339,6 +464,7 @@ export class Offices {
     return {
       id: r.id,
       name: r.label,
+      ...(this.managed(r) ? { managed: true } : {}),
       available: !!grant,
       accessMode: grant?.accessMode === 'write' && r.accessMode === 'write' ? 'write' : 'read',
       sample: !!r.sample,
@@ -368,12 +494,16 @@ export class Offices {
     ensure(root.identity === info.identity, '仓库身份已更改。')
     return { root, info }
   }
-  lobby(): Lobby {
+  lobby(page?: { limit: number; offset: number }): Lobby {
     const s = this.store
-    const workspaces = s.all<Office & { open: number; pending: number }>(`SELECT w.*,
+    const workspaces = s.all<Office & { open: number; pending: number }>(
+      `SELECT w.*,
     (SELECT COUNT(*) FROM tasks WHERE workspace_id=w.id AND status NOT IN ('answered','accepted','cancelled')) open,
     (SELECT COUNT(*) FROM approvals a JOIN runs r ON r.id=a.run_id WHERE r.workspace_id=w.id AND a.status='pending') pending
-    FROM workspaces w ORDER BY w.created_at,w.rowid`)
+    FROM workspaces w ORDER BY ${page ? 'w.rowid' : 'w.created_at,w.rowid'} LIMIT ? OFFSET ?`,
+      page?.limit ?? -1,
+      page?.offset ?? 0,
+    )
     return {
       storage: this.backend.kind,
       readOnly: this.store.readOnly,
@@ -440,6 +570,7 @@ export class Offices {
   }
   mount(w: string, id: string, version?: number) {
     const s = this.store
+    requireRunning(s)
     this.editable(w, version)
     const grant = this.granted.get(id)
     ensure(
@@ -522,10 +653,17 @@ export class Offices {
     this.store.event(w, 'room.updated', '办公室布置已更新。')
     return { id: w }
   }
-  snapshot(w: string): Snapshot {
+  readonly generation = uid()
+  snapshot(
+    w: string,
+    page?: { ids: string; detail?: string; events: OfficeEvent[]; cursor: number },
+  ): Snapshot {
     const s = this.store,
       workspace = s.office(w)
-    const events = s.all<OfficeEvent>(eventSql + ' WHERE workspace_id=? ORDER BY seq DESC LIMIT 120', w)
+    const events =
+      page?.events ?? s.all<OfficeEvent>(eventSql + ' WHERE workspace_id=? ORDER BY seq DESC LIMIT 120', w)
+    const scope = (column: string) =>
+      page ? ' AND ' + column + ' IN (SELECT value FROM json_each(?))' : ''
     const tasks = s
       .all<DbTask>(
         (s.version >= 13
@@ -536,8 +674,10 @@ export class Offices {
           FROM tasks WHERE workspace_id=?`
           : 'SELECT * FROM tasks WHERE workspace_id=?') +
           s.visibleTasks +
+          scope('tasks.id') +
           ' ORDER BY updated_at DESC,rowid DESC',
         w,
+        ...(page ? [page.ids] : []),
       )
       .map(({ acceptanceJson, workspaceId, goalId, goalManaged, ...task }): Task => ({
         ...task,
@@ -545,7 +685,10 @@ export class Offices {
         requirements: JSON.parse(acceptanceJson),
       }))
     const ids = new Set(tasks.map((t) => t.id))
-    for (const item of events) if (item.taskId && !ids.has(item.taskId)) item.taskId = null
+    if (!page) for (const item of events) if (item.taskId && !ids.has(item.taskId)) item.taskId = null
+    // Scope all children to visible tasks, never directly to a caller's IDs.
+    const subset = page ? [JSON.stringify([...ids])] : []
+    const details = page ? [page.detail ?? '', page.detail ?? ''] : []
     const approvals = s.all<Approval>(
       `SELECT a.id,a.run_id,a.expires_at,json_extract(a.scope_json,'$.kind') kind,json_extract(a.scope_json,'$.summary') summary
     FROM approvals a JOIN runs r ON a.run_id=r.id WHERE r.workspace_id=? AND a.status='pending'`,
@@ -581,7 +724,7 @@ export class Offices {
       alumni: staff
         .filter((p) => p.retiredAt !== null)
         .map(({ id, name, role, seatKey }) => ({ id, name, role, seatKey })),
-      cursor: events[0]?.seq ?? 0,
+      cursor: page?.cursor ?? events[0]?.seq ?? 0,
       events,
       approvals,
       tasks,
@@ -589,23 +732,34 @@ export class Offices {
       detached: roots.filter((r) => detached.has(r.id)).map((r) => this.directory(r)),
       runs: s
         .all<Run & { inputs?: string }>(
-          `SELECT ${s.version >= 11 && this.backend.versions ? '(SELECT json_group_array(revision_id) FROM run_inputs WHERE run_id=runs.id) inputs,' : ''}${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,result,instruction FROM runs WHERE workspace_id=? ORDER BY rowid DESC`,
+          `SELECT ${s.version >= 11 && this.backend.versions ? '(SELECT json_group_array(revision_id) FROM run_inputs WHERE run_id=runs.id) inputs,' : ''}${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,
+          ${page ? "CASE WHEN task_id=? THEN result ELSE '' END result,CASE WHEN task_id=? THEN instruction ELSE '' END instruction" : 'result,instruction'}
+          FROM runs WHERE workspace_id=?${scope('task_id')} ORDER BY rowid DESC`,
+          ...details,
           w,
+          ...subset,
         )
         .map(({ inputs, ...r }) => (inputs ? { ...r, inputRevisionIds: JSON.parse(inputs) } : r)),
       revisions: s
         .all<DbRevision>(
-          `SELECT v.id,v.task_id,v.source_run_id,v.base_commit,v.tree_hash,v.files_json,v.created_at${s.version >= 11 ? ',(SELECT commit_id FROM revision_checkpoints WHERE revision_id=v.id) AS checkpoint_id' : ''} FROM revisions v JOIN tasks t ON v.task_id=t.id WHERE t.workspace_id=? ORDER BY v.rowid DESC`,
+          `SELECT v.id,v.task_id,v.source_run_id,v.base_commit,v.tree_hash,${page ? "CASE WHEN v.task_id=? THEN v.files_json ELSE '[]' END files_json,json_array_length(v.files_json) file_count" : 'v.files_json'},v.created_at${s.version >= 11 ? ',(SELECT commit_id FROM revision_checkpoints WHERE revision_id=v.id) AS checkpoint_id' : ''} FROM revisions v JOIN tasks t ON v.task_id=t.id WHERE t.workspace_id=?${scope('v.task_id')} ORDER BY v.rowid DESC`,
+          ...(page ? [page.detail ?? ''] : []),
           w,
+          ...subset,
         )
         .map(({ filesJson, ...r }) => ({ ...r, files: JSON.parse(filesJson) })),
       checks: s.all<Check>(
-        'SELECT c.run_id,c.revision_id,c.case_id,c.status,c.summary FROM checks c JOIN revisions v ON c.revision_id=v.id JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=? ORDER BY c.rowid DESC',
+        'SELECT c.run_id,c.revision_id,c.case_id,c.status,c.summary FROM checks c JOIN revisions v ON c.revision_id=v.id JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=?' +
+          scope('v.task_id') +
+          ' ORDER BY c.rowid DESC',
         w,
+        ...subset,
       ),
       artifacts: s.all<Evidence>(
-        'SELECT a.id,a.run_id,a.revision_id,a.kind FROM artifacts a JOIN revisions v ON v.id=a.revision_id JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=?',
+        'SELECT a.id,a.run_id,a.revision_id,a.kind FROM artifacts a JOIN revisions v ON v.id=a.revision_id JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=?' +
+          scope('v.task_id'),
         w,
+        ...subset,
       ),
     }
   }

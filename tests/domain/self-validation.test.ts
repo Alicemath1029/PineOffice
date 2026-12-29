@@ -23,6 +23,16 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
     writeFileSync(path, data)
   }
   for (const name of [
+    'tests/workspace/exports.test.ts',
+    'tests/workspace/review.test.ts',
+    'tests/workspace/state.test.ts',
+    'tests/http/autonomy.test.ts',
+    'tests/http/collab.test.ts',
+    'tests/browser/exports.spec.ts',
+    'tests/browser/review.spec.ts',
+    'tests/browser/history.spec.ts',
+    'tests/workspace/recovery.test.ts',
+    'tests/checkout/integration.test.ts',
     'tests/workspace/goals.test.ts',
     'tests/workspace/learning.test.ts',
     'tests/workspace/goals-restart.test.ts',
@@ -117,6 +127,43 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '策略改进 · 试用与采纳后复核固定证据，替换报告立即回退',
     '快照恢复拒绝回退策略审计，试用与采用期间禁止备份',
     '离线备份拒绝仍在试用或采用的策略',
+    '首次写入核对固定主版本，挂载异常不启动模型',
+    '保存回执丢失阻断定时和手工写入、发布与紧急解除',
+    '人工核对拒绝挂载、残余文件、过期观察与竞争关闭',
+    '离线归档逐份核对结案回执、租约和私有分支',
+    '较早排队的写任务在前一租约保留后不启动模型',
+    '租约结案独立复核集成版本与最终候选',
+    '工作区人工核对仅限本机所有者，紧急停止下可核对、不可建项目',
+    '选择文件夹期间紧急停止，不导入或追加项目授权',
+    '真实挂载 · 丢失保存回执后核对私有分支、关闭租约和离线复查',
+    '终态运行仍在卸载时不发布',
+    '紧急停止阻断登记和恢复授权',
+    '远程所有者不能读取租约核对回执',
+    '目录删除与子项修改冲突，调换来源和换基线',
+    '目录被文件替换与子项修改冲突，调换来源和换基线',
+    '目标 · 暂停派单期间仍核对异常并中断同代并行工作 · unknown',
+    '目标 · 暂停时保留正常答复',
+    '快照不能抹去中断的 Git 操作',
+    '自建项目降为只读或移除后，旧快照不能恢复授权',
+    '快照保留工作区人工核对的命令回执',
+    '自建项目 read 后在紧急停止期间核对正式版本',
+    '重新授权先核对归属与路径，错选不导入',
+    '自建项目仅本机所有者显式恢复写入',
+    '只读副本正常释放，中断丢失回执后跨重启保全',
+    '发现旧库验证副本，转存后事务中断只补记回执',
+    '首次导入丢失外部回执',
+    '只读执行器额外写入未登记内容时保留现场',
+    '协作者与远程所有者无权转存副本',
+    '项目创建前中断，未决意图阻断备份',
+    '恢复快照不能放松页面验收或容器要求',
+    '快照保护配置、授权、核账和导出副本',
+    '目标 · 待复核只读工单允许调整优先级',
+    '目标 · 关联交付先完成目标再允许发布',
+    '目标 · 账单补齐未回报用量只影响累计',
+    '协作审查绑定完整候选，只读调用迟到后标注旧修订',
+    '历史分页按事件游标同步，三千条长答复',
+    '增量替换同一工单的修订证据',
+    '自建项目 detach 后在紧急停止期间人工裁决',
   ]
   const full = [
     ...names,
@@ -142,6 +189,13 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '升级数据 · 在途、未知、定时、研发目标、未关闭租约和紧急停止均阻止交接',
     '升级数据 · 未授权目录、待还原、SQLite 侧文件链接和外键损坏拒绝切换',
     '升级控制 · 单写者、代次、命令重放与停机核对',
+    '本机所有者核账 · 后设单价不回填',
+    '升级控制 · 首次试开中断保留原现场',
+    '升级控制 · 旧日志仅有未确认写入总数',
+    '升级数据 · 核对时拒绝命令摘要',
+    '升级入口 · 旧 v13 的大列表分页与共享续期',
+    '受管实例 · 六千办公室只探测摘要',
+    '受管实例 · 转发意图先落盘',
     '升级控制 · 回滚学习按时间留出验证，拒绝重复版本和不完整历史',
     '升级控制 · 观察试用绑定候选、时限、代次并只生效一次',
     '升级数据 · 普通 v13 保留紧急停止与历史，升级 v14 后拒绝受管交接',
@@ -150,6 +204,11 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '受管实例 · 旧库、业务数据目录和待还原状态不得自动接管',
     '受管实例 · 旧排队、未知运行、预览、定时任务和挂载现场不重放',
     '受管实例 · 真实 LayerFS 子进程交接排空、独占和父进程断开',
+    '受管实例 · 会话隔离与普通会话期限',
+    '受管实例 · 跨过十二小时的探测和路由共享续期',
+    '受管实例 · 续期失败关闭访问且不重放写入',
+    '受管实例 · 旧 v13 登录在原期限内可用，不能绕过续期',
+    'Git 分支已创建但完成事务中断，重启拒绝旧快照并保留未确认回执',
   ]
   function tap(count: number, titles: string[]) {
     const cases = Array.from(
@@ -170,8 +229,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     ].join('\n')
   }
   for (const [suite, count, titles] of [
-    ['without-git', 95, names],
-    ['node', 289, full],
+    ['without-git', 137, names],
+    ['node', 343, full],
   ] as const) {
     const log = tap(count, titles)
     assert.deepEqual(evidence(suite, log), { passed: count })
@@ -187,8 +246,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
 })
 
 test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须匹配基准与阈值', () => {
-  const tests = Array.from({ length: 44 }, (_, i) => ({
-    projectName: i < 35 ? 'desktop' : 'mobile',
+  const tests = Array.from({ length: 50 }, (_, i) => ({
+    projectName: i < 39 ? 'desktop' : 'mobile',
     expectedStatus: 'passed',
     status: 'expected',
     results: [{ status: 'passed' }],
@@ -196,10 +255,16 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
   const titles = [
     'LayerFS · 授权项目在独立挂载中交付',
     'LayerFS · 冲突预览与人工选择',
+    'LayerFS · 版本中心核对丢失卸载回执的工作区',
     'LayerFS · 研发目标重新规划、授权、自动返工与人工复核',
+    '分页打开历史工单，按需加载完整答复',
+    '跨越事件窗口重建看板时保留未保存的编辑',
+    '版本中心在目标待复核时保留下载',
     'LayerFS · 策略改进离线评测、人工试用与撤回',
   ]
-  titles[35] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[40] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
+  titles[41] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
+  titles[39] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
   const browser = () =>
     evidence(
       'browser',
@@ -211,20 +276,20 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
         stats: { expected: tests.length, skipped: 0, unexpected: 0, flaky: 0 },
       }),
     )
-  assert.deepEqual(browser(), { desktop: 35, mobile: 9 })
+  assert.deepEqual(browser(), { desktop: 39, mobile: 11 })
   tests[0].results[0].status = 'skipped'
   assert.throws(browser)
   tests[0].results[0].status = 'passed'
-  for (const index of [0, 1, 2, 3, 35]) {
+  for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 39, 40, 41]) {
     const title = titles[index]
     titles[index] = '未测试'
     assert.throws(browser)
     titles[index] = title
   }
   // Keep both device counts intact while swapping the newly required flows.
-  ;[titles[2], titles[35]] = [titles[35], titles[2]]
+  ;[titles[2], titles[39]] = [titles[39], titles[2]]
   assert.throws(browser)
-  ;[titles[2], titles[35]] = [titles[35], titles[2]]
+  ;[titles[2], titles[39]] = [titles[39], titles[2]]
   tests.pop()
   assert.throws(browser)
   tests.forEach((t) => (t.projectName = 'desktop'))

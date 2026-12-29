@@ -157,7 +157,7 @@ function Decision({
   )
 }
 
-function Evidence({ p, s, open }: { p: LearningProposal; s: Snapshot; open: (id: string) => void }) {
+function Evidence({ p, open }: { p: LearningProposal; open: (id: string) => void }) {
   const e = p.evaluation
   const current = p.uses.filter((use) => use.phase === p.status)
   return (
@@ -199,11 +199,7 @@ function Evidence({ p, s, open }: { p: LearningProposal; s: Snapshot; open: (id:
                   {i < e.training ? '提议' : '验证'} · {outcome[record.outcome]}
                   {record.rework ? ' · 有返工' : ''}
                 </strong>
-                <button
-                  className="link"
-                  disabled={!s.tasks.some((t) => t.id === record.taskId)}
-                  onClick={() => open(record.taskId)}
-                >
+                <button className="link" onClick={() => open(record.taskId)}>
                   查看原工单 · {record.taskId.slice(0, 8)}
                 </button>
                 <small>验证运行 {record.suiteId}</small>
@@ -234,11 +230,7 @@ function Evidence({ p, s, open }: { p: LearningProposal; s: Snapshot; open: (id:
                   {when(use.at)} · {use.runId.slice(0, 8)}
                 </small>
               </div>
-              <button
-                className="link"
-                disabled={!s.tasks.some((t) => t.id === use.taskId)}
-                onClick={() => open(use.taskId)}
-              >
+              <button className="link" onClick={() => open(use.taskId)}>
                 查看工单
               </button>
             </div>
@@ -379,7 +371,7 @@ export function Learning({ s, close, open, halted }: Props) {
               </div>
             ) : (
               <div className="learning-grid" key={p.id}>
-                <Evidence p={p} open={open} s={s} />
+                <Evidence p={p} open={open} />
                 <section className="stack">
                   <div>
                     <div role="status">

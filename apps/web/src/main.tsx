@@ -46,7 +46,7 @@ import {
   StopCircleIcon,
 } from '@phosphor-icons/react'
 import type { Lobby, Snapshot, Task, Employee } from '../../../packages/shared/index.js'
-import { useStudio, client } from './client.js'
+import { useStudio, useDetail, useHistory, client } from './client.js'
 import {
   Avatar,
   Badge,
@@ -155,7 +155,7 @@ function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => v
   )
 }
 function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
-  const { network, error, lastSync } = useStudio()
+  const { network, error, lastSync, office, paging, missing } = useStudio()
   const online = network === 'online'
   const w = s.workspace
   const [view, setView] = useState<View>('overview'),
@@ -195,6 +195,14 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const viewer = lobby.account?.role === 'viewer'
   const archived = w.status === 'archived' || lobby.readOnly || viewer
   const task = s.tasks.find((x) => x.id === taskId)
+  const ready = useDetail(layer === 'task' ? taskId : undefined)
+  const beforePage = office?.sync.before
+  // These views calculate totals or cross-task references. Read older
+  // summaries in pages on entry, before presenting an incomplete choice.
+  const needsHistory = useHistory(
+    !!layer &&
+      ['board', 'versions', 'git', 'goals', 'staff', 'collab', 'meeting', 'monitor'].includes(layer),
+  )
   const active = s.tasks.filter((t) => !['accepted', 'answered', 'cancelled'].includes(t.status))
   const approvals = s.approvals.map((a) => s.runs.find((r) => r.id === a.runId)!).filter(Boolean)
   const alerts = s.tasks.filter(
@@ -839,6 +847,11 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
                     <TaskRow s={s} key={t.id} t={t} open={open} />
                   ))}
                   {!group.length && <Empty>这里还没有工单</Empty>}
+                  {beforePage && filter !== 'open' && (
+                    <button className="link" disabled={paging || !online} onClick={() => client.more()}>
+                      {paging ? '正在读取历史…' : '加载更早的工单'}
+                    </button>
+                  )}
                 </>
               )}
               {tab === 'events' && (
@@ -873,7 +886,20 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       {layer === 'emergency' && local && (
         <EmergencyDialog key={emergency.state?.version} control={emergency} close={close} />
       )}
-      {isPanel(layer) && (
+      {(needsHistory || (layer === 'task' && (!ready || !task))) && (
+        <Modal title={layer === 'task' ? '工单详情' : '历史工单'} close={close}>
+          <div className="pad" role="status">
+            {!online
+              ? error || '等待重新连接…'
+              : needsHistory
+                ? '正在读取工单摘要，已加载 ' + s.tasks.length + ' 条…'
+                : missing === taskId
+                  ? '该工单已不可用。'
+                  : '正在读取交付与答复…'}
+          </div>
+        </Modal>
+      )}
+      {!needsHistory && isPanel(layer) && (
         <Center
           {...common}
           panel={layer}
@@ -887,7 +913,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
       )}
       {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
       {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
-      {layer === 'monitor' && monitorTarget && (
+      {!needsHistory && layer === 'monitor' && monitorTarget && (
         <Monitor
           s={s}
           initial={monitorTarget}
@@ -903,7 +929,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           }
         />
       )}
-      {layer === 'task' && task && (
+      {layer === 'task' && ready && task && (
         <TaskDialog
           integrate={() => show(lobby.storage === 'layerfs' ? 'versions' : 'git')}
           monitor={() => taskMonitor(task)}

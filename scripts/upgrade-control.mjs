@@ -78,6 +78,7 @@ export function journal(home) {
     function readHistory() {
       let version = 0,
         last = '',
+        legacyUncertain = 0,
         state = empty
       const entries = []
       for (const row of load.iterate()) {
@@ -89,8 +90,12 @@ export function journal(home) {
         version = seq
         last = digest
         state = JSON.parse(row.state)
-        entries.push({ seq, at, action, digest, detail: JSON.parse(detail) })
+        const parsed = JSON.parse(detail)
+        if (action === 'held' && !state.pendingWrites && parsed.uncertainWrites > 0)
+          legacyUncertain = parsed.uncertainWrites
+        entries.push({ seq, at, action, digest, detail: parsed })
       }
+      if (legacyUncertain) state.legacyUncertain = legacyUncertain
       return { version, last, state, entries }
     }
     let { version, last, state } = readHistory()
@@ -122,6 +127,32 @@ export function journal(home) {
       state = JSON.parse(json)
       return view()
     }
+    function beginWrite(body, generation) {
+      assert.ok(
+        state.active && state.identity && generation && state.generation === generation,
+        '入口代次无效。',
+      )
+      const { commandId } = body
+      if (db.prepare('SELECT 1 FROM events WHERE command=?').get(commandId)) return
+      const intent = {
+        commandId,
+        generation,
+        artifact: state.active,
+        identity: state.identity,
+        requestDigest: hash([null, 'create', body]),
+      }
+      append('write.intent', { pendingWrites: [...(state.pendingWrites ?? []), intent] }, intent, commandId)
+      return intent
+    }
+    function settled(intent) {
+      const pending = state.pendingWrites.filter((w) => w.commandId !== intent.commandId)
+      assert.equal(pending.length + 1, state.pendingWrites.length)
+      return pending
+    }
+    function finishWrite(intent, { status, body }) {
+      const result = status === 200 ? { workspaceId: JSON.parse(body).id } : {}
+      append('write.confirmed', { pendingWrites: settled(intent) }, { ...intent, status, ...result })
+    }
     function authorize(plan, confirmation) {
       const { id, version: expected, approval, reason } = confirmation
       assert.ok(
@@ -143,6 +174,15 @@ export function journal(home) {
       let change = { phase: 'pending', approvedTrial: null }
       if (plan.action === 'trial') change = { approvedTrial: plan.trial }
       if (plan.action === 'withdraw') change = { approvedTrial: null }
+      if (plan.action === 'reconcile')
+        change = {
+          phase: 'held',
+          active: null,
+          approvedTrial: null,
+          observingTrial: null,
+          pendingWrites: settled(plan.intent),
+          reconciled: plan.fingerprint,
+        }
       if (plan.trial && plan.action !== 'withdraw') checkDeadline(plan.trial)
       return append('authorize.' + plan.action, change, { plan, reason, approval }, id)
     }
@@ -150,6 +190,8 @@ export function journal(home) {
       view,
       append,
       authorize,
+      beginWrite,
+      finishWrite,
       inspect: (plan) => ({ version, approval: hash([home, last, version, plan]), plan }),
       history,
       close() {
@@ -176,7 +218,7 @@ export async function supervisor(home = newLab()) {
   const log = journal(home)
   let router
   try {
-    router = await openRouter()
+    router = await openRouter(log)
   } catch (err) {
     log.close()
     throw err
@@ -195,22 +237,50 @@ export async function supervisor(home = newLab()) {
     since,
     activation,
     baseline,
-    health,
-    writeBaseline = 0
+    health
   const version = () => log.view()
-  const summary = () => ({
-    home,
-    ...version(),
-    connected: !!instance && !instance.ended,
-    healthy,
-    requiredWindowMs: version().observingTrial?.windowMs ?? defaultWindowMs,
-    observedMs: since === undefined ? 0 : Math.round(performance.now() - since),
-    health,
-    traffic: { ...router.metrics(), uncertainWrites: router.uncertainWrites() },
-  })
+  const manualRecovery = (s) => {
+    if (s.legacyUncertain) return '旧控制记录缺少待核对写入编号。请保留现场，关闭后不带 --lab 启动新演练。'
+    if (!s.identity && (s.initializing || lstatSync(live, { throwIfNoEntry: false })))
+      return '首次初始化未完成。请保留 live 现场，关闭后不带 --lab 启动新演练。'
+  }
+  const summary = () => {
+    const s = version()
+    return {
+      home,
+      ...s,
+      manualRecovery: busy && s.phase === 'pending' ? undefined : manualRecovery(s),
+      connected: !!instance && !instance.ended,
+      healthy,
+      requiredWindowMs: s.observingTrial?.windowMs ?? defaultWindowMs,
+      observedMs: since === undefined ? 0 : Math.round(performance.now() - since),
+      health,
+      traffic: {
+        ...router.metrics(),
+        uncertainWrites: instance
+          ? router.uncertainWrites()
+          : (s.pendingWrites?.length ?? s.legacyUncertain ?? 0),
+      },
+    }
+  }
   const commandPlan = (action, info) => {
     const s = version()
     const stable = s.stable?.artifact ?? null
+    const advice = manualRecovery(s)
+    if (advice) throw new Error(advice)
+    if (action === 'reconcile') {
+      const intent = s.pendingWrites?.[0]
+      assert.ok(
+        !instance && intent && s.identity === intent.identity && s.generation === intent.generation,
+        '需要先停机并检查未决写入。',
+      )
+      log.history()
+      const proof = inspectData(data, intent)
+      assert.equal(proof.identity, intent.identity, '数据身份已变化。')
+      if (s.reconciled) assert.equal(proof.fingerprint, s.reconciled, '已核对的受管数据发生变化。')
+      return { action, intent, result: proof.write, fingerprint: proof.fingerprint }
+    }
+    assert.ok(!s.pendingWrites?.length, '有未确认的写入，请先停机核对。')
     if (action === 'stage') {
       assert.ok(
         !s.staged && (!s.stable ? !instance : instance && s.phase === 'serving'),
@@ -305,7 +375,7 @@ export async function supervisor(home = newLab()) {
     const child = await boot(preview, dest, info)
     try {
       const probe = await child.probe()
-      assert.ok(probe.ids.length === 1 && !probe.ids.includes(version().identity), '候选必须使用隔离数据。')
+      assert.ok(probe.total === 1 && probe.identity !== version().identity, '候选必须使用隔离数据。')
       await child.stop()
     } finally {
       if (!child.ended) await child.terminate()
@@ -326,16 +396,17 @@ export async function supervisor(home = newLab()) {
     const s = version()
     if (s.stable) checkMigration(s.stable, info)
     const before = router.metrics()
-    if (instance) assert.equal(router.uncertainWrites(), writeBaseline, '有写入未确认，请先核对。')
+    if (instance) assert.equal(router.uncertainWrites(), 0, '有写入未确认，请先核对。')
     await retire()
-    if (action !== 'recover')
-      assert.equal(router.uncertainWrites(), writeBaseline, '排空期间有未确认的写入。')
+    assert.ok(!version().pendingWrites?.length, '排空期间有未确认的写入。')
     if (action === 'activate') assert.equal(router.metrics().failed, before.failed, '排空期间探测未通过。')
     let snapshot
     if (!s.identity) {
       assert.equal(action, 'activate')
+      log.append('initialize', { initializing: true })
       makeSlot(live)
     } else snapshot = await offline(info)
+    if (s.reconciled) assert.equal(snapshot?.fingerprint, s.reconciled, '已核对的受管数据发生变化。')
     log.append('drained', {}, { action, artifact: info.artifact, before: snapshot?.fingerprint })
     // Open once without admitting traffic. Validate that startup has made
     // no logical changes before authorizing an actual writer.
@@ -356,22 +427,27 @@ export async function supervisor(home = newLab()) {
     if (snapshot) assert.deepEqual(verified, snapshot, '试开库改变了数据，须人工核对。')
     log.append(
       'compatible',
-      { identity: verified.identity },
+      { identity: verified.identity, initializing: false },
       { schema: verified.schemaHash, fingerprint: verified.fingerprint },
     )
     instance = await boot(live, dest, info)
-    assert.ok(instance.initial.ids.includes(verified.identity))
+    assert.equal(instance.initial.identity, verified.identity)
     assert.equal((await instance.command('resume')).draining, false)
     const observing = action === 'activate'
     reset()
     baseline = router.metrics().failed
-    writeBaseline = router.uncertainWrites()
     const patch = observing
       ? { phase: 'observing' }
       : { phase: 'serving', stable: info, staged: null, previous: action === 'recover' ? s.previous : null }
     const started = log.append(
       action,
-      { ...patch, active: info.artifact, observingTrial: trial },
+      {
+        ...patch,
+        active: info.artifact,
+        observingTrial: trial,
+        generation: version().version + 1,
+        reconciled: null,
+      },
       {
         artifact: info.artifact,
         from: s.active,
@@ -380,15 +456,18 @@ export async function supervisor(home = newLab()) {
       },
     )
     if (observing) activation = started.version
-    router.route(instance.target)
+    router.route(instance.target, started.version)
     since = performance.now()
   }
   async function observe() {
     const s = version()
     assert.ok(instance && !instance.ended, '受管实例已退出。')
-    const { status, ids } = await instance.probe()
+    const { status, identity, total } = await instance.probe()
     assert.ok(
-      !status.draining && ids.includes(s.identity) && router.metrics().failed === baseline,
+      !status.draining &&
+        identity === s.identity &&
+        !router.uncertainWrites() &&
+        router.metrics().failed === baseline,
       '在服检查未通过。',
     )
     health = {
@@ -396,7 +475,7 @@ export async function supervisor(home = newLab()) {
       failed: status.failed,
       pending: status.pending,
       active: status.active,
-      offices: ids.length,
+      offices: total,
       at: Date.now(),
     }
     healthy++
@@ -410,7 +489,7 @@ export async function supervisor(home = newLab()) {
       const s = version()
       // An interrupted HTTP write may have committed. Do not resubmit or
       // change the writer behind an unresolved request.
-      if (s.phase === 'observing' && s.stable && router.uncertainWrites() === writeBaseline) {
+      if (s.phase === 'observing' && s.stable && !router.uncertainWrites()) {
         log.append(
           'health.failed',
           { phase: 'pending' },
@@ -448,13 +527,14 @@ export async function supervisor(home = newLab()) {
         assert.ok(healthy >= 4 && performance.now() - since >= plan.windowMs, '健康观察未完成。')
       // No await between checking the confirmation and consuming its id.
       log.authorize(plan, confirmation)
-      if (action === 'trial' || action === 'withdraw') return summary()
+      if (action === 'trial' || action === 'withdraw' || action === 'reconcile') return summary()
       try {
         if (action === 'stage') await deploy(plan.release, submission.path)
         else if (action === 'discard')
           log.append('discard', { phase: instance ? 'serving' : 'empty', staged: null })
         else if (action === 'promote') {
           await observe()
+          assert.ok(!version().pendingWrites?.length, '观察期间有写入尚未确认。')
           verifyArtifact(artifact(plan.release), plan.release.artifact)
           log.append(
             'promote',

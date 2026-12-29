@@ -271,14 +271,21 @@ function smokeBrowser(application, preflight = false) {
   )
 
   if (preflight) return
-  const response = run(join(application, 'Contents/MacOS/PineOffice'), ['--verify'], {
-    cwd: stage,
-    env,
-    timeout: 60000,
-  })
-  if (!response.toString().includes('verification passed')) throw Error('原生窗口登录检查失败。')
-
-  if (!statSync(join(env.PINE_DATA, 'studio.sqlite')).size) throw Error('原生应用未使用独立测试数据目录。')
+  for (const storage of ['layerfs', 'git']) {
+    const data = join(stage, 'installed-smoke-' + storage)
+    const testEnv = { ...env, PINE_DATA: data }
+    if (storage === 'git') testEnv.PINE_STORAGE = 'git'
+    else if (process.env.PINE_LAYERFS_BIN) testEnv.PINE_LAYERFS_BIN = process.env.PINE_LAYERFS_BIN
+    const response = run(join(application, 'Contents/MacOS/PineOffice'), ['--verify'], {
+      cwd: stage,
+      env: testEnv,
+      timeout: 60000,
+    })
+    if (!response.toString().includes('verification passed'))
+      throw Error(storage + ' 原生窗口登录检查失败。')
+    if (!statSync(join(data, 'studio.sqlite')).size) throw Error('原生应用未使用独立测试数据目录。')
+    console.log(storage + ' · 原生应用登录并读取内置项目基线通过')
+  }
 }
 function verifyImage() {
   // Mount separately from the recursively cleaned staging directory. A failed

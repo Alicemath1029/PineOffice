@@ -1,9 +1,12 @@
-import { useState, useSyncExternalStore } from 'react'
+import { mergeState, type StatePage } from '../../../packages/shared/state.js'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { eventSchema, type Snapshot, type Lobby } from '../../../packages/shared/index.js'
 
 type AppState = {
   space: string
-  office?: Snapshot
+  office?: StatePage
+  paging?: boolean
+  missing?: string
   lobby?: Lobby
   network: 'connecting' | 'online' | 'offline' | 'locked'
   error: string
@@ -33,6 +36,8 @@ class Session {
   private retry?: ReturnType<typeof setTimeout>
   private refreshing = false
   private dirty = false
+  private focus?: string
+  fullHistory = false
   private polling?: ReturnType<typeof setInterval>
   current = () => this.data
   subscribe = (fn: () => void) => {
@@ -91,6 +96,7 @@ class Session {
     this.refreshing = false
     this.dirty = false
     this.cursor = 0
+    this.focus = undefined
   }
   private lock(message: string) {
     this.stop()
@@ -126,7 +132,14 @@ class Session {
     } catch {
       /* memory only */
     }
-    this.update({ space, office: undefined, network: 'connecting', error: '' })
+    this.update({
+      space,
+      office: undefined,
+      paging: false,
+      missing: undefined,
+      network: 'connecting',
+      error: '',
+    })
     this.polling = setInterval(() => this.schedule(), 20_000)
     await this.refresh()
   }
@@ -179,6 +192,18 @@ class Session {
     this.update({ network: 'offline', error: message })
     this.retry = setTimeout(() => void this.refresh(), 2000)
   }
+  more() {
+    if (!this.data.office?.sync.before || this.data.paging) return
+    this.update({ paging: true })
+    void this.refresh()
+  }
+  watch(id?: string) {
+    this.focus = id
+    if (id && id !== this.data.office?.sync.detail) {
+      this.update({ missing: undefined })
+      void this.refresh()
+    }
+  }
   async refresh() {
     if (!this.data.space || this.data.network === 'locked') return
     if (this.refreshing) {
@@ -189,14 +214,61 @@ class Session {
     const epoch = this.epoch,
       signal = this.controller.signal
     try {
-      const [office, lobby] = await Promise.all([
-        this.request<Snapshot>(pathFor(this.data.space) + '/state', 'GET', undefined, signal),
+      const previous = this.data.office
+      const params = new URLSearchParams({ view: 'recent' })
+      const more = this.data.paging && previous?.sync.before
+      const focus = this.focus
+      if (previous) {
+        params.set('generation', previous.sync.generation)
+        params.set('after', String(previous.cursor))
+        if (more) params.set('before', String(more))
+      }
+      if (focus) params.set(focus === previous?.sync.detail ? 'watch' : 'detail', focus)
+      const [page, lobby] = await Promise.all([
+        this.request<StatePage>(pathFor(this.data.space) + '/state?' + params, 'GET', undefined, signal),
         this.request<Lobby>('/api/workspaces', 'GET', undefined, signal),
       ])
-      if (epoch !== this.epoch || office.workspace.id !== this.data.space) return
+      if (epoch !== this.epoch || page.workspace.id !== this.data.space) return
+      let office = mergeState(previous, page)
+      // Rebuild a previously complete panel off-screen on a cursor gap. A
+      // partial replacement would unmount editors and discard unsaved inputs.
+      if (page.sync.reset && previous?.sync.before === null) {
+        while (this.fullHistory && office.sync.before) {
+          const query = new URLSearchParams({
+            view: 'recent',
+            generation: office.sync.generation,
+            after: String(office.cursor),
+            before: String(office.sync.before),
+          })
+          if (focus) query.set('watch', focus)
+          const older = await this.request<StatePage>(
+            pathFor(this.data.space) + '/state?' + query,
+            'GET',
+            undefined,
+            signal,
+          )
+          if (epoch !== this.epoch) return
+          if (older.sync.reset) throw new Error('历史记录已变化，正在重新同步。')
+          office = mergeState(office, older)
+        }
+      }
+      if (this.focus && this.focus !== focus && office.sync.detail !== this.focus) this.dirty = true
+      if (page.sync.reset && previous) {
+        this.stream?.close()
+        this.stream = undefined
+        this.cursor = 0
+      }
       clearTimeout(this.retry)
       this.cursor = Math.max(this.cursor, office.cursor)
-      this.update({ office, lobby, lastSync: Date.now(), network: 'online', error: '' })
+      this.update({
+        office,
+        lobby,
+        paging: more ? false : this.data.paging,
+        missing: focus && focus === this.focus && office.sync.detail !== focus ? focus : undefined,
+        lastSync: Date.now(),
+        network: 'online',
+        error: '',
+      })
       if (!this.stream) this.connect(office)
     } catch (e) {
       if (epoch === this.epoch) this.offline(err(e))
@@ -271,6 +343,31 @@ if (typeof window !== 'undefined')
   })
 export function useStudio() {
   return useSyncExternalStore(client.subscribe, client.current)
+}
+// Exactly one detail view is mounted in the studio at a time.
+export function useDetail(id?: string) {
+  const { office } = useStudio()
+  useEffect(() => {
+    if (!id) return
+    client.watch(id)
+    return () => client.watch()
+  }, [office?.workspace.id, id])
+  return !id || id === office?.sync.detail
+}
+export function useHistory(required: boolean) {
+  const { office, paging, network } = useStudio()
+  const before = office?.sync.before
+  useEffect(() => {
+    if (!required) return
+    client.fullHistory = true
+    return () => {
+      client.fullHistory = false
+    }
+  }, [required])
+  useEffect(() => {
+    if (required && before && !paging && network === 'online') client.more()
+  }, [before, paging, network, required])
+  return required && !!before
 }
 export function useAction() {
   const [busy, setBusy] = useState(false),

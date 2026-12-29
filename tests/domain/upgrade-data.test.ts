@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { createApp } from '../../apps/server/http/app.js'
-import { uid } from '../../apps/server/store/index.js'
+import { sha, uid } from '../../apps/server/store/index.js'
 import { migrations } from '../../apps/server/store/migrations.js'
 import { lockInstance, openStudio } from '../../apps/server/store/database.js'
 import { lockRestored } from '../../apps/server/store/emergency-schema.js'
@@ -274,6 +274,33 @@ test('升级数据 · 在途、未知、定时、研发目标、未关闭租约�
     db.exec('COMMIT')
   })
   assert.throws(() => inspectData(data), /紧急停止/)
+})
+
+test('升级数据 · 核对时拒绝命令摘要、实际办公室与创建回执不符', async (t) => {
+  const { boot, data, edit } = sandbox(t)
+  const app = await boot()
+  const commandId = uid()
+  const body = { commandId, name: '创建后收到未知结果', roots: [] }
+  const { data: created } = app.offices.store.command(undefined, 'create', body, () =>
+    app.offices.create(body.name, []),
+  )
+  await app.api.close()
+  const intent = { commandId, requestDigest: sha(JSON.stringify([null, 'create', body])) }
+  const initial = inspectData(data, intent)
+  assert.deepEqual(initial.write, { outcome: 'committed', workspaceId: created.id })
+  assert.throws(() => inspectData(data, { ...intent, requestDigest: 'a'.repeat(64) }), /不一致/)
+  edit((db) => db.prepare('UPDATE workspaces SET name=? WHERE id=?').run('异常改名', created.id))
+  assert.throws(() => inspectData(data, intent), /不一致/)
+  edit((db) => {
+    db.prepare('UPDATE workspaces SET name=? WHERE id=?').run(body.name, created.id)
+    db.prepare('UPDATE commands SET result_json=? WHERE command_id=?').run(
+      JSON.stringify({ id: uid() }),
+      commandId,
+    )
+  })
+  assert.throws(() => inspectData(data, intent), /不一致/)
+  edit((db) => db.prepare('DELETE FROM commands WHERE command_id=?').run(commandId))
+  assert.throws(() => inspectData(data, intent), /缺少匹配回执/)
 })
 
 test('升级数据 · 未授权目录、待还原、SQLite 侧文件链接和外键损坏拒绝切换', async (t) => {

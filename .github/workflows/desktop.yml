@@ -42,6 +42,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.24.0'
+      - name: Install LayerFS for default packaged startup
+        run: |
+          curl --proto '=https' --fail --silent --show-error --location \
+            https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh \
+            --output "$RUNNER_TEMP/layerfs-install.sh"
+          sh "$RUNNER_TEMP/layerfs-install.sh" --version v2.0.1 --no-bundle
+          echo "PINE_LAYERFS_BIN=$HOME/.local/bin/layerfs" >> "$GITHUB_ENV"
       - run: |
           npm install --global pnpm@11.25.0
           pnpm install --frozen-lockfile

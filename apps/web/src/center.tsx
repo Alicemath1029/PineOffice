@@ -1,3 +1,4 @@
+import { useStudio } from './client.js'
 import { lazy, Suspense, type ComponentType } from 'react'
 import {
   DatabaseIcon,
@@ -149,6 +150,7 @@ export function Center({
   ...props
 }: FeatureProps & { panel: Panel; show: (name: Panel | 'manage') => void }) {
   const { s, close } = props
+  const { office } = useStudio()
   const accountLinks: Partial<Record<Panel | 'manage', string>> = {
     access: '账号信息与退出登录',
     board: modules.board.description,
@@ -212,8 +214,7 @@ export function Center({
         <div>
           <h2>{s.workspace.name}</h2>
           <p className="sub">
-            {s.employees.length} 位成员 · {s.roots.length} 个仓库 ·{' '}
-            {s.tasks.filter((t) => t.status === 'accepted').length} 项已验收
+            {s.employees.length} 位成员 · {s.roots.length} 个仓库 · {office?.sync.accepted ?? 0} 项已验收
           </p>
         </div>
         <div className="center-grid">

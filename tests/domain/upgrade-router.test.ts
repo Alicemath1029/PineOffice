@@ -253,9 +253,14 @@ routeTest('重定向、响应异常或丢失回执均不重放写入', async (t,
     const response = await send(r, post())
     assert.equal(response.status, expected)
     assert.deepEqual(await response.json(), {})
+    if (expected === 502) {
+      assert.equal(r.uncertainWrites(), 1)
+      assert.equal((await send(r, post({ ...command, commandId: randomUUID() }))).status, 503)
+      await r.pause()
+      r.route(upstream)
+    } else assert.equal(r.uncertainWrites(), 0)
   }
   assert.equal(count, 7)
-  assert.equal(r.uncertainWrites(), 6)
   assert.deepEqual(r.metrics(), { active: 0, requests: 7, failed: 6 })
 })
 
@@ -284,4 +289,83 @@ routeTest('拒绝协议切换并对停滞的上游响应限时排空', async (t,
   assert.equal((await response).status, 502)
   assert.deepEqual(r.metrics(), { active: 0, requests: 2, failed: 2 })
   assert.equal(count, 2)
+})
+
+routeTest('旧 v13 的大列表分页与共享续期，未决写入阻断已排队请求', async (t, r) => {
+  const { managedClient } = await import(new URL('../../scripts/upgrade-process.mjs', import.meta.url).href)
+  const workspaces = Array.from({ length: 6000 }, (_, i) => ({
+    ...office,
+    id: randomUUID(),
+    name: '演练'.repeat(12) + i,
+  }))
+  const bytes = JSON.stringify({ ...lobby, workspaces })
+  assert.ok(Buffer.byteLength(bytes) > 1024 * 1024)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const age = 12 * 60 * 60 * 1000
+  const session = () => ({
+    csrf: randomUUID().replaceAll('-', '') + 'x'.repeat(11),
+    cookie: 'pine_' + 'a'.repeat(12) + '=' + randomUUID().replaceAll('-', '') + 'y'.repeat(11),
+    expiresAt: now + age,
+  })
+  let writes = 0,
+    renewals = 0
+  let entered!: () => void, release!: () => void
+  const sent = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const target = await backend(t, async (req, res) => {
+    if (req.url === '/api/session') {
+      const login = session()
+      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': login.cookie })
+      res.end(JSON.stringify({ csrf: login.csrf }))
+      return
+    }
+    if (req.method === 'POST') {
+      writes++
+      entered()
+      await waiting
+      res.destroy()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(bytes)
+  })
+  const client = await managedClient(target.origin, 'ticket', async (op: string) => {
+    if (op === 'status') return { rss: 1, failed: 0, pending: 0, stopped: false, unknown: 0 }
+    assert.equal(op, 'renew')
+    renewals++
+    return session()
+  })
+  const { total, identity } = await client.probe()
+  assert.equal(total, 6000)
+  assert.equal(identity, workspaces[0].id)
+  r.route(client.target)
+  const result = await send(r, {}, path + '?offset=5900')
+  assert.equal(result.status, 200)
+  const last = (await result.json()) as { workspaces: typeof workspaces; total: number; nextOffset: number }
+  assert.equal(last.total, 6000)
+  assert.deepEqual(last.workspaces, workspaces.slice(5900))
+  assert.equal(last.nextOffset, null)
+  assert.equal(r.metrics().failed, 0)
+  const first = send(r, post())
+  await sent
+  now += age
+  const next = send(r, post({ ...command, commandId: randomUUID() }))
+  try {
+    for (let i = 0; i < 100 && r.metrics().active !== 2; i++)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(r.metrics().active, 2)
+    assert.equal(renewals, 0)
+  } finally {
+    release()
+  }
+  assert.equal((await first).status, 502)
+  assert.equal((await next).status, 503)
+  assert.equal(renewals, 1)
+  assert.equal(r.uncertainWrites(), 1)
+  assert.equal(writes, 1)
 })

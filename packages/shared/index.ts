@@ -30,10 +30,18 @@ export const rootAction = z.strictObject({
   rootId: identifier,
   action: z.enum(['primary', 'detach', 'read', 'restore']),
 })
+const importReview = z.strictObject({
+  project: z.string().regex(/^pine\/p[0-9a-f]{32}$/),
+  initialId: versionId,
+  stored: z.string().regex(/^[a-f0-9]{64}$/),
+  current: z.string().regex(/^[a-f0-9]{64}$/),
+})
+export type ImportReview = z.infer<typeof importReview>
 export const selectRoot = z.strictObject({
   ...guarded,
   write: z.boolean(),
   mode: z.enum(['register', 'prepare']),
+  review: importReview.extend({ confirmed: z.literal(true) }).optional(),
   rootId: identifier.optional(),
 })
 export const renameOffice = z.strictObject({ ...guarded, name: text(32) })
@@ -103,6 +111,7 @@ export interface Office {
   createdAt: number
 }
 export interface Directory {
+  managed?: boolean
   id: string
   name: string
   accessMode: 'read' | 'write'
@@ -192,6 +201,7 @@ export interface Run {
   instruction: string
 }
 export interface Revision {
+  fileCount?: number
   id: string
   taskId: string
   sourceRunId: string | null

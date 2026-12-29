@@ -17,7 +17,7 @@ import {
 } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { fixedFile, validateName } from '../apps/server/checkout/io.js'
+import { directoryStamp, fixedFile, validateName } from '../apps/server/checkout/io.js'
 import { ensure, sha } from '../apps/server/store/index.js'
 
 const unsafe = '路径、权限、链接或挂载状态不安全，请核对后再试。'
@@ -112,7 +112,13 @@ const workspaceLink =
 // hold no data. Never connect to them, copy them, or accept them in archives.
 const workerSocket = /^layerfs\/home\/machine\/(macos|linux)-host\/(worker\.ctl|worker\.sock|writes\.sock)$/
 type Source = 'preflight' | 'studio' | 'archive' | 'restoring'
-export function tree(root: string, origin: string, source: Source, target?: string) {
+export function tree(
+  root: string,
+  origin: string,
+  source: Source,
+  target?: string,
+  reviewed?: ReadonlyMap<string, string>,
+) {
   const { dev } = folder(root)
   const lock = join(root, guard)
   if (source === 'studio' || source === 'preflight') {
@@ -130,7 +136,11 @@ export function tree(root: string, origin: string, source: Source, target?: stri
     const dir = join(root, sub)
     const names = readdirSync(dir).sort()
     // Never descend into an abandoned worktree or a potential mount point.
-    if (/^copies\/[^/]+$/.test(sub) || sub === 'layerfs/home/sandbox/host/workspaces')
+    const copies = /^copies\/[^/]+$/.test(sub)
+    if (
+      (copies && source !== 'preflight' && source !== 'studio') ||
+      sub === 'layerfs/home/sandbox/host/workspaces'
+    )
       ensure(!names.length, '仍有工作区或未保存的文件，请先核对挂载。')
     for (const name of names) {
       const key = join(sub, name)
@@ -148,6 +158,18 @@ export function tree(root: string, origin: string, source: Source, target?: stri
         continue
       }
       ensure(!info.isSymbolicLink() && realpathSync.native(path) === path, unsafe)
+      if (copies) {
+        // A lost unmount acknowledgement can leave an empty host directory.
+        // Only omit the exact empty directory covered by a closure receipt.
+        // Preflight checks the filesystem before we may open the database.
+        ensure(info.isDirectory() && !readdirSync(path).length, '仍有工作区或未保存的文件，请先核对挂载。')
+        if (source !== 'preflight')
+          ensure(
+            reviewed?.get(key) === directoryStamp(lstatSync(path, { bigint: true })),
+            '工作区未经核对或目录已变化。',
+          )
+        continue
+      }
       if (workerSocket.test(key)) {
         ensure(
           (source === 'studio' || source === 'preflight') &&

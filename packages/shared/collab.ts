@@ -11,7 +11,9 @@ export type Reason = (
     commandId: string
     rootId?: string
     profileVersion?: number
+    reviewRevisionId?: string
   },
+  onRun?: (runId: string) => void,
 ) => Promise<string>
 const version = z.int().nonnegative()
 const guarded = { ...command, expectedVersion: version }
@@ -100,6 +102,9 @@ export interface Discussion {
   kind: 'discussion' | 'question' | 'plan' | 'review' | 'error' | 'delegation'
   content: string
   createdAt: number
+  runId?: string
+  revisionId?: string
+  stale?: boolean
 }
 export interface Review {
   taskId: string

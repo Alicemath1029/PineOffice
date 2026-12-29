@@ -93,8 +93,8 @@ async function main() {
             signal: AbortSignal.timeout(6000),
           })
           assert.equal(r.status, 200, '流量入口未就绪。')
-          const { workspaces } = await r.json()
-          print({ origin, offices: workspaces.length, active: lab.summary().active })
+          const { workspaces, total } = await r.json()
+          print({ origin, offices: total ?? workspaces.length, active: lab.summary().active })
         } else throw new Error('无法识别操作。')
       } catch (error) {
         print({

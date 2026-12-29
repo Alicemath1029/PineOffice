@@ -1,4 +1,4 @@
-import { isStopped, requireRunning } from './emergency.js'
+import { isStopped, requireRunning, requireSettledWorkspace } from './emergency.js'
 import { getIsolation } from './isolation.js'
 import { scheduleSchema, type TimerRow, type Schedule } from '../../../packages/shared/schedule.js'
 import { projectConfig } from '../checkout/project.js'
@@ -41,6 +41,7 @@ export class Timekeeper {
     requireRunning(s)
     ensure(s.office(w).status === 'active', '请先恢复办公室派单。')
     const root = offices.root(w, job.rootId, job.mode !== 'read')
+    if (job.mode !== 'read') requireSettledWorkspace(s, root.id)
     const staff = staffFor(offices, w, job.employeeId)
     ensure(!staff.retiredAt && staff.version === job.profileVersion, '员工资料发生变更。')
     if (job.mode === 'sample') ensure(root.sample, '请使用内置样例。')

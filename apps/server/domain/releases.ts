@@ -1,4 +1,4 @@
-import { requireRunning } from './emergency.js'
+import { requireRunning, requireSettledWorkspace } from './emergency.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ensure, redact } from '../store/index.js'
@@ -12,6 +12,7 @@ import {
   type DecisionPreview,
   type ReleaseInput,
   type Release,
+  type WorkspaceReceipt,
   type VersionState,
 } from '../../../packages/shared/versions.js'
 import { Branches } from './branches.js'
@@ -30,9 +31,30 @@ export class Releases {
   private get s() {
     return this.offices.store
   }
+  private goalBlocks(w: string, taskId?: string) {
+    if (this.s.version < 13) return []
+    return this.s
+      .all<{ taskId: string }>(
+        `SELECT n.task_id FROM goal_nodes n JOIN goals g ON g.id=n.goal_id
+         JOIN tasks t ON t.id=n.task_id
+         WHERE t.workspace_id=? AND t.status='accepted'
+         AND (g.status<>'completed' OR n.generation<>g.generation OR n.status<>'passed'
+              OR n.revision_id IS NOT t.current_revision_id)` + (taskId ? ' AND t.id=?' : ''),
+        w,
+        ...(taskId ? [taskId] : []),
+      )
+      .map((row) => row.taskId)
+  }
   list(w: string): VersionState {
     this.s.office(w)
+    const blockedTasks = this.goalBlocks(w)
     const branches = this.s.version >= 12 ? this.branches.list(w) : []
+    const recovered = this.s
+      .all<{ resultJson: string }>(
+        "SELECT result_json FROM commands WHERE workspace_id=? AND name='workspace.close' ORDER BY rowid DESC",
+        w,
+      )
+      .map((row) => JSON.parse(row.resultJson) as WorkspaceReceipt)
     const records =
       this.s.version >= 12
         ? `SELECT l.revision_id,l.expected,l.published,l.requested_at,
@@ -41,7 +63,9 @@ export class Releases {
          FROM version_releases l LEFT JOIN release_decisions d ON d.revision_id=l.revision_id`
         : 'SELECT l.* FROM version_releases l'
     return {
+      ...(blockedTasks.length ? { blockedTasks } : {}),
       ...(branches.length ? { branches } : {}),
+      ...(recovered.length ? { recovered } : {}),
       releases: this.s.all<Release>(
         records +
           ' JOIN revisions v ON l.revision_id=v.id JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=? ORDER BY requested_at DESC',
@@ -53,7 +77,7 @@ export class Releases {
       ),
     }
   }
-  private accepted(w: string, id: string, write: boolean, fresh = false) {
+  private accepted(w: string, id: string, action: 'download' | 'publish' | 'recover', fresh = false) {
     const s = this.s
     const { taskId } = s.need<{ taskId: string }>(
       'SELECT v.task_id FROM revisions v JOIN tasks t ON t.id=v.task_id WHERE t.workspace_id=? AND v.id=?',
@@ -62,12 +86,20 @@ export class Releases {
     )
     const task = s.task(w, taskId)
     ensure(task.status === 'accepted' && task.currentRevisionId === id, '仅支持当前已验收的版本。')
+    if (action === 'publish' && fresh)
+      ensure(
+        !this.goalBlocks(w, taskId).length,
+        '请先确认关联研发目标完成。旧计划的候选须另建工单重新验收。',
+      )
     const rev = s.revision(task.id, id)
     const ref = checkpoint(s, id)
     ensure(ref && rev.sourceRunId, '没有可交付的检查点。')
     const job = s.job(w, rev.sourceRunId)
     ensure(job.rootId, '缺少版本所属项目。')
-    const root = this.offices.root(w, job.rootId, write)
+    const root =
+      action === 'recover'
+        ? this.offices.recoveryRoot(w, job.rootId)
+        : this.offices.root(w, job.rootId, action === 'publish')
     ensure(
       s.one('SELECT 1 FROM version_projects WHERE identity=? AND project=?', root.identity, ref.project),
       '项目身份不匹配。',
@@ -92,14 +124,14 @@ export class Releases {
     })
   }
   async download<T>(w: string, id: string, fn: (cwd: string) => Promise<T>) {
-    const { ref, rev } = this.accepted(w, id, false)
+    const { ref, rev } = this.accepted(w, id, 'download')
     return this.withTree(ref, rev.treeHash, fn)
   }
   async publish(w: string, body: ReleaseInput) {
     const s = this.s,
       id = body.revisionId
     const last = s.one<Release>('SELECT * FROM version_releases WHERE revision_id=?', id)
-    const { root, ref, rev, task } = this.accepted(w, id, true, !last)
+    const { root, ref, rev, task } = this.accepted(w, id, 'publish', !last)
     ensure(!root.sample, '演练项目不发布。')
     ensure(
       body.candidate === ref.commit &&
@@ -109,6 +141,7 @@ export class Releases {
     )
     if (last?.state === 'published') return { id: last.published! }
     const generation = requireRunning(s)
+    requireSettledWorkspace(s, root.id)
     ensure(!last, '已经发起过发布，请在版本中心核对结果。')
     return this.offices.withRoots(w, [root.id], async () => {
       await this.withTree(ref, rev.treeHash, async () => {})
@@ -118,7 +151,13 @@ export class Releases {
       )
       s.transaction(() => {
         requireRunning(s, generation)
-        const current = this.accepted(w, id, true, true)
+        requireSettledWorkspace(s, root.id)
+        // The run can already be terminal while the final unmount is in flight.
+        ensure(
+          !s.one("SELECT 1 FROM workspace_leases WHERE project=? AND state<>'closed'", ref.project),
+          '请等待项目工作区全部正常卸载，再确认发布。',
+        )
+        const current = this.accepted(w, id, 'publish', true)
         ensure(current.task.version === body.expectedVersion, '确认的版本已改变。')
         ensure(s.office(w).status === 'active', '请先恢复项目。')
         ensure(
@@ -140,6 +179,7 @@ export class Releases {
       })
       let acknowledged = false
       try {
+        requireRunning(s, generation)
         const published = await this.versions.publish(ref, rev.baseCommit)
         acknowledged = true
         ensure(published !== rev.baseCommit, '正式版本没有前进，请核对发布结果。')
@@ -185,19 +225,24 @@ export class Releases {
     })
   }
   private unresolved(w: string, id: string) {
-    const current = this.accepted(w, id, true)
+    // Only an existing, unresolved intent permits observing the internal
+    // main branch after revocation. Never reconnect or read the source path.
     const request = this.s.one<Release>(
-      `SELECT * FROM version_releases l WHERE revision_id=? AND state='unknown' AND published IS NULL
+      `SELECT l.* FROM version_releases l JOIN revisions v ON v.id=l.revision_id
+       JOIN tasks t ON t.id=v.task_id
+       WHERE t.workspace_id=? AND l.revision_id=? AND l.state='unknown' AND l.published IS NULL
        AND NOT EXISTS (SELECT 1 FROM release_decisions d WHERE d.revision_id=l.revision_id)`,
+      w,
       id,
     )
-    ensure(request && request.expected === current.rev.baseCommit, '没有待核对的发布。')
-    ensure(this.s.office(w).status === 'active' && !current.root.sample, '请先恢复项目。')
+    ensure(request, '没有待核对的发布。')
+    const current = this.accepted(w, id, 'recover')
+    ensure(!current.root.sample && request.expected === current.rev.baseCommit, '没有待核对的发布。')
     return { ...current, request }
   }
   async reconcile(w: string, id: string) {
     const { root, task, ref, rev } = this.unresolved(w, id)
-    return this.offices.withRoots(w, [root.id], async () => {
+    return this.offices.withRecovery(w, root.id, async () => {
       const head = await this.versions.head(ref.project)
       ensure(head !== rev.baseCommit, '正式版本没有前进，保留待核对状态。')
       await this.withTree(
@@ -235,7 +280,7 @@ export class Releases {
   }
   async previewDecision(w: string, id: string) {
     const { root } = this.unresolved(w, id)
-    return this.offices.withRoots(w, [root.id], () => this.observe(w, id))
+    return this.offices.withRecovery(w, root.id, () => this.observe(w, id))
   }
   async decide(w: string, input: DecisionInput) {
     const body = decideRelease.parse(input),
@@ -244,7 +289,7 @@ export class Releases {
     if (replay) return replay
     const id = body.revisionId
     const { root } = this.unresolved(w, id)
-    return this.offices.withRoots(w, [root.id], async () => {
+    return this.offices.withRecovery(w, root.id, async () => {
       const current = await this.observe(w, id)
       return this.s.command(w, name, body, () => {
         const { task, request, ref } = this.unresolved(w, id)

@@ -117,6 +117,22 @@ test(
     const draft = both.tasks.find((t) => t.id === failed.draftId)!
     assert.equal(draft.status, 'draft')
     const old = both.tasks.find((t) => t.id === a.taskId)!
+    // A Git patch cannot supply the LayerFS read checkpoint. Refuse before
+    // spending a provider call or falling back to reviewing the main tree.
+    c.app.offices.providers.push('codex')
+    const unsupported = await write(old.id, 'ask', {
+      commandId: id(),
+      expectedVersion: old.version,
+      employeeId: old.employeeId,
+      rootId: a.rootId,
+      profileVersion: 0,
+      kind: 'review',
+      confirmed: true,
+      content: '检查候选',
+    })
+    assert.equal(unsupported.status, 409)
+    assert.match(await unsupported.text(), /LayerFS/)
+    assert.equal((await c.snapshot(w)).runs.length, both.runs.length)
     const versions = [a, b].map((p) => {
       const item = both.tasks.find((t) => t.id === p.taskId)!
       return { id: p.taskId, revisionId: item.currentRevisionId, version: item.version }

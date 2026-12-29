@@ -2,7 +2,15 @@
 // listener addresses or executable paths can be supplied by a candidate.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, cpSync, appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  cpSync,
+  appendFileSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { digest } from './self-policy.mjs'
@@ -74,10 +82,14 @@ const wait = async (condition) => {
     await sleep(80)
   }
 }
-const doAction = async (action, sub) => {
-  if (lab.busy()) await wait(() => !lab.busy())
-  const { version, approval } = lab.inspect(action, sub?.release)
-  return lab.execute(action, { id: randomUUID(), version, approval, reason: '测试机合成数据演练' }, sub)
+const doAction = async (action, sub, controller = lab) => {
+  if (controller.busy()) await wait(() => !controller.busy())
+  const { version, approval } = controller.inspect(action, sub?.release)
+  return controller.execute(
+    action,
+    { id: randomUUID(), version, approval, reason: '测试机合成数据演练' },
+    sub,
+  )
 }
 const probe = async (name) => {
   const { origin, token } = lab.client()
@@ -118,7 +130,20 @@ try {
   appendFileSync(entry, "\nif(process.argv[2].endsWith('/live/data'))process.exit(2)\n")
   const rejected = join(base, 'rejected')
   const rejectedDigest = pack(oldBuild, rejected)
-  await doAction('stage', submission(rejected, rejectedDigest))
+  const refusal = submission(rejected, rejectedDigest)
+  // A failed first opening has no known identity to recover or overwrite.
+  const fresh = await supervisor()
+  try {
+    await doAction('stage', refusal, fresh)
+    await assert.rejects(doAction('activate', undefined, fresh))
+    assert.equal(fresh.summary().identity, null)
+    assert.match(fresh.summary().manualRecovery, /保留 live 现场/)
+    assert.throws(() => fresh.inspect('discard'), /新演练/)
+  } finally {
+    await fresh.close()
+  }
+  assert.ok(lstatSync(join(fresh.home, 'live/data')).isDirectory())
+  await doAction('stage', refusal)
   await doAction('activate')
   assert.equal(lab.summary().active, baseline)
   assert.ok(lab.history().some((e) => e.action === 'trial.failed'))

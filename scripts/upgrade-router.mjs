@@ -4,25 +4,32 @@ import { once } from 'node:events'
 import { createServer, request } from 'node:http'
 
 const path = '/api/workspaces'
+const pageURL = /^\/api\/workspaces\?offset=(0|[1-9]\d{0,14})$/
+const pageSize = 100
+export const legacyLobbyLimit = 4 * 1024 * 1024
 const deadline = 5_000
 const maxBody = 2048
 const jsonType = /^application\/json(?:;\s*charset=utf-8)?$/i
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 
-function destination({ origin, cookie, csrf }, self) {
-  const port = typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(origin)
+function upstreamSession({ cookie, csrf }) {
   if (
-    !port ||
-    +port[1] < 1024 ||
-    +port[1] > 65535 ||
-    origin === self ||
     typeof cookie !== 'string' ||
     !/^[\w-]{1,128}=[\w-]{1,256}$/.test(cookie) ||
     typeof csrf !== 'string' ||
     !/^[\w-]{1,256}$/.test(csrf)
   )
     throw new Error('无效的受管实例。')
-  return { origin, cookie, csrf }
+  return { cookie, csrf }
+}
+
+function destination(target, self) {
+  const { origin, withSession } = target
+  const port = typeof origin === 'string' && /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(origin)
+  if (!port || +port[1] < 1024 || +port[1] > 65535 || origin === self) throw new Error('无效的受管实例。')
+  if (typeof withSession === 'function') return { origin, withSession, paged: target.paged === true }
+  const fixed = upstreamSession(target)
+  return { origin, withSession: (send) => send(fixed) }
 }
 
 function authorized(req, expected) {
@@ -79,7 +86,7 @@ async function creation(req) {
   }
 }
 
-function publicResult(data, write, session) {
+function publicResult(data, write, session, offset) {
   let result
   if (write) {
     if (typeof data.id !== 'string' || !uuid.test(data.id)) throw new Error('创建回执无效。')
@@ -95,7 +102,20 @@ function publicResult(data, write, session) {
       !Array.isArray(data.workspaces)
     )
       throw new Error('受管实例状态异常。')
-    const workspaces = data.workspaces.map(({ id, name, status, version, createdAt, open, pending }) => {
+    const legacy = !('total' in data)
+    if (session.paged && legacy) throw new Error('受管分页回执缺失。')
+    const total = legacy ? data.workspaces.length : data.total
+    const rows = legacy ? data.workspaces.slice(offset, offset + pageSize) : data.workspaces
+    const next = offset + rows.length
+    const nextOffset = next < total ? next : null
+    if (
+      !Number.isSafeInteger(total) ||
+      total < 1 ||
+      rows.length !== Math.min(pageSize, Math.max(0, total - offset)) ||
+      (!legacy && data.nextOffset !== nextOffset)
+    )
+      throw new Error('实例分页异常。')
+    const workspaces = rows.map(({ id, name, status, version, createdAt, open, pending }) => {
       if (
         typeof id !== 'string' ||
         !uuid.test(id) ||
@@ -110,6 +130,7 @@ function publicResult(data, write, session) {
     result = {
       storage: data.storage,
       workspaces,
+      ...(legacy && !offset && !nextOffset ? {} : { total, nextOffset }),
       available: [],
       providers: [],
       picker: false,
@@ -127,7 +148,7 @@ function publicResult(data, write, session) {
   return body
 }
 
-async function upstream(target, body) {
+async function upstream(target, body, offset) {
   const headers = { origin: target.origin, cookie: target.cookie }
   if (body) {
     headers['content-type'] = 'application/json'
@@ -136,7 +157,7 @@ async function upstream(target, body) {
   }
   // A fresh direct socket per request. Never follow redirects, consult proxy
   // settings, retry a lost write or substitute the other instance on error.
-  const req = request(target.origin + path, {
+  const req = request(target.origin + path + (offset ? '?offset=' + offset : ''), {
     method: body ? 'POST' : 'GET',
     headers,
     agent: false,
@@ -158,7 +179,8 @@ async function upstream(target, body) {
     if (status >= 400 && status < 500) return { status }
     if (status !== 200 || !jsonType.test(res.headers['content-type'] ?? ''))
       throw new Error('上游响应异常。')
-    return { status, body: publicResult(await readJSON(res, 512 * 1024), !!body, target) }
+    const limit = body || target.paged ? 512 * 1024 : legacyLobbyLimit
+    return { status, body: publicResult(await readJSON(res, limit), !!body, target, offset) }
   } finally {
     res.destroy()
   }
@@ -175,7 +197,7 @@ function reply(res, status, body = '{}') {
   res.end(body)
 }
 
-export async function openRouter() {
+export async function openRouter(writes) {
   const token = randomBytes(32).toString('base64url')
   const auth = Buffer.from('Bearer ' + token)
   let active = 0,
@@ -188,7 +210,9 @@ export async function openRouter() {
   const accepted = new WeakMap()
   async function serve(req, res) {
     if (!authorized(req, auth)) return reply(res, 403)
-    if (req.url !== path || !['GET', 'POST'].includes(req.method)) return reply(res, 404)
+    const page = req.method === 'GET' && pageURL.exec(req.url)
+    if ((!page && req.url !== path) || !['GET', 'POST'].includes(req.method)) return reply(res, 404)
+    const offset = page ? Number(page[1]) : 0
     const target = current
     if (!target || accepted.get(req.socket) !== target) return reply(res, 503)
     if (active >= 16) return reply(res, 429)
@@ -204,16 +228,36 @@ export async function openRouter() {
       return reply(res, 415)
     if (write !== !!size) return reply(res, 400)
     active++
-    let sent = false
     try {
       const body = write ? await creation(req) : undefined
       if (write && !body) return reply(res, 400)
-      requests++
-      sent = write
-      const result = await upstream(target, body)
+      const result = await target.withSession(async (session) => {
+        // Admission can precede a slow request body or a shared IPC renewal.
+        // Check the generation again immediately before the durable intent.
+        if (current !== target) return { status: 503 }
+        const auth = upstreamSession(session)
+        const intent = write && writes?.beginWrite(JSON.parse(body), target.generation)
+        if (write && writes && !intent) return { status: 409 }
+        requests++
+        try {
+          const result = await upstream(
+            { origin: target.origin, paged: target.paged, ...auth },
+            body,
+            offset,
+          )
+          if (intent) writes.finishWrite(intent, result)
+          return result
+        } catch (error) {
+          if (write) {
+            // Close admission before releasing this promise to a waiting renewal.
+            uncertain++
+            current = undefined
+          }
+          throw error
+        }
+      })
       reply(res, result.status, result.body)
     } catch {
-      if (sent) uncertain++
       failed++
       reply(res, 502)
     } finally {
@@ -256,9 +300,10 @@ export async function openRouter() {
     origin,
     pause,
     close,
-    route(target) {
+    route(target, generation) {
       if (closing || current || active) throw new Error('入口已关闭或尚未排空。')
-      current = destination(target, origin)
+      current = { ...destination(target, origin), generation }
+      uncertain = 0
     },
     uncertainWrites: () => uncertain,
     metrics: () => ({ active, requests, failed }),

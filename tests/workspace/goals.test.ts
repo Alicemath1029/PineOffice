@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { existsSync, writeFileSync } from 'node:fs'
 import { setup } from './fixture.js'
 import { uid } from '../../apps/server/store/index.js'
@@ -89,6 +89,18 @@ function staticProject(f: World) {
     f.rootId,
     JSON.stringify({ ...defaultProject(), enabled: true }),
   )
+}
+async function checkPausedGoal({ app: { offices, queue }, w }: World) {
+  const deadline = Date.now() + 15000
+  while ((queue.s.office(w).status !== 'paused' || queue.inFlightCount) && Date.now() < deadline)
+    await sleep(15)
+  assert.equal(queue.s.office(w).status, 'paused')
+  assert.equal(queue.inFlightCount, 0)
+  queue.goals.orchestrator.tick()
+  return () => {
+    queue.s.transaction(() => offices.manage(w, queue.s.office(w).version, 'active'))
+    queue.kick()
+  }
 }
 test('目标 · 草稿无副作用、拒绝环/缺失依赖/跨办公室，授权防篡改且重试幂等', async (t) => {
   const f = await setup(t)
@@ -343,6 +355,79 @@ test('目标 · 多工单并行失败不释放下游，不用其他运行的成�
   assert.equal(g.usage.attempts, 2)
   assert.equal(f.app.queue.s.all('SELECT * FROM revisions').length, 0)
 })
+for (const problem of ['failed', 'unknown', 'scope'] as const) {
+  test('目标 · 暂停派单期间仍核对异常并中断同代并行工作 · ' + problem, async (t) => {
+    const f = await setup(t)
+    const { app, w, behavior } = f
+    const { offices, queue } = app
+    const { s } = queue
+    const { step, plan, start, until } = workflow(f)
+    const ready = latch(),
+      fail = latch(),
+      finish = latch()
+    const runs: string[] = []
+    behavior.barrier = async (cwd) => {
+      runs.push(basename(cwd))
+      if (runs.length === 1) {
+        await fail.promise
+        if (problem !== 'scope') throw new Error('并行读取失败')
+        return
+      }
+      ready.resolve()
+      await finish.promise
+    }
+    const id = await start(plan(step('a'), step('b', [], 1), step('join', ['a', 'b'], 2)))
+    try {
+      await ready.promise
+      s.transaction(() => offices.manage(w, s.office(w).version, 'paused'))
+      if (problem === 'scope') {
+        s.transaction(() => setBudget(s, w, { ...currentBudget(s, w), tokens: 100 }))
+        queue.goals.orchestrator.tick()
+      } else {
+        if (problem === 'unknown') queue.interrupt(w, runs[0], { commandId: uid() })
+        fail.resolve()
+      }
+      const blocked = await until(id, 'blocked')
+      assert.match(
+        blocked.reason,
+        problem === 'scope' ? /预算发生变化/ : problem === 'unknown' ? /未知/ : /并行读取失败/,
+      )
+      assert.equal(s.office(w).status, 'paused')
+      assert.equal(s.job(w, runs[0]).status, problem === 'scope' ? 'cancelling' : problem)
+      assert.equal(s.job(w, runs[1]).status, 'cancelling')
+      assert.equal(behavior.interrupts, problem === 'failed' ? 1 : 2)
+      assert.equal(blocked.nodes[2].taskId, null)
+      assert.equal(blocked.usage.attempts, 2)
+    } finally {
+      fail.resolve()
+      finish.resolve()
+    }
+  })
+}
+test('目标 · 暂停时保留正常答复，恢复后只交接一次', async (t) => {
+  const f = await setup(t)
+  const { app, w, behavior } = f
+  const { queue, offices } = app
+  const { s } = queue
+  const { step, plan, start, current, until } = workflow(f)
+  behavior.barrier = async () => {
+    if (behavior.launches === 1) s.transaction(() => offices.manage(w, s.office(w).version, 'paused'))
+  }
+  const id = await start(plan(step('a'), step('b', ['a'])))
+  const resume = await checkPausedGoal(f)
+  const paused = current(id)
+  assert.equal(s.job(w, paused.nodes[0].runId!).status, 'completed')
+  assert.deepEqual(
+    paused.nodes.map((n) => n.status),
+    ['running', 'waiting'],
+  )
+  assert.equal(paused.nodes[1].taskId, null)
+  assert.equal(behavior.launches, 1)
+  resume()
+  const result = await until(id, 'review')
+  assert.equal(result.usage.attempts, 2)
+  assert.equal(behavior.launches, 2)
+})
 for (const retries of [0, 1, 2]) {
   test('目标 · 明确页面失败按项目重试上限返工，保留每轮证据 · ' + retries, async (t) => {
     const f = await setup(t, false, undefined, true)
@@ -358,10 +443,22 @@ for (const retries of [0, 1, 2]) {
       pages: [{ selector: 'h1', route: '/', noOverflow: true, text: 'ready' }],
     }
     s.run('UPDATE project_config SET settings=?', JSON.stringify(cfg))
-    const { step, plan, start, until } = workflow(f)
+    const { step, plan, start, until, current } = workflow(f)
     const p = plan(step('broken', [], 0, 'write'), step('after', ['broken'], 1))
     if (retries !== 2) p.limits.dollars = 1
+    if (retries === 1)
+      s.listeners.add((event) => {
+        if (event.type === 'task.defect' && f.behavior.launches === 1)
+          s.transaction(() => f.app.offices.manage(f.w, s.office(f.w).version, 'paused'))
+      })
     const id = await start(p)
+    if (retries === 1) {
+      const resume = await checkPausedGoal(f)
+      assert.equal(current(id).status, 'running')
+      assert.equal(current(id).usage.attempts, 1)
+      assert.equal(s.all('SELECT 1 FROM quality_receipts').length, 1)
+      resume()
+    }
     const g = await until(id, 'blocked', 30000)
     assert.match(g.reason, retries === 2 ? /费用上限/ : /返工上限/)
     const reworks = retries === 2 ? 0 : retries
@@ -504,4 +601,138 @@ test('目标 · 两份冲突修订不能自动选边或借返工重放集成', a
   assert.equal(g.nodes[2].status, 'blocked')
   assert.equal(s.all('SELECT 1 FROM integration_versions').length, 0)
   assert.equal(f.behavior.publications, 0)
+})
+
+test('目标 · 待复核只读工单允许调整优先级，拒绝改题、换人和旧库中不对应的答复', async (t) => {
+  const f = await setup(t)
+  const { step, plan, start, until } = workflow(f)
+  const id = await start(plan(step('a')))
+  const g = await until(id, 'review')
+  const { w, app } = f
+  const s = app.queue.s
+  const task = s.task(w, g.nodes[0].taskId!)
+  const c = await Client.connect(app)
+  await c.login()
+  const edit = (change: object) =>
+    c.write(scope(w) + '/board/' + task.id + '/edit', {
+      commandId: uid(),
+      expectedVersion: task.version,
+      employeeId: task.employeeId,
+      title: task.title,
+      details: task.details,
+      priority: 3,
+      parent: null,
+      ...change,
+    })
+  for (const change of [
+    { title: '新问题' },
+    { details: '新说明' },
+    { employeeId: step('b', [], 1).employeeId },
+  ])
+    await denied(edit(change), 409)
+  await c.json(edit({}))
+  assert.equal(s.task(w, task.id).status, 'answered')
+  const finish = { commandId: uid(), expectedVersion: g.version, confirmed: true as const }
+  // An old studio may already have edited one of the fields before upgrade.
+  s.run("UPDATE tasks SET details='旧版改题' WHERE id=?", task.id)
+  await assert.rejects(app.queue.goals.complete(w, id, finish), /输入不一致/)
+  s.run('UPDATE tasks SET details=? WHERE id=?', task.details, task.id)
+  await app.queue.goals.complete(w, id, finish)
+  assert.equal(f.behavior.launches, 1)
+})
+
+test('目标 · 关联交付先完成目标再允许发布，旧版未决意图仍能核对', async (t) => {
+  const f = await setup(t, false, undefined, true)
+  staticProject(f)
+  const { step, plan, start, until } = workflow(f)
+  const id = await start(plan(step('a', [], 0, 'write')))
+  const g = await until(id, 'review', 30000)
+  const { w, app, releases } = f
+  const s = app.queue.s
+  const { taskId, revisionId } = g.nodes[0]
+  const task = s.task(w, taskId!)
+  s.transaction(() =>
+    app.queue.vault.decision(w, task.id, {
+      commandId: uid(),
+      expectedVersion: task.version,
+      revisionId: revisionId!,
+      decision: 'accept',
+    }),
+  )
+  const candidate = app.offices.snapshot(w).revisions.find((r) => r.id === revisionId)!.checkpointId!
+  const publish = {
+    commandId: uid(),
+    confirmed: true as const,
+    revisionId: revisionId!,
+    candidate,
+    expectedMain: g.base,
+    expectedVersion: s.task(w, task.id).version,
+  }
+  const c = await Client.connect(app)
+  await c.login()
+  assert.deepEqual(releases.list(w).blockedTasks, [task.id])
+  await denied(c.write(scope(w) + '/versions/publish', publish), 409)
+  assert.equal(releases.list(w).releases.length, 0)
+  assert.equal(f.behavior.publications, 0)
+  await releases.download(w, revisionId!, async (cwd) => assert.ok(existsSync(join(cwd, 'hello.txt'))))
+  await app.queue.goals.complete(w, id, { commandId: uid(), expectedVersion: g.version, confirmed: true })
+  assert.equal(releases.list(w).blockedTasks, undefined)
+  f.behavior.dropReply = true
+  await assert.rejects(releases.publish(w, publish), /lost reply/)
+  // Simulate a pre-upgrade publication whose response was lost before completion.
+  s.run("UPDATE goals SET status='review' WHERE id=?", id)
+  await releases.reconcile(w, revisionId!)
+  assert.equal(releases.list(w).releases[0].state, 'published')
+  assert.equal(f.behavior.publications, 1)
+})
+
+test('目标 · 账单补齐未回报用量只影响累计，不重放已阻断的计划', async (t) => {
+  const f = await setup(t)
+  f.behavior.reportUsage = false
+  const { step, plan, start, until, current } = workflow(f)
+  const id = await start(plan(step('a'), step('b', ['a'])))
+  const g = await until(id, 'blocked')
+  assert.equal(g.usage.unknown, 1)
+  const c = await Client.connect(f.app)
+  await c.login()
+  const path = scope(f.w) + '/usage/reconcile'
+  const body = {
+    commandId: uid(),
+    confirmed: true,
+    runId: g.nodes[0].runId,
+    input: 43,
+    cached: 4,
+    output: 12,
+    costUsd: 0.15,
+    reason: '已按账单核对',
+  }
+  await c.json(c.write(path, body))
+  await f.restart()
+  f.app.queue.goals.orchestrator.tick()
+  assert.deepEqual(current(id).usage, { attempts: 1, calls: 1, tokens: 55, dollars: 0.15, unknown: 0 })
+  assert.equal(current(id).status, 'blocked')
+  assert.equal(f.behavior.launches, 1)
+  const origin = 'https://pine.invalid'
+  await f.restart(undefined, origin)
+  const headers = { origin, host: new URL(origin).host }
+  const login = await f.app.api.inject({
+    method: 'POST',
+    url: '/api/session',
+    headers,
+    payload: { ticket: f.app.ticket },
+  })
+  const remoteHeaders = {
+    ...headers,
+    cookie: login.headers['set-cookie']!.toString().split(';')[0],
+    'x-pine-csrf': login.json().csrf,
+  }
+  const post = await f.app.api.inject({ method: 'POST', url: path, headers: remoteHeaders, payload: body })
+  assert.equal(post.statusCode, 403)
+  const report = await f.app.api.inject({
+    method: 'GET',
+    url: scope(f.w) + '/usage',
+    headers: remoteHeaders,
+  })
+  assert.equal(report.statusCode, 200)
+  assert.doesNotMatch(report.body, /已按账单核对/)
 })

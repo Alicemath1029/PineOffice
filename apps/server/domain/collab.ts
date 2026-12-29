@@ -88,13 +88,45 @@ export class CollaborationService {
     return {
       plans: s.all(plans + ' ORDER BY rowid DESC', w),
       parts: s.all(parts + ' ORDER BY rowid', w),
-      messages: s.all(comments + ' ORDER BY rowid', w),
+      messages: this.messages(w),
       reviews: s
         .all<ReviewRow>(reviews + ' ORDER BY rowid DESC', w)
         .map(({ notesJson, ...row }) => ({ ...row, notes: JSON.parse(notesJson) as string[] })),
       retries: currentBudget(s, w).retries,
       models: !!this.reason && this.offices.providers.length > 0,
     }
+  }
+  private messages(w: string) {
+    // A model review uses its read run ID as message ID. The immutable
+    // run input supplies the binding even if rework finished meanwhile.
+    const rows = this.s.all<Discussion>(comments + ' ORDER BY rowid', w)
+    const links =
+      this.s.version < 11
+        ? []
+        : this.s.all<{
+            runId: string
+            revisionId: string
+            currentRevisionId: string | null
+          }>(
+            `SELECT r.id run_id,i.revision_id,t.current_revision_id FROM collab_messages m
+       JOIN runs r ON r.id=m.id AND r.workspace_id=m.workspace_id AND r.employee_id=m.employee_id
+       JOIN run_inputs i ON i.run_id=r.id AND i.purpose='source'
+       JOIN revisions v ON v.id=i.revision_id AND v.task_id=m.task_id
+       JOIN tasks t ON t.id=m.task_id
+       WHERE m.workspace_id=? AND m.kind='review' AND r.mode='read' AND r.status='completed'`,
+            w,
+          )
+    const byRun = new Map(links.map((link) => [link.runId, link]))
+    for (const row of rows) {
+      if (row.kind !== 'review') continue
+      const link = byRun.get(row.id)
+      row.stale = !link || link.currentRevisionId !== link.revisionId
+      if (link) {
+        row.runId = link.runId
+        row.revisionId = link.revisionId
+      }
+    }
+    return rows
   }
   private task(w: string, id: string, version?: number) {
     ensure(this.s.office(w).status !== 'archived', '办公室已归档。')
@@ -108,8 +140,8 @@ export class CollaborationService {
     kind: Discussion['kind'],
     content: string,
     employeeId?: string,
+    id: string = uid(),
   ) {
-    const id = uid()
     this.s.run(
       'INSERT INTO collab_messages(id,workspace_id,task_id,employee_id,kind,content,created_at) VALUES(?,?,?,?,?,?,?)',
       id,
@@ -227,21 +259,22 @@ export class CollaborationService {
       const root = this.offices.root(w, body.rootId, false)
       if (body.kind === 'review') {
         ensure(t.currentRevisionId, '工单还没有可审查的补丁。')
-        const v = s.revision(id, t.currentRevisionId)
         ensure(
-          v.sourceRunId && v.patchRef && s.job(w, v.sourceRunId).rootId === root.id,
-          '请使用产生交付物的原仓库。',
+          this.offices.backend.versions && !root.sample,
+          '模型审查需要可只读导出的 LayerFS 项目检查点。',
         )
+        this.queue.integration.resolve(w, root.id, [t.currentRevisionId])
       } else ensure(root.isPrimary, '请确认当前主仓库。')
       this.message(w, id, 'question', '向 ' + person.name + ' 提问 · ' + body.content)
-      return { id: uid() }
+      return { id: uid(), ...(body.kind === 'review' ? { reviewRevisionId: t.currentRevisionId! } : {}) }
     })
     // A timeout or reconnect cannot allocate another model run for the same command.
     if (reserved.replay) return reserved.data
     try {
-      const t = s.task(w, id)
+      const t = this.task(w, id, body.expectedVersion)
+      const { reviewRevisionId } = reserved.data
       const history = s
-        .all<Discussion>(comments + ' AND task_id=? ORDER BY rowid DESC LIMIT 6', w, id)
+        .all<Discussion>(comments + " AND task_id=? AND kind<>'review' ORDER BY rowid DESC LIMIT 6", w, id)
         .reverse()
         .map((m) => m.content.slice(0, 320))
         .join('\n')
@@ -249,11 +282,13 @@ export class CollaborationService {
         body.kind === 'plan'
           ? '将负责人目标分成 2 至 6 项可独立验证的工作，只返回 JSON 数组，每项只有 title 和 details。每个标题最多 100 个字符。'
           : body.kind === 'review'
-            ? '请做独立代码审查。按严重性说明补丁中可验证的问题、文件位置和测试建议。'
+            ? '只读副本是完整候选修订 ' +
+              reviewRevisionId +
+              '。变更节选可能不完整，请检查副本中的实际文件，按严重性说明问题、文件位置和测试建议。'
             : '结合上下文给出具体建议，说明依据和不确定之处。'
       let patch = ''
-      if (body.kind === 'review') {
-        const revision = s.revision(id, t.currentRevisionId!)
+      if (reviewRevisionId) {
+        const revision = s.revision(id, reviewRevisionId)
         patch = redact(
           this.queue.vault.get(w, revision.patchRef!).bytes.subarray(0, 9000).toString('utf8'),
         ).slice(0, 9000)
@@ -269,15 +304,40 @@ export class CollaborationService {
       ]
         .filter(Boolean)
         .join('\n')
-      const reply = await this.reason(w, {
-        employeeId: body.employeeId,
-        taskId: id,
-        commandId: reserved.data.id,
-        rootId: body.rootId,
-        profileVersion: body.profileVersion,
-        prompt,
+      let runId: string | undefined
+      const reply = await this.reason(
+        w,
+        {
+          employeeId: body.employeeId,
+          taskId: id,
+          commandId: reserved.data.id,
+          rootId: body.rootId,
+          profileVersion: body.profileVersion,
+          reviewRevisionId,
+          prompt,
+        },
+        (run) => {
+          runId = run
+        },
+      )
+      s.transaction(() => {
+        if (reviewRevisionId) {
+          ensure(
+            runId &&
+              s.one(
+                `SELECT 1 FROM runs r JOIN run_inputs i ON i.run_id=r.id
+               WHERE r.workspace_id=? AND r.id=? AND r.employee_id=? AND r.mode='read'
+               AND r.status='completed' AND i.purpose='source' AND i.revision_id=?`,
+                w,
+                runId,
+                body.employeeId,
+                reviewRevisionId,
+              ),
+            '审查运行与候选修订不符。',
+          )
+        }
+        this.message(w, id, body.kind, reply, body.employeeId, reviewRevisionId ? runId : undefined)
       })
-      s.transaction(() => this.message(w, id, body.kind, reply, body.employeeId))
     } catch (e) {
       s.transaction(() => this.message(w, id, 'error', '模型分析未完成，请检查运行记录后再决定是否重试。'))
       throw e

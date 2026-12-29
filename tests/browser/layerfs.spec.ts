@@ -148,3 +148,51 @@ test('LayerFS · 冲突预览与人工选择，验收并核对集成记录', asy
     await cleanup()
   }
 })
+
+test('LayerFS · 版本中心核对丢失卸载回执的工作区', async ({ page }) => {
+  test.skip(process.env.PINE_LAYERFS_LIVE !== '1', '需要真实 LayerFS 宿主挂载')
+  let cleanup: () => Promise<void> = async () => {}
+  const f = await setup(
+    {
+      after(fn) {
+        cleanup = async () => {
+          await (fn as () => Promise<void>)()
+        }
+      },
+      diagnostic(message) {
+        console.log(message)
+      },
+    },
+    true,
+    resolve(process.env.PINE_LAYERFS_TEST_WEB || 'dist/web'),
+  )
+  try {
+    f.behavior.dropUnmount = true
+    const { body } = await f.run()
+    const [retained] = f.releases.list(f.w).retained
+    const origin = await f.app.api.listen({ host: '127.0.0.1', port: 0 })
+    await page.addInitScript((id) => sessionStorage.setItem('pine.office', id), f.w)
+    await page.goto(origin + '/#entry=' + f.app.ticket)
+    await expect(page.locator('header')).toContainText('本地已连接')
+    const dialog = page.getByRole('dialog')
+    const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+    await page.getByRole('button', { name: '项目中心', exact: true }).click()
+    await button('版本中心').click()
+    await expect(dialog).toContainText(retained.branch)
+    await button('核对保留工作区').click()
+    await expect(dialog).toContainText(body.candidate)
+    await expect(button('确认关闭租约')).toBeDisabled()
+    await dialog.getByLabel('工作区核对依据').fill('已确认执行结束、挂载清空与文件一致')
+    await expect(button('确认关闭租约')).toBeDisabled()
+    await dialog.getByRole('checkbox', { name: /我已确认执行器和写入进程/ }).check()
+    await button('确认关闭租约').click()
+    await expect(dialog).toContainText('工作区核对记录 · 1')
+    await expect(button('核对保留工作区')).toHaveCount(0)
+    await dialog.getByText('工作区核对记录 · 1').click()
+    await expect(dialog).toContainText('已确认执行结束、挂载清空与文件一致')
+    expect(f.behavior.publications).toBe(0)
+    expect(f.behavior.saves).toBe(1)
+  } finally {
+    await cleanup()
+  }
+})

@@ -1,3 +1,4 @@
+import { statePage } from '../domain/state.js'
 import { ManagedControl } from './managed.js'
 import { registerLearning } from './learning.js'
 import { registerGoals } from './goals.js'
@@ -5,9 +6,9 @@ import { registerEmergency } from './emergency.js'
 import { registerIntegrations } from './integrations.js'
 import fastify, { type FastifyRequest, type FastifyReply } from 'fastify'
 import { preflight } from '../store-path.js'
-import { usageReport, setBudget } from '../domain/meter.js'
+import { usageReport, setBudget, reconcileCall } from '../domain/meter.js'
 import { experiences } from '../domain/context.js'
-import { budgetChange, forget } from '../../../packages/shared/execution.js'
+import { budgetChange, forget, reconcileUsage } from '../../../packages/shared/execution.js'
 import { registerAccess, authorize, issueLink } from './access.js'
 import type { Access } from '../../../packages/shared/access.js'
 import { registerMaintenance } from './maintenance.js'
@@ -116,6 +117,22 @@ export async function createApp(config: Config) {
   const actions = new WeakMap<FastifyRequest, Access>()
   const streams = new Map<() => void, string | undefined>()
   const cookieName = 'pine_' + secret().slice(0, 12)
+  const issueSession = (account?: Access) => {
+    const key = secret(),
+      csrf = secret()
+    const expiresAt = Math.min(account?.expiresAt ?? Infinity, Date.now() + sessionAge)
+    sessions.set(key, { key, csrf, account, expires: expiresAt })
+    return { cookie: cookieName + '=' + key, csrf, expiresAt }
+  }
+  // Only the private parent channel can replace the managed login. There is
+  // no reusable HTTP ticket, account selection or change to write admission.
+  const renewManagedSession = managed
+    ? () => {
+        ensure(!ticket && sessions.size === 1, '受管实例尚未完成登录。')
+        sessions.clear()
+        return issueSession()
+      }
+    : undefined
   const currentSession = (q: FastifyRequest) => {
     const raw = q.headers.cookie
       ?.split(/;\s*/)
@@ -159,7 +176,8 @@ export async function createApp(config: Config) {
     const auth = session(q)
     if (remote)
       ensure(
-        !/\/(maintenance|goals|emergency|learning)(?:\/|$)/.test(path),
+        !/\/(maintenance|goals|emergency|learning|versions\/workspaces)(?:\/|$)/.test(path) &&
+          !/\/versions\/(?:decide|:id\/decision-preview|(?:branches\/)?:id\/reconcile)$/.test(path),
         '该操作仅支持本机所有者。',
         403,
       )
@@ -246,24 +264,15 @@ export async function createApp(config: Config) {
       const logins = [...sessions.values()].filter((a) => a.account?.id === account.id)
       ensure(logins.length < 8 && sessions.size < 240, '此账号已经登录多个窗口，请先退出不用的会话。', 429)
     } else ticket = ''
-    const key = secret(),
-      csrf = secret()
-    sessions.set(key, {
-      key,
-      csrf,
-      account,
-      expires: Math.min(account?.expiresAt ?? Infinity, Date.now() + sessionAge),
-    })
+    const { cookie, csrf, expiresAt } = issueSession(account)
     res.header(
       'Set-Cookie',
-      cookieName +
-        '=' +
-        key +
+      cookie +
         '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' +
         sessionAge / 1000 +
         (remote ? '; Secure' : ''),
     )
-    return { csrf }
+    return managed ? { csrf, expiresAt } : { csrf }
   })
   const lifetime = new AbortController()
   const reason = analyst(offices, queue, lifetime.signal)
@@ -275,7 +284,7 @@ export async function createApp(config: Config) {
   registerBoard(api, offices)
   registerStaff(api, offices)
   if (!managed) registerProject(api, offices)
-  registerVersions(api, offices, queue.vault)
+  registerVersions(api, offices, queue, !!remote)
   registerEmergency(api, queue, () => queue.goals.suspend())
   const learningEnabled = !!offices.backend.versions && db.version >= 14 && !db.readOnly && !managed
   if (learningEnabled) registerLearning(api, queue.learning)
@@ -304,6 +313,7 @@ export async function createApp(config: Config) {
   })
   api.get('/api/session', async (q) => ({ csrf: session(q).csrf }))
   api.get('/api/workspaces', async (q) => {
+    if (managed) return managed.lobby(q.query)
     const { account } = session(q),
       lobby = offices.lobby()
     if (!account)
@@ -324,7 +334,10 @@ export async function createApp(config: Config) {
       readOnly: lobby.readOnly || account.role === 'viewer',
     }
   })
-  api.get(space + '/state', async (q) => offices.snapshot(params(q).workspaceId))
+  api.get(space + '/state', async (q) => {
+    const w = params(q).workspaceId
+    return Object.keys(q.query as object).length ? statePage(offices, w, q.query) : offices.snapshot(w)
+  })
   api.get(space + '/roots/:id', async (q) => {
     const { workspaceId: w, id } = params(q)
     const { info } = await offices.inspect(w, id!, false)
@@ -357,7 +370,11 @@ export async function createApp(config: Config) {
       },
     })
   }
-  api.get(space + '/usage', async (q) => usageReport(db, params(q).workspaceId))
+  api.get(space + '/usage', async (q) => usageReport(db, params(q).workspaceId, !!remote))
+  api.post(space + '/usage/reconcile', async (q) => {
+    ensure(!remote && !managed && !session(q).account, '该操作仅支持本机所有者。', 403)
+    return reconcileCall(db, params(q).workspaceId, reconcileUsage.parse(q.body))
+  })
   api.get(space + '/experience/:id', async (q) => {
     const { workspaceId: w, id } = params(q)
     const { text } = z.object({ text: z.string().max(200).default('') }).parse(q.query)
@@ -511,7 +528,7 @@ export async function createApp(config: Config) {
       if (!db.readOnly) queue.recover(!remote)
       timers.start()
     }
-    return { api, ticket, offices, queue, timers, managed }
+    return { api, ticket, offices, queue, timers, managed, renewManagedSession }
   } catch (err) {
     await api.close()
     throw err

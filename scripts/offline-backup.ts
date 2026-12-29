@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { freshFile, inside } from '../apps/server/checkout/io.js'
 import { lockInstance } from '../apps/server/store/database.js'
 import { ensure } from '../apps/server/store/index.js'
-import { inspect, secureRestore } from './offline-check.js'
+import { inspect, secureRestore, reviewArchivedExports } from './offline-check.js'
 import { folder, guard, privateFile, reserve, syncFolder, tree, vacant } from './offline-files.js'
 
 const usage = `node --import tsx scripts/offline-backup.ts
@@ -51,15 +51,16 @@ async function create(data: string, archive: string, key: Buffer) {
   const lock = lockInstance(data)
   try {
     tree(data, data, 'preflight')
-    const { evidence, ...info } = await inspect(data)
+    const { evidence, reviewed, ...info } = await inspect(data)
     mkdirSync(archive, { mode: 0o700 })
     const payload = join(archive, 'payload')
     reserve(payload)
-    const { hashes, ...record } = tree(data, data, 'studio', payload)
+    const { hashes, ...record } = tree(data, data, 'studio', payload, reviewed)
+    await reviewArchivedExports(data, payload)
     for (const item of evidence)
       ensure(hashes.get(item.path) === item.digest, '交付证据或预览截图缺失或已改变。')
     ensure(
-      tree(data, data, 'studio').digest === record.digest &&
+      tree(data, data, 'studio', undefined, reviewed).digest === record.digest &&
         tree(payload, data, 'archive').digest === record.digest,
       invalid,
     )

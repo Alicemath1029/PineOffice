@@ -1,4 +1,4 @@
-import { checkGoalCall, goalUsageExceeded } from './goal-budget.js'
+import { checkGoalCall, goalUsageExceeded, managed, usageReceipts } from './goal-budget.js'
 import { requireRunning } from './emergency.js'
 import {
   budgetSchema,
@@ -6,11 +6,13 @@ import {
   type Usage,
   type Meter,
   type UsageReport,
+  type UsageDecision,
+  type UsageReceipt,
   type Budget,
 } from '../../../packages/shared/execution.js'
 import type { StaffProfile } from '../../../packages/shared/staff.js'
 import type { Store, DbRun } from '../store/index.js'
-import { ensure } from '../store/index.js'
+import { ensure, redact } from '../store/index.js'
 
 export function currentBudget(s: Store, w: string) {
   s.office(w)
@@ -35,26 +37,71 @@ export function setBudget(s: Store, w: string, value: Budget) {
   s.event(w, 'budget.updated', '已更新用量预算与估算单价。')
   return { id: w }
 }
-export function usageReport(s: Store, w: string): UsageReport {
+export function reconcileCall(s: Store, w: string, body: UsageDecision) {
+  return s.command<UsageReceipt>(w, 'usage.reconcile', body, () => {
+    const { runId, input, output, cached, costUsd, reason } = body
+    const run = s.job(w, runId)
+    ensure(['completed', 'failed', 'interrupted'].includes(run.status), '请先结束运行或核对未知运行。')
+    ensure(!managed(s, run.taskId), '请等待关联目标停止执行后再核对。')
+    const row = s.need<
+      Pick<Meter, 'input' | 'output' | 'cached' | 'reported'> & { costUsd: number | null }
+    >(
+      'SELECT reported,input,output,cached,cost_usd FROM model_runs WHERE workspace_id=? AND run_id=? AND began_at IS NOT NULL',
+      w,
+      runId,
+    )
+    ensure(!row.reported || row.costUsd == null, '该运行的用量和费用均已知。')
+    ensure(
+      (!row.reported || (row.input === input && row.output === output && row.cached === cached)) &&
+        (row.costUsd == null || row.costUsd === costUsd),
+      '不能改写已知的用量或费用。',
+    )
+    ensure(
+      !s.one(`${usageReceipts} SELECT 1 FROM receipts WHERE workspace_id=? AND run_id=?`, w, runId),
+      '本次调用已经核对。',
+    )
+    s.event(w, 'usage.reconciled', '所有者已按账单核对本次模型调用。', run.taskId, run.id)
+    return {
+      runId,
+      input,
+      output,
+      cached,
+      costUsd,
+      reason: redact(reason).slice(0, 500),
+      actor: 'local-owner',
+      decidedAt: Date.now(),
+    }
+  }).data
+}
+export function usageReport(s: Store, w: string, remote = false): UsageReport {
   const budget = currentBudget(s, w)
   const rows =
     s.version < 5
       ? []
       : s
-          .all<Meter & { costUsd: number | null }>(
-            `SELECT m.run_id,r.task_id,r.employee_id,m.provider,m.model,m.began_at,m.input,m.output,m.cached,m.cost_usd,m.estimate,m.reported,r.status
- FROM model_runs m JOIN runs r ON r.id=m.run_id WHERE m.workspace_id=? AND m.began_at IS NOT NULL ORDER BY m.rowid DESC`,
+          .all<Meter & { receipt: string | null }>(
+            `${usageReceipts}
+             SELECT m.run_id,r.task_id,r.employee_id,m.provider,m.model,m.began_at,m.input,m.output,m.cached,
+                    m.cost_usd,m.estimate,m.reported,r.status,c.receipt
+             FROM model_runs m JOIN runs r ON r.id=m.run_id
+             LEFT JOIN receipts c ON c.run_id=m.run_id AND c.workspace_id=m.workspace_id
+             WHERE m.workspace_id=? AND m.began_at IS NOT NULL ORDER BY m.rowid DESC`,
             w,
           )
-          .map((row) => ({ ...row, costUsd: row.costUsd ?? undefined }))
+          .map(({ receipt, ...row }) => {
+            const reconciliation: UsageReceipt | undefined = receipt ? JSON.parse(receipt) : undefined
+            if (remote && reconciliation) reconciliation.reason = ''
+            return { ...row, costUsd: row.costUsd ?? undefined, reconciliation }
+          })
   const totals = { calls: rows.length, tokens: 0, dollars: 0, unknownUsage: 0, unknownCosts: 0, pending: 0 }
   for (const row of rows) {
-    totals.tokens += row.input + row.output
-    totals.dollars += row.costUsd ?? 0
+    const charged = row.reconciliation ?? row
+    totals.tokens += charged.input + charged.output
+    totals.dollars += charged.costUsd ?? 0
     const pending = !['failed', 'completed', 'interrupted', 'unknown'].includes(row.status)
     if (pending) totals.pending++
-    if (!row.reported && !pending) totals.unknownUsage++
-    if (row.costUsd == null && !pending) totals.unknownCosts++
+    if (!row.reported && !row.reconciliation && !pending) totals.unknownUsage++
+    if (charged.costUsd == null && !pending) totals.unknownCosts++
   }
   return { budget, rows, totals }
 }

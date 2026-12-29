@@ -27,7 +27,12 @@ export interface WorkspaceBackend {
   readonly pathIdentity: boolean
   assertOwned?(cwd: string): Promise<void>
   init(sample: string): Promise<void>
-  identify(root: string, source?: ImportSource): Promise<string>
+  identify(
+    root: string,
+    source?: ImportSource,
+    guard?: () => void,
+    beforeImport?: (project: string, digest: string) => void,
+  ): Promise<string>
   inspect(root: string): Promise<Source>
   open(
     root: string,
@@ -42,6 +47,7 @@ export interface WorkspaceBackend {
   digest(cwd: string, base: string): Promise<string>
   saveIntegration?(cwd: string, digest: string, guard?: () => void): Promise<Checkpoint>
   seal(cwd: string, base: string, artifacts: string, guard?: () => void): Promise<Candidate>
+  forget?(cwd: string): void
   release(cwd: string, verifiedDir?: string): Promise<void>
   lock(root: string, base: string): Promise<{ digest: string; count: number }>
   versions?: VersionStore
@@ -50,6 +56,9 @@ export interface VersionStore {
   publish(ref: Checkpoint, base: string): Promise<string>
   export(ref: Checkpoint, destination: string): Promise<void>
   head(project: string): Promise<string>
+  hasProject?(project: string): Promise<boolean>
+  // A read-only observation, independent of permission to delete the branch.
+  detachedBranch?(ref: Checkpoint): Promise<{ id: string; commit: string } | null>
   // Only an unchanged, unmounted run branch may be retired. null means absent.
   unusedBranch?(ref: Checkpoint): Promise<string | null>
   removeBranch?(ref: Checkpoint, branchId: string, guard?: () => void): Promise<void>

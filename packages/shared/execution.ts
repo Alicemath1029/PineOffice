@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { command, identifier } from './index.js'
 import type { StaffSettings } from './staff.js'
 const limit = z.int().nonnegative().max(1_000_000_000)
 const rate = z.number().nonnegative().max(1_000_000)
@@ -27,6 +28,28 @@ export const defaultBudget = (): Budget => ({
   cachedRate: 0,
 })
 export type Usage = { input: number; output: number; cached: number; costUsd?: number }
+export const reconcileUsage = z
+  .strictObject({
+    ...command,
+    runId: identifier,
+    confirmed: z.literal(true),
+    input: z.int().nonnegative(),
+    output: z.int().nonnegative(),
+    cached: z.int().nonnegative(),
+    costUsd: z.number().nonnegative(),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\x00-\x1f\x7f]+$/),
+  })
+  .refine(({ input, output, cached }) => cached <= input && Number.isSafeInteger(input + output))
+export type UsageDecision = z.infer<typeof reconcileUsage>
+export type UsageReceipt = Omit<UsageDecision, 'confirmed' | 'commandId'> & {
+  actor: 'local-owner'
+  decidedAt: number
+}
 export type Meter = Usage & {
   runId: string
   taskId: string
@@ -38,6 +61,7 @@ export type Meter = Usage & {
   costUsd?: number
   estimate: number
   status: string
+  reconciliation?: UsageReceipt
 }
 export type UsageReport = {
   budget: Budget

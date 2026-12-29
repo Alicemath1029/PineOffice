@@ -26,6 +26,7 @@ import { Releases } from '../../apps/server/domain/releases.js'
 // Only the external model and the LayerFS process are replaced.
 export function fixture(dir: string) {
   const refs = new Map<string, string>(),
+    starts = new Map<string, string>(),
     mounts = new Map<string, { ref: string; cwd: string }>()
   const save = (ref: string, cwd: string) => {
     const commit = '32' + sha(uid())
@@ -56,16 +57,42 @@ export function fixture(dir: string) {
       case 'store create':
         state.store = true
         return {}
+      case 'project list':
+        return {
+          items: [...refs.keys()]
+            .filter((key) => key.endsWith('/main'))
+            .map((key) => ({ store: 'pine', project: key.slice(0, -5), state: 'ready', op: null })),
+          next_cursor: null,
+        }
       case 'project init':
         assert.ok(!existsSync(join(b, '.env')))
         return save(p + '/main', b)
       case 'branch get':
         return { commit: refs.get(ref) }
+      case 'branch list': {
+        const branch = option('--prefix')
+        const key = p + '/' + branch
+        return {
+          items: refs.has(key)
+            ? [{ branch, id: sha(key).slice(0, 34), commit: refs.get(key), forked_from: starts.get(key) }]
+            : [],
+          next_cursor: null,
+        }
+      }
+      case 'workspace list': {
+        const project = option('--project')
+        return {
+          items: [...mounts.values()].filter((m) => m.ref.startsWith(project + '/')),
+          not_listed: [],
+          next_cursor: null,
+        }
+      }
       case 'branch fork': {
         const commit = option('--at')
         assert.equal(commit, refs.get(p + '/' + from))
         assert.ok(!refs.has(ref))
         refs.set(ref, commit)
+        starts.set(ref, commit)
         return { commit }
       }
       case 'workspace mount': {
@@ -140,6 +167,7 @@ export async function setup(
     launches: 0,
     dropReply: false,
     dropCommit: false,
+    dropUnmount: false,
     saves: 0,
     publications: 0,
     barrier: undefined as undefined | ((cwd: string) => Promise<void>),
@@ -151,6 +179,8 @@ export async function setup(
     const save = args[0] === 'workspace' && args[1] === 'commit'
     if (save) behavior.saves++
     const result = await call(...args)
+    if (args[0] === 'workspace' && args[1] === 'unmount' && behavior.dropUnmount)
+      throw new Error('lost unmount response')
     if (save && behavior.dropCommit) throw new Error('lost commit response')
     if (publish && behavior.dropReply) {
       behavior.dropReply = false
@@ -211,7 +241,9 @@ export async function setup(
   const rootId = o.snapshot(w).roots[0].id
   const base = (await o.inspect(w, rootId, true)).info.base
   const releases = new Releases(o, queue.vault, o.backend.versions!)
-  async function run(
+  async function runAt(
+    rootId: string,
+    base: string,
     taskId?: string,
     decision: 'accept' | 'return' = 'accept',
     seat = 0,
@@ -283,7 +315,8 @@ export async function setup(
     return app.offices
   }
   return {
-    run,
+    run: runAt.bind(undefined, rootId, base),
+    runAt,
     w,
     releases,
     root,

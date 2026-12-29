@@ -18,6 +18,8 @@ const records = `SELECT l.run_id,r.root_id,l.branch,l.start_id expected,
   WHERE r.workspace_id=? AND r.kind='implementation'
     AND r.status IN ('completed','failed','interrupted') AND r.ended_at IS NOT NULL AND r.followup IS NULL
     AND l.state='closed' AND l.commit_id IS NULL
+    AND NOT EXISTS (SELECT 1 FROM commands k WHERE k.name='workspace.close'
+      AND k.workspace_id=r.workspace_id AND json_extract(k.result_json,'$.runId')=l.run_id)
     AND NOT EXISTS (SELECT 1 FROM revision_checkpoints WHERE branch=l.branch)
     AND NOT EXISTS (SELECT 1 FROM integration_versions WHERE branch=l.branch OR run_id=l.run_id)
     AND NOT EXISTS (SELECT 1 FROM revisions WHERE source_run_id=l.run_id)`
@@ -36,8 +38,11 @@ export class Branches {
   private target(w: string, run: string, state: 'eligible' | 'unknown') {
     const row = this.s.need<BranchRecord>(records + ' AND l.run_id=?', w, run)
     ensure(row.state === state, '分支清理状态已改变，请刷新。')
-    ensure(this.s.office(w).status === 'active', '请先恢复办公室。')
-    const root = this.offices.root(w, row.rootId, true)
+    if (state === 'eligible') ensure(this.s.office(w).status === 'active', '请先恢复办公室。')
+    const root =
+      state === 'unknown'
+        ? this.offices.recoveryRoot(w, row.rootId)
+        : this.offices.root(w, row.rootId, true)
     const { project } = this.s.need<{ project: string }>(
       `SELECT p.project FROM version_projects p JOIN workspace_leases l ON p.project=l.project
        WHERE p.identity=? AND l.run_id=?`,
@@ -145,7 +150,7 @@ export class Branches {
     const last = this.result(w, run)
     if (last.state !== 'unknown') return last
     const { root, ref } = this.target(w, run, 'unknown')
-    return this.offices.withRoots(w, [root.id], async () => {
+    return this.offices.withRecovery(w, root.id, async () => {
       ensure(this.versions.unusedBranch, '当前存储不支持分支核对。')
       const actual = await this.versions.unusedBranch(ref)
       const { branchId } = this.s.need<{ branchId: string }>(

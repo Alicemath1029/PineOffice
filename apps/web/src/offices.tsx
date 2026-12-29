@@ -11,7 +11,7 @@ import {
   UserPlusIcon,
   ArrowLeftIcon,
 } from '@phosphor-icons/react'
-import type { Snapshot, Lobby, Office, Directory } from '../../../packages/shared/index.js'
+import type { Snapshot, Lobby, Office, Directory, ImportReview } from '../../../packages/shared/index.js'
 import { client, useAction } from './client.js'
 import { Avatar, Empty, Modal, Warning } from './ui.js'
 type Props = { s: Snapshot; lobby: Lobby; close: () => void; initial: 'list' | 'manage' | 'hire' }
@@ -28,12 +28,16 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
     [roots, setRoots] = useState<string[]>([])
   const [write, setWrite] = useState(false)
   const [remove, setRemove] = useState('')
+  const [review, askReview] = useState<ImportReview>()
+  const [grant, askGrant] = useState('')
   const [renaming, rename] = useState(false)
   const { act, busy, error, clear } = useAction()
   const change = (p: typeof page) => {
     clear()
     setWrite(false)
     setRemove('')
+    askReview(undefined)
+    askGrant('')
     rename(false)
     setRoots([])
     setName('')
@@ -50,14 +54,26 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
       await client.command('/roots/manage', { rootId, action, expectedVersion: space.version })
       setRemove('')
     })
-  const pick = (rootId?: string) =>
+  const pick = (rootId?: string, previous?: ImportReview) =>
     act(async () => {
       const mode = page === 'new' ? 'prepare' : 'register'
-      const result = await client.post<{ id: string }>(
+      askReview(undefined)
+      const result = await client.post<{ id: string; review?: ImportReview }>(
         '/roots/pick',
-        { commandId: crypto.randomUUID(), mode, write, expectedVersion: space.version, rootId },
+        {
+          commandId: crypto.randomUUID(),
+          mode,
+          write,
+          expectedVersion: space.version,
+          rootId,
+          review: previous && { ...previous, confirmed: true },
+        },
         120_000,
       )
+      if (result.review) {
+        askReview(result.review)
+        return
+      }
       await client.refresh()
       if (result.id && mode === 'prepare') setRoots((prev) => [...new Set([...prev, result.id])])
       setWrite(false)
@@ -83,6 +99,31 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
         <PlusIcon />
         选择本机仓库
       </button>
+      {review && (
+        <div className="hint stack">
+          <strong>检测到未登记的历史版本</strong>
+          <p>
+            版本 {review.initialId} ·{' '}
+            {review.stored === review.current ? '内容与所选目录一致。' : '历史内容与当前目录不同。'}
+          </p>
+          <p>
+            确认后使用已保存的版本，当前文件不会同步。若要导入当前内容，请将文件复制到新的独立目录后选择。
+          </p>
+          <div className="actions">
+            <button type="button" className="link" disabled={busy} onClick={() => askReview(undefined)}>
+              取消核对
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => pick(undefined, review)}
+            >
+              使用历史版本并重新选择原目录
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
   const directory = (d: Directory) => (
@@ -260,7 +301,12 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                       )}
                       {!d.sample && (
                         <>
-                          {lobby.picker && (
+                          {d.managed && !lobby.remote && d.available && d.accessMode === 'read' && (
+                            <button className="link" disabled={busy} onClick={() => askGrant(d.id)}>
+                              授权修改副本
+                            </button>
+                          )}
+                          {!d.managed && lobby.picker && (
                             <button className="link" disabled={busy} onClick={() => pick(d.id)}>
                               重新授权
                             </button>
@@ -275,6 +321,32 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                           </button>
                         </>
                       )}
+                    </div>
+                  )}
+                  {grant === d.id && d.accessMode === 'read' && (
+                    <div className="hint stack">
+                      <p>允许在「{d.name}」的独立副本上执行修改。此授权在重启后保留，可随时改为只读。</p>
+                      <div className="actions">
+                        <button className="link" onClick={() => askGrant('')}>
+                          取消
+                        </button>
+                        <button
+                          className="primary"
+                          disabled={busy}
+                          onClick={() =>
+                            act(async () => {
+                              await client.command('/versions/workspaces/grant-write', {
+                                rootId: d.id,
+                                expectedVersion: space.version,
+                                confirmed: true,
+                              })
+                              askGrant('')
+                            })
+                          }
+                        >
+                          确认授权修改副本
+                        </button>
+                      </div>
                     </div>
                   )}
                   {remove === d.id && (

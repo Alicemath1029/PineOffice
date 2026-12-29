@@ -65,7 +65,7 @@ export function EmergencyDialog({
                   停止中的步骤 {state.pending} 项 · 结果待核对的操作 {state.unknown} 项
                 </p>
                 {blocked ? (
-                  <Warning text="请等待执行器停止，并到相应办公室核对运行、发布和分支清理的结果。全部处理后才能解除锁定。" />
+                  <Warning text="请等待执行器停止，并到相应办公室核对运行、保留工作区、发布和分支清理的结果。全部处理后才能解除锁定。" />
                 ) : (
                   <p>解除后可以重新派单。已取消的任务和定时计划不会自动恢复。</p>
                 )}

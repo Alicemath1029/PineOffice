@@ -383,6 +383,32 @@ function sameRows(current: DatabaseSync, backup: DatabaseSync, table: string, fi
 }
 
 function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
+  // A managed project regains local access from these rows on startup.
+  // A detached root and an attached read-only root can have the same mode.
+  ensure(
+    sameRows(current, backup, 'workspace_roots') && sameRows(current, backup, 'detached_roots'),
+    '项目授权或移除状态与快照不同，不能回退这些记录。',
+  )
+  // Rewinding the current policy could make a previously invalidated
+  // delivery publishable again. Frozen run policies alone cannot prevent it.
+  ensure(
+    sameRows(current, backup, 'project_config') &&
+      sameRows(current, backup, 'project_isolation') &&
+      sameRows(current, backup, 'commands', "WHERE name='isolation' OR name GLOB 'project.configure/*'"),
+    '项目验收方案、隔离要求或配置命令回执与快照不同，不能回退这些记录。',
+  )
+  // The Git intent and command receipt commit before the external operation.
+  // An interruption there leaves no new workspace event to advance seq().
+  ensure(
+    sameRows(current, backup, 'git_operations') &&
+      sameRows(
+        current,
+        backup,
+        'commands',
+        "WHERE command_id IN (SELECT id FROM git_operations) OR name GLOB 'git:*'",
+      ),
+    'Git 操作记录或命令回执与快照不同，不能回退这些记录。',
+  )
   // Database snapshots do not contain the external version store. Never
   // rewind away a publication receipt or lose track of an outstanding mount.
   for (const table of [
@@ -403,6 +429,16 @@ function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
   ]) {
     ensure(sameRows(current, backup, table), 'LayerFS 版本记录与快照不同，请停机后恢复整套数据。')
   }
+  ensure(
+    sameRows(
+      current,
+      backup,
+      'commands',
+      `WHERE name='workspace.close' OR command_id IN
+       (SELECT command_id FROM branch_cleanups UNION ALL SELECT command_id FROM release_decisions)`,
+    ),
+    '工作区核对、分支清理或发布裁决的命令回执与快照不同，不能回退这些记录。',
+  )
   // A stopped goal may have no active runs. Never allow a prior generation,
   // spent budget or an earlier emergency state to replace today's records.
   for (const table of [
@@ -427,6 +463,16 @@ function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
   ensure(
     sameRows(current, backup, 'commands', 'WHERE command_id IN (SELECT command_id FROM learning_events)'),
     '改进策略的审批命令与快照不同，不能回退这些记录。',
+  )
+  ensure(
+    sameRows(
+      current,
+      backup,
+      'commands',
+      `WHERE name IN ('usage.reconcile','project.write')
+       OR name GLOB 'import.*' OR name GLOB 'export.*'`,
+    ),
+    '历史核账、项目授权、导入或导出副本回执与快照不同，不能回退这些记录。',
   )
 }
 // Publish only one atomic file replacement. Evidence paths are immutable and

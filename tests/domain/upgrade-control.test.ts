@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 const url = new URL('../../scripts/upgrade-control.mjs', import.meta.url).href
-const { newLab, journal } = await import(url)
+const { newLab, journal, supervisor } = await import(url)
 const { verifiedSubmission } = await import(new URL('../../scripts/upgrade.mjs', import.meta.url).href)
 
 test('升级控制 · 单写者、代次、命令重放与停机核对', () => {
@@ -64,6 +64,63 @@ test('升级控制 · 未受信报告不能作为交付或切换许可', () => {
   assert.throws(() => verifiedSubmission({ report, receipt: 'a'.repeat(64) }), /回执/)
 })
 
+test('升级控制 · 首次试开中断保留原现场并在 CLI 明确要求新开演练', async () => {
+  for (const legacy of [false, true]) {
+    const home = newLab()
+    const log = journal(home)
+    log.append('deployed', { phase: 'staged', staged: { artifact: 'a'.repeat(64) } })
+    if (!legacy) log.append('initialize', { initializing: true })
+    const live = join(home, 'live')
+    mkdirSync(live, { mode: 0o700 })
+    const sentinel = join(live, 'unverified')
+    writeFileSync(sentinel, '现场')
+    log.close()
+    const lab = await supervisor(home)
+    try {
+      for (const action of ['stage', 'activate', 'discard', 'recover'])
+        assert.throws(() => lab.inspect(action), /保留 live 现场/)
+      assert.match(lab.summary().manualRecovery, /不带 --lab/)
+    } finally {
+      await lab.close()
+    }
+    const cli = spawnSync(process.execPath, ['scripts/upgrade.mjs', '--lab', home], {
+      encoding: 'utf8',
+      timeout: 10000,
+      input: '{"op":"inspect","action":"activate"}\n{"op":"close"}\n',
+    })
+    assert.equal(cli.status, 0, cli.stderr)
+    const lines = cli.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.match(lines[0].manualRecovery, /初始化未完成/)
+    assert.match(lines[1].status.manualRecovery, /启动新演练/)
+    assert.equal(readFileSync(sentinel, 'utf8'), '现场')
+  }
+  const fresh = await supervisor()
+  assert.equal(fresh.summary().manualRecovery, undefined)
+  await fresh.close()
+})
+
+test('升级控制 · 旧日志仅有未确认写入总数，正常关停后仍禁止自动恢复', async () => {
+  const home = newLab()
+  const log = journal(home)
+  log.append(
+    'held',
+    { phase: 'held', stable: { artifact: 'a'.repeat(64) }, identity: randomUUID() },
+    { uncertainWrites: 1 },
+  )
+  log.append('shutdown', { phase: 'stopped' })
+  log.close()
+  const lab = await supervisor(home)
+  try {
+    assert.equal(lab.summary().traffic.uncertainWrites, 1)
+    assert.throws(() => lab.inspect('recover'), /缺少待核对写入编号/)
+  } finally {
+    await lab.close()
+  }
+})
+
 const { learningReport, trialPlan, activationPolicy } = await import(
   new URL('../../scripts/upgrade-learning.mjs', import.meta.url).href
 )
@@ -78,12 +135,24 @@ function syntheticHistory(
     artifact: string
     elapsedMs?: number
     windowMs?: number
-    outcome?: 'manual' | 'unknown' | 'other' | 'changed'
+    outcome?: 'manual' | 'unknown' | 'other' | 'changed' | 'written' | 'unconfirmed'
   }>
 ) {
   const log = journal(newLab())
   for (const { artifact, elapsedMs, windowMs = 5000, outcome } of faults) {
     const start = log.append('activate', {}, { artifact, from: stable, windowMs, identity })
+    if (outcome === 'written' || outcome === 'unconfirmed') {
+      const intent = {
+        commandId: randomUUID(),
+        generation: start.version,
+        artifact,
+        identity,
+        requestDigest: 'a'.repeat(64),
+      }
+      log.append('write.intent', {}, intent)
+      if (outcome === 'written')
+        log.append('write.confirmed', {}, { ...intent, status: 200, workspaceId: randomUUID() })
+    }
     log.append('health.failed', {}, { activation: start.version, artifact, elapsedMs })
     const before = '1'.repeat(64)
     log.append('drained', {}, { action: 'auto-rollback', artifact: stable, before })
@@ -106,8 +175,9 @@ test('升级控制 · 回滚学习按时间留出验证，拒绝重复版本和�
   const training = { artifact: first, elapsedMs: 5000 }
   const validation = { artifact: second, elapsedMs: 9999 }
   const log = syntheticHistory(
-    training,
-    training,
+    { ...training, outcome: 'written' },
+    { ...training, outcome: 'written' },
+    { ...validation, outcome: 'unconfirmed' },
     { ...validation, outcome: 'unknown' },
     { ...validation, outcome: 'manual' },
     { ...validation, outcome: 'other' },

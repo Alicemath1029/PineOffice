@@ -4,12 +4,29 @@ import { budgetIssue, goalBinding } from './goal-budget.js'
 import { scopeFor, planDigest } from './goal-plan.js'
 import type { GoalStore, ActiveGoal, GoalRow } from './goal-store.js'
 import type { Scheduler } from './scheduler.js'
-import { isStopped } from './emergency.js'
+import { isStopped, requireSettledWorkspace } from './emergency.js'
 
 function describe(error: unknown) {
   return error instanceof Problem ? error.message : '无法核对执行状态或证据，请人工检查。'
 }
 type Output = { key: string; digest: string; revisionId: string | null; answer?: string }
+
+// The approved plan already seals these inputs, including for older tasks.
+// Board metadata such as priority is deliberately outside that commitment.
+function taskInput(g: ActiveGoal, node: GoalNode) {
+  return {
+    employeeId: node.employeeId,
+    title: node.title,
+    details: [
+      '目标 ' + g.plan.title,
+      g.plan.requirement,
+      '完成条件 ' + g.plan.criteria,
+      g.plan.constraints && '约束 ' + g.plan.constraints,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }
+}
 
 // An operator-approved plan is advanced by the same single writer as the
 // ordinary task queue. No model or external version operation runs in tick().
@@ -39,10 +56,7 @@ export class Orchestrator {
       'SELECT project FROM version_projects WHERE identity=?',
       g.scope.identity,
     ).project
-    ensure(
-      !this.s.one("SELECT 1 FROM workspace_leases WHERE project=? AND state='retained'", project),
-      '有保留的工作区，请先人工核对。',
-    )
+    requireSettledWorkspace(this.s, g.plan.rootId)
     ensure(
       !this.s.one(
         `SELECT 1 FROM version_releases l JOIN revision_checkpoints c USING(revision_id)
@@ -102,6 +116,16 @@ export class Orchestrator {
     ensure(run.taskId === t.id && run.status === 'completed' && run.base === g.base, '上游运行已变化。')
     const digest = node.outputDigest
     if (node.mode === 'read') {
+      const input = taskInput(g, node)
+      ensure(
+        t.title === input.title &&
+          t.details === input.details &&
+          t.employeeId === input.employeeId &&
+          run.employeeId === input.employeeId &&
+          run.mode === 'read' &&
+          run.readRootId === g.plan.rootId,
+        '只读工单与已授权的任务输入不一致，请重新规划。',
+      )
       const latest = this.s.need<{ id: string }>(
         'SELECT id FROM runs WHERE task_id=? ORDER BY rowid DESC LIMIT 1',
         t.id,
@@ -133,20 +157,7 @@ export class Orchestrator {
     const s = this.s,
       w = g.workspaceId
     const pins = this.inputs(g, node)
-    const id =
-      node.taskId ??
-      this.queue.offices.newTask(w, {
-        employeeId: node.employeeId,
-        title: node.title,
-        details: [
-          '目标 ' + g.plan.title,
-          g.plan.requirement,
-          '完成条件 ' + g.plan.criteria,
-          g.plan.constraints && '约束 ' + g.plan.constraints,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      }).id
+    const id = node.taskId ?? this.queue.offices.newTask(w, taskInput(g, node)).id
     const task = s.task(w, id)
     if (failures) {
       ensure(task.status === 'in_review' && task.currentRevisionId, '返工候选已变化。')
@@ -221,7 +232,7 @@ export class Orchestrator {
       runId,
     )
   }
-  private outcome(g: ActiveGoal, node: GoalNode) {
+  private outcome(g: ActiveGoal, node: GoalNode, paused: boolean) {
     const s = this.s,
       w = g.workspaceId
     const jobs = s.all<DbRun>(
@@ -275,6 +286,8 @@ export class Orchestrator {
       digest = v.treeHash
       revision = v.id
     }
+    // Recheck successful evidence on resume before releasing any dependency.
+    if (paused) return
     s.run(
       `UPDATE goal_nodes SET status='passed',revision_id=?,output_digest=?,reason=''
       WHERE goal_id=? AND generation=? AND node_key=? AND run_id=?`,
@@ -297,14 +310,15 @@ export class Orchestrator {
       ensure(g.expiresAt && g.expiresAt > now, '目标授权已超时。')
       const issue = budgetIssue(g.plan, g.usage)
       ensure(!issue, issue)
-      if (s.office(g.workspaceId).status !== 'active') return
+      const paused = s.office(g.workspaceId).status !== 'active'
       this.assertScope(g)
       const retries = new Map<string, string>()
       for (const node of g.nodes.filter((n) => n.status === 'running')) {
         key = node.key
-        const result = s.transaction(() => this.outcome(g, node))
+        const result = s.transaction(() => this.outcome(g, node, paused))
         if (result?.retry) retries.set(node.key, result.retry)
       }
+      if (paused) return
       key = undefined
       g = this.goals.current(row.workspaceId, row.id)
       if (g.nodes.every((n) => n.status === 'passed')) {

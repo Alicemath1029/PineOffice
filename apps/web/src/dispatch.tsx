@@ -17,7 +17,7 @@ import {
   sampleDetails,
   sampleTitle,
 } from '../../../packages/shared/index.js'
-import { client, useAction } from './client.js'
+import { client, useAction, useHistory } from './client.js'
 import { Warning, Modal, Avatar } from './ui.js'
 import type { SceneDefect } from './scene/bugs.js'
 import { MemoryPicker, type Reference } from './notes.js'
@@ -170,6 +170,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
   const { act, error, busy } = useAction()
   const root = s.roots.find((d) => d.id === rootId)
   const writing = mode !== 'read'
+  const loading = useHistory(lobby.storage === 'layerfs' && !source && !root?.sample && mode !== 'sample')
   useEffect(() => {
     setTarget(undefined)
     setConfirmed(false)
@@ -204,6 +205,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
   }, [approval, rebase])
   const refsValid = refs.every((r) => s.notes.some((n) => n.id === r.id && n.version === r.version))
   const ready =
+    !loading &&
     (mode === 'sample' || refsValid) &&
     !!root?.available &&
     target?.id === rootId &&
@@ -295,7 +297,8 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
             <AttachHint />
           )}
           {target?.message && <Warning text={target.message} />}
-          {!!eligible.length && !root?.sample && (
+          {loading && <p role="status">正在读取历史检查点…</p>}
+          {!loading && !!eligible.length && !root?.sample && (
             <label>
               输入检查点 · 留空从主版本开始{mode === 'write' ? '，同基线可选最多四份' : ''}
               <select

@@ -12,11 +12,11 @@ node scripts/package-mac.mjs
 node scripts/desktop-mac.mjs
 ```
 
-输出在 `output/PineOffice-版本号-架构.dmg`。双击磁盘映像，将松屿工作室拖入 Applications。本机开发构建采用 ad-hoc 签名，没有 Apple 公证或在线更新。对外分发请用正式签名构建。首次构建从 [Node 官方发行目录](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt) 下载独立运行时并校验预置 SHA-256。可通过 `PINE_NODE_ARCHIVE` 指定对应架构的官方 tar.gz 在离线环境中构建。Chromium 取自与锁文件匹配的 [Playwright 本地缓存](https://playwright.dev/docs/browsers)，保留浏览器与 Node 许可证。打包时会启动临时离线工作室，检查其 Chromium、隐藏的 WKWebView 登录、代码签名和磁盘映像。
+输出在 `output/PineOffice-版本号-架构.dmg`。双击磁盘映像，将松屿工作室拖入 Applications。本机开发构建采用 ad-hoc 签名，没有 Apple 公证或在线更新。对外分发请用正式签名构建。首次构建从 [Node 官方发行目录](https://nodejs.org/dist/v24.24.0/SHASUMS256.txt) 下载独立运行时并校验预置 SHA-256。可通过 `PINE_NODE_ARCHIVE` 指定对应架构的官方 tar.gz 在离线环境中构建。Chromium 取自与锁文件匹配的 [Playwright 本地缓存](https://playwright.dev/docs/browsers)，保留浏览器与 Node 许可证。打包前需准备 LayerFS 2.0.1 和兼容测试所需的 Git，可通过绝对路径 `PINE_LAYERFS_BIN` 指定 LayerFS。压缩包检查会验证默认启动和重启后的示例项目基线。磁盘映像检查将应用复制到临时目录，用独立数据分别启动默认模式与 Git 模式，验证 Chromium、隐藏的 WKWebView 登录、示例项目读取和启动前后签名。
 
 ## 在 Mac 上使用
 
-应用面向 macOS 13 及以上版本，使用内置 Node、Chromium 和系统 WebKit。Git 仍需安装命令行工具。主窗口启动仅监听本机的独立服务，退出窗口会通知服务停止。数据默认放在 `~/.pine-office`，与终端版共用。请勿同时启动两个实例。需要指定其他数据目录时，可在启动桌面可执行文件前设置绝对路径 `PINE_DATA`。设置 `PINE_OFFLINE=1` 可禁用模型调用。
+应用面向 macOS 13 及以上版本，使用内置 Node、Chromium 和系统 WebKit。本分支的下一版使用外部 LayerFS 2.0.1，使用旧库兼容或导入 Git 时才需要安装 Git。主窗口启动仅监听本机的独立服务，退出窗口会通知服务停止。本分支默认目录为 `~/.pine-office-v3`，与同版本终端共用。已发行的 Git 版本沿用 `~/.pine-office`，需要打开旧库时显式设置 `PINE_STORAGE=git`。两种模式应使用不同的数据目录。请勿同时启动两个实例。需要指定其他数据目录时，可在启动桌面可执行文件前设置绝对路径 `PINE_DATA`。设置 `PINE_OFFLINE=1` 可禁用模型调用。
 
 菜单中的系统通知需要你主动开启。通知只显示任务状态，不含项目名称与正文。麦克风仅允许本机主窗口向系统申请权限，实际语音识别能力取决于 WebKit 和系统设置。下载交付文件时可选择保存路径，项目中心的仓库管理使用系统原生文件夹选择器。来自 Finder 的进程不一定继承终端环境变量。CLI 可以安装在 `/opt/homebrew/bin`、`/usr/local/bin` 或 `~/.local/bin`。Claude Code 与 Gemini CLI 只接收对应的专用 API 密钥，各自在独立临时目录运行。
 

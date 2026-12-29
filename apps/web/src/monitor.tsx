@@ -26,7 +26,7 @@ import {
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
 import type { ScenePerson } from './scene/types.js'
-import { client, fileUrl, useStudio } from './client.js'
+import { client, fileUrl, useStudio, useDetail } from './client.js'
 import { Avatar, Modal, live, prettyTime } from './ui.js'
 import './monitor.css'
 
@@ -160,7 +160,7 @@ export function useDeskDisplays(
           .slice(-3)
         const revision = s.revisions.find((v) => v.sourceRunId === job.id)
         const summary = revision
-          ? ['已更改 ' + revision.files.length + ' 个文件']
+          ? ['已更改 ' + (revision.fileCount ?? revision.files.length) + ' 个文件']
           : job.mode === 'report' && job.status === 'completed'
             ? ['已整理本轮验证报告']
             : job.mode === 'read' && job.status === 'completed'
@@ -483,6 +483,7 @@ export function Monitor({
   const runs = s.runs.filter((r) => r.employeeId === target.employeeId)
   const latest = preferredRun(runs)
   const run = target.runId ? runs.find((r) => r.id === target.runId) : latest
+  const ready = useDetail(run?.taskId)
   const frames = useFrames(s.workspace.id, run ? [run] : [])
   const idleTask = person && s.tasks.find((t) => t.employeeId === person.id && t.status === 'draft')
   const id = run?.taskId ?? idleTask?.id
@@ -520,7 +521,9 @@ export function Monitor({
             )
           })}
         </div>
-        {person && run ? (
+        {!ready ? (
+          <div role="status">正在读取执行详情…</div>
+        ) : person && run ? (
           <DesktopPane key={run.id} s={s} person={person} run={run} frame={frames[run.id]} />
         ) : (
           <div className="agent-empty">

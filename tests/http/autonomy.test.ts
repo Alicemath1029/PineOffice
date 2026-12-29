@@ -9,6 +9,7 @@ import { defaultBudget, type Experience, type UsageReport } from '../../packages
 import { defaults } from '../../packages/shared/staff.js'
 import { analyst } from '../../apps/server/domain/reason.js'
 import { Client, id, scope, denied, setup } from './client.js'
+import { restoreConfirmation, type MaintenanceState } from '../../packages/shared/maintenance.js'
 
 async function fixture(t: TestContext) {
   const data = await mkdtemp(join(tmpdir(), 'pine-ledger-')),
@@ -57,6 +58,81 @@ async function fixture(t: TestContext) {
     })
   return { c, w, prefix, dispatch, calls, task, body, person }
 }
+
+test('本机所有者核账 · 后设单价不回填，按账单补记费用，不能改写回报、重复记账或恢复旧快照', async (t) => {
+  const { c, w, prefix, dispatch, calls } = await fixture(t)
+  const run = await c.json<{ id: string }>(dispatch(), 202)
+  await c.until(w, (s) => s.tasks[0].status === 'answered')
+  const usage = () => c.json<UsageReport>(c.get(prefix + '/usage'))
+  assert.equal((await usage()).totals.unknownCosts, 1)
+  const budget = { ...defaultBudget(), inputRate: 2, outputRate: 3, dollars: 100 }
+  await c.json(c.write(prefix + '/budget', { commandId: id(), budget }))
+  await denied(dispatch(), 409)
+  const path = prefix + '/usage/reconcile'
+  const body = {
+    commandId: id(),
+    runId: run.id,
+    confirmed: true,
+    input: 240,
+    output: 100,
+    cached: 60,
+    costUsd: 0.6,
+    reason: '账单第一行 token=private',
+  }
+  for (const change of [
+    { reason: ' ' },
+    { confirmed: false },
+    { cached: 241 },
+    { costUsd: -1 },
+    { input: 1.5 },
+  ])
+    await denied(c.write(path, { ...body, ...change }), 400)
+  await denied(c.write(path, { ...body, input: 300 }), 409)
+  const other = await c.create('其他办公室')
+  await denied(c.write(scope(other) + '/usage/reconcile', body), 404)
+  const { key } = await c.json<{ key: string }>(
+    c.write(prefix + '/accounts', { commandId: id(), name: '协作者', role: 'editor', days: 1 }),
+  )
+  const member = new Client(c.app, c.origin)
+  const login = await member.write('/api/session', { ticket: key })
+  member.cookie = login.headers.get('set-cookie')!.split(';')[0]
+  member.csrf = (await login.json()).csrf
+  await denied(member.write(path, body), 403)
+  const backup = prefix + '/maintenance'
+  await c.json(c.write(backup, { commandId: id(), confirm: true, action: 'create' }))
+  const attempts = [body, { ...body, commandId: id() }]
+  const replies = await Promise.all(attempts.map((input) => c.write(path, input)))
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 409])
+  const winner = replies.findIndex((r) => r.status === 200)
+  const receipt = await replies[winner].json()
+  assert.equal(receipt.actor, 'local-owner')
+  assert.doesNotMatch(receipt.reason, /private/)
+  assert.deepEqual(await c.json(c.write(path, attempts[winner])), receipt)
+  await denied(c.write(path, { ...attempts[winner], costUsd: 0 }), 409)
+  calls[0].onUsage?.({ input: 700, output: 100, cached: 0, costUsd: 1 })
+  const report = await usage()
+  assert.equal(report.totals.unknownCosts, 0)
+  assert.equal(report.totals.tokens, 340)
+  assert.equal(report.totals.dollars, 0.6)
+  assert.equal(report.rows[0].costUsd, undefined)
+  assert.equal(report.rows[0].input, 240)
+  assert.deepEqual(report.rows[0].reconciliation, receipt)
+  const { backups, token } = await c.json<MaintenanceState>(c.get(backup))
+  const restore = await c.write(backup, {
+    action: 'restore',
+    confirm: true,
+    commandId: id(),
+    token,
+    id: backups[0].id,
+    phrase: restoreConfirmation,
+  })
+  assert.equal(restore.status, 409)
+  assert.match(await restore.text(), /核账/)
+  const next = await c.json<{ id: string }>(dispatch(), 202)
+  await c.until(w, (s) => s.tasks[0].status === 'answered')
+  await denied(c.write(path, { ...body, commandId: id(), runId: next.id }), 409)
+  assert.equal((await usage()).totals.calls, 2)
+})
 
 test('模型、技能、MCP、历史和经验按员工生效，计量、脱敏和调用预算不能绕过', async (t) => {
   const { c, w, prefix, dispatch, calls, person } = await fixture(t)
@@ -152,14 +228,13 @@ test('周期工单去重，离线间隔合并，取消后不再触发；旧基�
 })
 
 test('讨论只读模型调用在独立工单中计费，重放不重复消费，原工单不变', async (t) => {
-  const { c, w, task, person, body, calls } = await fixture(t)
+  const { c, w, task, person, calls } = await fixture(t)
   const run = analyst(c.app.offices, c.app.queue, new AbortController().signal)
   const context = {
     taskId: task.id,
     employeeId: person,
     prompt: '评估两个方案',
     commandId: id(),
-    rootId: body.rootId,
   }
   assert.match(await run(w, context), /移动端/)
   assert.equal(await run(w, context), '修复移动端布局。建议用弹性容器。')

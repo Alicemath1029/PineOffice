@@ -467,7 +467,7 @@ function Editor({
           </label>
           <p className="sub">
             从基线 <code>{short(delivery.revision.baseCommit)}</code> 重建补丁，在新分支提交{' '}
-            {delivery.revision.files.length} 个文件。
+            {delivery.revision.fileCount ?? delivery.revision.files.length} 个文件。
           </p>
         </>
       )}

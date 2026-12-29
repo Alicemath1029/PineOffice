@@ -99,10 +99,45 @@ export class LayerStore implements VersionStore {
   async import(project: string, folder: string) {
     return commitResult.parse(await this.call('project', 'init', projectName.parse(project), folder)).commit
   }
+  async hasProject(project: string) {
+    projectName.parse(project)
+    const page = z.object({
+      items: z.array(
+        z.object({
+          project: z.string().min(1),
+          store: z.literal('pine'),
+          state: z.literal('ready'),
+          op: z.null(),
+        }),
+      ),
+      next_cursor: z.string().min(1).nullable(),
+    })
+    const seen = new Set<string>()
+    let cursor: string | null = null
+    do {
+      const result: z.infer<typeof page> = page.parse(
+        await this.call(
+          'project',
+          'list',
+          '--store',
+          'pine',
+          '--detail',
+          ...(cursor ? ['--cursor', cursor] : []),
+        ),
+      )
+      if (result.items.some((item) => item.project === project)) return true
+      cursor = result.next_cursor
+      if (cursor) {
+        ensure(!seen.has(cursor) && seen.size < 10000, '项目列表不完整，请重新核对。')
+        seen.add(cursor)
+      }
+    } while (cursor)
+    return false
+  }
   async head(project: string) {
     return commitResult.parse(await this.call('branch', 'get', projectName.parse(project), 'main')).commit
   }
-  async unusedBranch(ref: Checkpoint) {
+  async detachedBranch(ref: Checkpoint) {
     const project = projectName.parse(ref.project),
       branch = runBranch.parse(ref.branch),
       expected = layerId.parse(ref.commit)
@@ -131,8 +166,14 @@ export class LayerStore implements VersionStore {
       })
       .parse(await this.call('branch', 'list', project, '--prefix', branch, '--detail'))
     if (!items.length) return null
-    ensure(items[0].commit === expected && items[0].forked_from === expected, '分支版本已变化，不能清理。')
-    return items[0].id
+    ensure(items[0].forked_from === expected, '分支起点与记录不符。')
+    return { id: items[0].id, commit: items[0].commit }
+  }
+  async unusedBranch(ref: Checkpoint) {
+    const branch = await this.detachedBranch(ref)
+    if (!branch) return null
+    ensure(branch.commit === ref.commit, '分支版本已变化，不能清理。')
+    return branch.id
   }
   async removeBranch(ref: Checkpoint, branchId: string, guard?: () => void) {
     // LayerFS 2.0.1 has no --expected for branch remove. Only call under

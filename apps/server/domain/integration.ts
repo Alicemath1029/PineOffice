@@ -29,6 +29,7 @@ export function planIntegration(base: Tree, sources: Source[]) {
   const edits = new Map<string, Operation>()
   const changes = new Map<string, Set<number>>()
   const collisions = new Set<string>()
+  const writes = new Set<string>()
   for (const { dir, tree, source } of sources) {
     for (const key of new Set([...base.entries.keys(), ...tree.entries.keys()])) {
       const a = base.entries.get(key),
@@ -36,15 +37,17 @@ export function planIntegration(base: Tree, sources: Source[]) {
       if (same(a, b)) continue
       const prior = edits.get(key)
       if (prior && !same(prior, b)) collisions.add(key)
+      // A later source may delete this same path. Its edit must not hide a
+      // write below a directory that another source deletes or replaces.
+      if (b) writes.add(key)
       edits.set(key, { key, dir, ...b })
       if (!changes.has(key)) changes.set(key, new Set())
       changes.get(key)!.add(source)
       ensure(edits.size <= 1000, '集成变更超过 1000 项，请拆分工单。')
     }
   }
-  for (const edit of edits.values()) {
-    if (edit.mode === undefined) continue
-    const parts = edit.key.split('/')
+  for (const key of writes) {
+    const parts = key.split('/')
     for (let i = 1; i < parts.length; i++) {
       const parent = edits.get(parts.slice(0, i).join('/'))
       if (parent && parent.mode !== 0) collisions.add(parent.key)

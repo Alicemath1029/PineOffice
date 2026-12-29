@@ -7,6 +7,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { verifyArtifact } from './upgrade-artifact.mjs'
 import { digest } from './self-policy.mjs'
+import { legacyLobbyLimit } from './upgrade-router.mjs'
 
 // macOS rehearsal profile. The LayerFS worker also uses transient directories
 // named by its PID and nonce in the Darwin user temp directory.
@@ -78,7 +79,7 @@ function valid(s) {
   return s
 }
 
-async function request(origin, path, init) {
+async function request(origin, path, init, limit = 1024 * 1024) {
   const r = await fetch(origin + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(2500) })
   assert.equal(r.status, 200, '实例探测失败。')
   const { body } = r
@@ -86,11 +87,130 @@ async function request(origin, path, init) {
   let size = 0
   for await (const chunk of body) {
     size += chunk.length
-    assert.ok(size <= 1024 * 1024, '实例响应过大。')
+    assert.ok(size <= limit, '实例响应过大。')
     chunks.push(chunk)
   }
   const data = Buffer.concat(chunks)
   return { headers: r.headers, data }
+}
+
+const refreshBefore = 60_000
+const sessionAge = 12 * 60 * 60 * 1000
+function credentials(value, previous) {
+  const { cookie, csrf, expiresAt } = value ?? {}
+  const now = Date.now()
+  assert.ok(
+    typeof cookie === 'string' &&
+      /^pine_[\w-]{12}=[\w-]{43}$/.test(cookie) &&
+      typeof csrf === 'string' &&
+      /^[\w-]{43}$/.test(csrf) &&
+      Number.isSafeInteger(expiresAt) &&
+      expiresAt > now + refreshBefore &&
+      expiresAt <= now + sessionAge &&
+      Object.keys(value).length === 3 &&
+      (!previous ||
+        (cookie.split('=')[0] === previous.cookie.split('=')[0] &&
+          cookie !== previous.cookie &&
+          csrf !== previous.csrf)),
+    '受管实例会话无效。',
+  )
+  return { cookie, csrf, expiresAt }
+}
+
+export async function managedClient(origin, ticket, command) {
+  const started = Date.now()
+  const login = await request(origin, '/api/session', {
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ ticket }),
+  })
+  // Older v13 artifacts only return csrf. They can still be restored within
+  // their original lifetime but cannot silently continue without renewal.
+  const { csrf, expiresAt = started + sessionAge } = JSON.parse(login.data)
+  let session = credentials({ cookie: login.headers.get('set-cookie')?.split(';')[0], csrf, expiresAt })
+  const active = new Set()
+  let renewing
+  // Share one rotation between probes and routed traffic. A failed or lost
+  // reply keeps the promise rejected: never fall back or replay a request.
+  const renew = async () => {
+    await Promise.allSettled(active)
+    session = credentials(await command('renew'), session)
+    renewing = undefined
+  }
+  const withSession = async (send) => {
+    if (session.expiresAt - Date.now() <= refreshBefore) renewing ??= renew()
+    if (renewing) await renewing
+    const pending = send(session)
+    active.add(pending)
+    try {
+      return await pending
+    } finally {
+      active.delete(pending)
+    }
+  }
+  let paged
+  const probe = async () => {
+    const status = await command('status')
+    assert.ok(
+      status.rss > 0 &&
+        status.rss < 512 * 1024 * 1024 &&
+        status.failed === 0 &&
+        !status.stopped &&
+        !status.pending &&
+        !status.unknown,
+      '资源、错误或任务状态不符合切换要求。',
+    )
+    paged ??= status.paged === true
+    assert.equal(status.paged, paged ? true : undefined, '实例分页协议已变化。')
+    const { data } = await withSession(({ cookie }) =>
+      request(
+        origin,
+        '/api/workspaces' + (paged ? '?summary=1' : ''),
+        { headers: { cookie } },
+        paged ? 8192 : legacyLobbyLimit,
+      ),
+    )
+    const lobby = JSON.parse(data)
+    assert.ok(
+      lobby.storage === 'layerfs' &&
+        lobby.codex === false &&
+        Array.isArray(lobby.providers) &&
+        lobby.providers.length === 0 &&
+        lobby.readOnly === false &&
+        lobby.picker === false,
+      '应用未就绪或权限异常。',
+    )
+    if (paged) {
+      const { identity, total } = lobby
+      assert.ok(
+        typeof identity === 'string' &&
+          /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(identity) &&
+          Number.isSafeInteger(total) &&
+          total > 0 &&
+          !('workspaces' in lobby),
+        '受管摘要异常。',
+      )
+      return { status, identity, total }
+    }
+    // Older v13 releases do not implement a summary or pagination.
+    const ids = lobby.workspaces.map((w) => w.id)
+    assert.ok(
+      ids.length > 0 &&
+        ids.every((id) => typeof id === 'string' && id.length > 0) &&
+        new Set(ids).size === ids.length,
+    )
+    return { status, identity: ids[0], total: ids.length }
+  }
+  return {
+    probe,
+    target: {
+      origin,
+      withSession,
+      get paged() {
+        return paged
+      },
+    },
+  }
 }
 
 export function makeSlot(slot) {
@@ -146,8 +266,7 @@ export async function boot(slot, build, release) {
   child.on('message', (message) => {
     if (message?.type === 'ready') ready.resolve(message)
     const entry = commands.get(message?.id)
-    if (entry)
-      message.ok === true ? entry.resolve(message.status) : entry.reject(new Error('实例拒绝控制请求。'))
+    if (entry) message.ok === true ? entry.resolve(message) : entry.reject(new Error('实例拒绝控制请求。'))
   })
   const command = async (op) => {
     const id = randomUUID(),
@@ -158,7 +277,12 @@ export async function boot(slot, build, release) {
       child.send({ id, op }, (error) => {
         if (error) entry.reject(error)
       })
-      return valid(await bounded(entry.promise, 3500))
+      const reply = await bounded(entry.promise, 3500)
+      if (op === 'renew') {
+        assert.ok(Object.keys(reply).length === 3 && reply.session, '受管续期回执无效。')
+        return reply.session
+      }
+      return valid(reply.status)
     } finally {
       commands.delete(id)
     }
@@ -179,42 +303,7 @@ export async function boot(slot, build, release) {
     const origin = 'http://127.0.0.1:' + port
     const page = await request(origin, '/')
     assert.ok(page.data.equals(readFileSync(join(build, 'dist/web/index.html'))), '首页与核准制品不一致。')
-    const login = await request(origin, '/api/session', {
-      method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
-      body: JSON.stringify({ ticket }),
-    })
-    const cookie = login.headers.get('set-cookie')?.split(';')[0],
-      csrf = JSON.parse(login.data).csrf
-    assert.ok(cookie && typeof csrf === 'string')
-    const probe = async () => {
-      const status = await command('status')
-      assert.ok(
-        status.rss > 0 &&
-          status.rss < 512 * 1024 * 1024 &&
-          status.failed === 0 &&
-          !status.stopped &&
-          !status.pending &&
-          !status.unknown,
-        '资源、错误或任务状态不符合切换要求。',
-      )
-      const { data } = await request(origin, '/api/workspaces', { headers: { cookie } })
-      const lobby = JSON.parse(data)
-      assert.ok(
-        lobby.storage === 'layerfs' &&
-          lobby.codex === false &&
-          lobby.providers?.length === 0 &&
-          lobby.readOnly === false &&
-          !lobby.picker &&
-          lobby.workspaces?.length > 0,
-        '应用未就绪或权限异常。',
-      )
-      const ids = lobby.workspaces.map((w) => w.id)
-      assert.ok(
-        ids.every((id) => typeof id === 'string' && id.length > 0) && new Set(ids).size === ids.length,
-      )
-      return { status, ids }
-    }
+    const { probe, target } = await managedClient(origin, ticket, command)
     const initial = await probe()
     idle(initial.status)
     return {
@@ -222,7 +311,7 @@ export async function boot(slot, build, release) {
       probe,
       terminate,
       initial,
-      target: { origin, cookie, csrf },
+      target,
       pid: child.pid,
       get ended() {
         return ended

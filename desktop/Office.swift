@@ -182,7 +182,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let env = ProcessInfo.processInfo.environment
         if testing && (env["PINE_OFFLINE"] != "1" || env["PINE_DATA"]?.hasPrefix("/") != true) { exit(1) }
-        let storage = testing ? "git" : (env["PINE_STORAGE"] ?? "layerfs")
+        let storage = env["PINE_STORAGE"] ?? "layerfs"
         let directory = env["PINE_DATA"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home+(storage == "git" ? "/.pine-office" : "/.pine-office-v3")
         child.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/node")
         child.currentDirectoryURL = root
@@ -306,8 +306,25 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         guard remaining > 0 else { exit(3) }
         DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
             self.web.evaluateJavaScript("document.body && document.body.innerText.includes('本地已连接')") { result,_ in
-                if result as? Bool == true { NSApp.terminate(nil) }
-                else { self.verify(remaining-1) }
+                guard result as? Bool == true else { self.verify(remaining-1); return }
+                // Verify the installed app through its authenticated web view.
+                // Reading the sample head exercises the actual storage adapter.
+                let probe = """
+                const lobby = await (await fetch('/api/workspaces')).json()
+                if (lobby.storage !== expected || lobby.workspaces.length !== 1) return false
+                const path = '/api/workspaces/' + encodeURIComponent(lobby.workspaces[0].id)
+                const state = await (await fetch(path+'/state?view=recent')).json()
+                const root = state.roots.find(item => item.sample && item.available)
+                if (!root || state.tasks.length !== 1) return false
+                const version = await (await fetch(path+'/roots/'+encodeURIComponent(root.id))).json()
+                return expected === 'layerfs' ? /^[0-9a-f]{66}$/.test(version.base) :
+                    /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(version.base)
+                """
+                let expected = ProcessInfo.processInfo.environment["PINE_STORAGE"] ?? "layerfs"
+                self.web.callAsyncJavaScript(probe,arguments:["expected":expected],in:nil,in:.page) { outcome in
+                    guard case .success(let verified) = outcome, verified as? Bool == true else { exit(4) }
+                    NSApp.terminate(nil)
+                }
             }
         }
     }

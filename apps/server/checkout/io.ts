@@ -7,6 +7,9 @@ export const MiB = 1024 * 1024
 export const patchLimit = 8 * MiB
 export const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 
+export const directoryStamp = (st: { dev: bigint; ino: bigint; ctimeNs: bigint }) =>
+  createHash('sha256').update([st.dev, st.ino, st.ctimeNs].join('/')).digest('hex')
+
 export function inside(root: string, candidate: string): boolean {
   const sub = relative(root, candidate)
   return !isAbsolute(sub) && sub !== '..' && !sub.startsWith('..' + sep)

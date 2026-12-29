@@ -22,6 +22,7 @@ const temporary = mkdtempSync(join(realpathSync(tmpdir()), '松屿 发布测试-
 const root = join(temporary, 'PineOffice-Mac')
 const env = {
   PATH: process.env.PATH,
+  ...(process.env.PINE_LAYERFS_BIN ? { PINE_LAYERFS_BIN: process.env.PINE_LAYERFS_BIN } : {}),
   HOME: temporary,
   TMPDIR: temporary,
   LC_ALL: 'en_US.UTF-8',
@@ -62,18 +63,17 @@ function unpack() {
   return require('playwright').chromium
 }
 
-async function serve() {
+async function serve(storage) {
   const child = spawn(
     process.execPath,
     [
       'dist/apps/server/main.js',
       '--offline',
-      '--storage',
-      'git',
+      ...(storage === 'git' ? ['--storage', 'git'] : []),
       '--port',
       '0',
       '--data',
-      join(temporary, '工作数据'),
+      join(temporary, '工作数据-' + storage),
     ],
     {
       cwd: root,
@@ -121,8 +121,8 @@ async function serve() {
   }
 }
 
-async function audit(browser, restart) {
-  const service = await serve()
+async function audit(browser, restart, storage) {
+  const service = await serve(storage)
   const failures = []
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -152,6 +152,18 @@ async function audit(browser, restart) {
     const initial = await state()
     assert.equal(initial.tasks.length, 1)
     assert.equal(initial.employees.length, 3)
+    const lobby = await (await page.request.get(origin + '/api/workspaces')).json()
+    assert.equal(lobby.storage, storage)
+    const sample = initial.roots.find((r) => r.sample && r.available)
+    assert.ok(sample)
+    const head = await page.request.get(origin + '/api/workspaces/' + id + '/roots/' + sample.id)
+    assert.ok(head.ok())
+    const { base } = await head.json()
+    if (storage === 'layerfs') {
+      assert.match(base, /^[0-9a-f]{66}$/)
+      assert.deepEqual(failures, [])
+      return base
+    }
     const title = initial.tasks[0].title
     const desk = page.getByRole('complementary', { name: '工作台' })
     const task = desk.getByRole('button').filter({ hasText: title })
@@ -219,8 +231,11 @@ try {
     args: ['--use-angle=metal', '--enable-gpu'],
   })
   try {
-    await audit(browser, false)
-    await audit(browser, true)
+    const base = await audit(browser, false, 'layerfs')
+    assert.equal(await audit(browser, true, 'layerfs'), base)
+    console.log('安装包默认 LayerFS · 独立数据目录、登录、读取示例项目与重启基线一致')
+    await audit(browser, false, 'git')
+    await audit(browser, true, 'git')
     console.log('安装包复核通过 · 解压与权限、登录、工位、失败、返工、两种视口截图、补丁、验收与重启恢复')
   } finally {
     await browser.close()
