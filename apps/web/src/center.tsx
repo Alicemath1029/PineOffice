@@ -165,7 +165,7 @@ export function Center({
       (props.lobby.storage === 'layerfs' && !props.lobby.remote && !props.lobby.readOnly)) &&
     (id !== 'git' || props.lobby.storage !== 'layerfs') &&
     (id !== 'versions' || props.lobby.storage === 'layerfs') &&
-    !(props.lobby.remote && id === 'maintenance') &&
+    !(props.lobby.remote && ['maintenance', 'git', 'isolation'].includes(id)) &&
     (!props.lobby.account || Object.hasOwn(accountLinks, id))
   if (panel !== 'center' && allowed(panel)) {
     const { view: View, name }: Module = modules[panel]

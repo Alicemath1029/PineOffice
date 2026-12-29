@@ -1,0 +1,13 @@
+{
+	admin off
+	skip_install_trust
+}
+
+https://pine.example.com {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Preserve Host and Origin. Caddy streams text/event-stream automatically.
+	reverse_proxy 127.0.0.1:4173
+}

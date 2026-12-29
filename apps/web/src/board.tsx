@@ -99,7 +99,11 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
   const history = s.runs.filter((r) => r.taskId === task.id)
   const active = task.status === 'active' || history.some(live)
   const blocked = active || stale || !writable || busy
-  const edit = child ? canParent(task.status) : editableStatus(task.status)
+  const edit = task.general
+    ? !child && canParent(task.status)
+    : child
+      ? canParent(task.status)
+      : editableStatus(task.status)
   const answered = task.status === 'answered'
   const changed =
     child ||
@@ -112,7 +116,7 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
   const descendants = new Set([task.id])
   for (const id of descendants) for (const t of children.get(id) ?? []) descendants.add(t.id)
   const parents = s.tasks.filter(
-    (t) => parentId === t.id || (!descendants.has(t.id) && canParent(t.status)),
+    (t) => !t.general && (parentId === t.id || (!descendants.has(t.id) && canParent(t.status))),
   )
   const parent = parents.find((t) => t.id === parentId)
   const orphaned = !!parentId && !parent
@@ -124,7 +128,13 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
   }
   const save = () =>
     act(async () => {
-      if (blocked || !edit || retired || (!child && orphaned) || !changed) return
+      if (blocked || !edit || !changed) return
+      if (task.general) {
+        await client.command(path(task.id, 'priority'), { expectedVersion: initial.task.version, priority })
+        exit()
+        return
+      }
+      if (retired || (!child && orphaned)) return
       await client.command(path(task.id, child ? 'children' : 'edit'), {
         expectedVersion: initial.task.version,
         title: title.trim(),
@@ -170,11 +180,13 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
       )}
       {!viewer && !edit && !confirmation && (
         <p className="hint">
-          {account
-            ? '目前只能查阅这张工单。'
-            : active
-              ? '执行期间无法修改。请先在工单详情停止运行并等待交接完成。'
-              : '当前版本保留原始任务信息。如需调整，先在详情中退回修改。'}
+          {task.general
+            ? '请在通用任务详情查看分工和验收记录。'
+            : account
+              ? '目前只能查阅这张工单。'
+              : active
+                ? '执行期间无法修改。请先在工单详情停止运行并等待交接完成。'
+                : '当前版本保留原始任务信息。如需调整，先在详情中退回修改。'}
         </p>
       )}
       {!account && confirmation && (
@@ -197,7 +209,28 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
       )}
       {!confirmation && (
         <>
-          {!viewer ? (
+          {task.general ? (
+            <>
+              <h3>{task.title}</h3>
+              {!viewer && edit && (
+                <fieldset className="stack" disabled={blocked}>
+                  <label>
+                    优先级
+                    <select value={priority} onChange={(e) => setRank(Number(e.target.value) as Priority)}>
+                      {levels.map((level) => (
+                        <option key={level} value={level}>
+                          {priorityLabel[level]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button className="primary" disabled={!changed} onClick={save}>
+                    保存优先级
+                  </button>
+                </fieldset>
+              )}
+            </>
+          ) : !viewer ? (
             <form
               className="stack"
               onSubmit={(event) => {
@@ -305,7 +338,7 @@ function Editor({ s, task, child, cards, writable, exit, open, reload }: EditPro
                 <ClipboardTextIcon />
                 工单详情
               </button>
-              {!account && cancellableStatus(task.status) && (
+              {!task.general && !account && cancellableStatus(task.status) && (
                 <button className="link" disabled={blocked} onClick={() => choose('cancel')}>
                   <XCircleIcon />
                   取消工单
@@ -582,7 +615,7 @@ function BoardGrid({ s, open, create, writable, cards, edit }: BoardGridProps) {
                             <span>{p.name}</span>
                           </>
                         )}
-                        {!viewer && canParent(t.status) && (
+                        {!t.general && !viewer && canParent(t.status) && (
                           <button
                             aria-label={'添加子任务 · ' + t.title}
                             title="添加子任务"

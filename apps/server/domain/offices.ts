@@ -665,9 +665,10 @@ export class Offices {
     const scope = (column: string) =>
       page ? ' AND ' + column + ' IN (SELECT value FROM json_each(?))' : ''
     const tasks = s
-      .all<DbTask>(
+      .all<DbTask & { generalSummary?: string }>(
         (s.version >= 13
           ? `SELECT tasks.*,
+          ${s.version >= 15 ? `(SELECT json_object('round',round,'size',json_extract(plan_json,'$.input.size'),'format',json_extract(plan_json,'$.input.format')) FROM general_rounds g WHERE g.task_id=tasks.id ORDER BY round DESC LIMIT 1) general_summary,` : ''}
           (SELECT goal_id FROM goal_nodes n WHERE n.task_id=tasks.id) goal_id,
           EXISTS (SELECT 1 FROM goal_nodes n JOIN goals g ON n.goal_id=g.id AND n.generation=g.generation
            WHERE n.task_id=tasks.id AND g.status='running') goal_managed
@@ -679,8 +680,9 @@ export class Offices {
         w,
         ...(page ? [page.ids] : []),
       )
-      .map(({ acceptanceJson, workspaceId, goalId, goalManaged, ...task }): Task => ({
+      .map(({ acceptanceJson, workspaceId, goalId, goalManaged, generalSummary, ...task }): Task => ({
         ...task,
+        ...(generalSummary ? { general: JSON.parse(generalSummary) } : {}),
         ...(goalId ? { goalId, goalManaged: !!goalManaged } : {}),
         requirements: JSON.parse(acceptanceJson),
       }))
@@ -732,14 +734,18 @@ export class Offices {
       detached: roots.filter((r) => detached.has(r.id)).map((r) => this.directory(r)),
       runs: s
         .all<Run & { inputs?: string }>(
-          `SELECT ${s.version >= 11 && this.backend.versions ? '(SELECT json_group_array(revision_id) FROM run_inputs WHERE run_id=runs.id) inputs,' : ''}${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,
+          `SELECT ${s.version >= 15 ? '(SELECT role FROM general_steps g WHERE g.run_id=runs.id) role,' : ''}${s.version >= 11 && this.backend.versions ? '(SELECT json_group_array(revision_id) FROM run_inputs WHERE run_id=runs.id) inputs,' : ''}${s.version >= 5 ? '(SELECT provider FROM model_runs m WHERE m.run_id=runs.id) provider,' : ''}id,task_id,employee_id,coalesce(root_id,read_root_id) root_id,kind,attempt,status,mode,revision_id,created_at,ended_at,
           ${page ? "CASE WHEN task_id=? THEN result ELSE '' END result,CASE WHEN task_id=? THEN instruction ELSE '' END instruction" : 'result,instruction'}
           FROM runs WHERE workspace_id=?${scope('task_id')} ORDER BY rowid DESC`,
           ...details,
           w,
           ...subset,
         )
-        .map(({ inputs, ...r }) => (inputs ? { ...r, inputRevisionIds: JSON.parse(inputs) } : r)),
+        .map(({ inputs, role, ...r }) => ({
+          ...r,
+          ...(role ? { role } : {}),
+          ...(inputs ? { inputRevisionIds: JSON.parse(inputs) } : {}),
+        })),
       revisions: s
         .all<DbRevision>(
           `SELECT v.id,v.task_id,v.source_run_id,v.base_commit,v.tree_hash,${page ? "CASE WHEN v.task_id=? THEN v.files_json ELSE '[]' END files_json,json_array_length(v.files_json) file_count" : 'v.files_json'},v.created_at${s.version >= 11 ? ',(SELECT commit_id FROM revision_checkpoints WHERE revision_id=v.id) AS checkpoint_id' : ''} FROM revisions v JOIN tasks t ON v.task_id=t.id WHERE t.workspace_id=?${scope('v.task_id')} ORDER BY v.rowid DESC`,

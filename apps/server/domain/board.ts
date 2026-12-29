@@ -1,3 +1,4 @@
+import { generalTask } from './general.js'
 import { managed } from './goal-budget.js'
 import type { z } from 'zod'
 import { activeSql, ensure } from '../store/index.js'
@@ -41,7 +42,8 @@ export class TaskBoard {
     return { cursor, entries }
   }
 
-  private item(w: string, id: string, version?: number) {
+  private item(w: string, id: string, version?: number, priorityOnly = false) {
+    ensure(priorityOnly || !generalTask(this.s, id), '请在通用工单中处理此任务。')
     const s = this.s
     ensure(s.office(w).status !== 'archived', '请先恢复办公室。')
     const t = s.task(w, id)
@@ -165,7 +167,7 @@ export class TaskBoard {
   }
 
   priority(w: string, id: string, body: z.infer<typeof setPriority>) {
-    const t = this.item(w, id, body.expectedVersion)
+    const t = this.item(w, id, body.expectedVersion, true)
     ensure(canParent(t.status), '只可调整草稿或待修改工单的优先级。')
     const previous = this.metadata(w, id)
     ensure((previous?.priority ?? 1) !== body.priority, '当前工单已是该优先级。')

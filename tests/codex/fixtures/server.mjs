@@ -78,6 +78,13 @@ function start(id) {
   }
   started()
   switch (scenario) {
+    case 'text-limit':
+      return completed('completed', [message('🌲'.repeat(4000))])
+    case 'text-over':
+      return completed('completed', [message('🌲'.repeat(4000) + '字')])
+    case 'text-over-stream':
+      notify('item/completed', { ...context, item: message('字'.repeat(8001)) })
+      return completed('completed', [message('重复事件')])
     case 'monitor': {
       const command = {
         type: 'commandExecution',
@@ -258,7 +265,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
         : { type: 'readOnly', networkAccess: scenario === 'network' }
       if (scenario === 'wrong-path') thread.cwd = '/'
       success(id, {
-        thread,
+        thread: { ...thread, ephemeral: scenario !== 'persisted' && params.ephemeral },
         cwd,
         sandbox,
         approvalPolicy: params.approvalPolicy,

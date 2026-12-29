@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { ensure } from './store/index.js'
 import type { Grant } from './domain/offices.js'
 
-function projectPath(path: string) {
+export function projectPath(path: string) {
   let parent = resolve(path)
   const rest: string[] = []
   while (!existsSync(parent)) {

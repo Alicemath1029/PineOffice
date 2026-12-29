@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { checkout, createSample } from '../../apps/server/checkout/index.js'
 import { createProviderAdapter } from '../../apps/server/providers/cli.js'
@@ -50,6 +50,52 @@ async function workspace(t: TestContext) {
 const never = () => {
   throw new Error('不得启动模型')
 }
+
+test('通用任务经容器核验完整文字，不加载项目或执行文件提案', live, async (t) => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'pine-isolation-text-')))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const activity: unknown[] = []
+  const options: CodexOptions = {
+    cwd,
+    provider: 'gemini',
+    textOnly: true,
+    write: false,
+    tools: ['read'],
+    prompt: '整理会议纪要\n' + '文字🌲@'.repeat(5400),
+    assertOwned: async () => assert.fail('不得加载项目'),
+    onApproval: async () => assert.fail('不得申请权限'),
+    onIdentity() {},
+    onMessage() {},
+    onActivity: (event) => activity.push(event),
+  }
+  let launched = 0
+  const start = (o: CodexOptions): CodexRun => {
+    launched++
+    assert.equal(o.prompt, options.prompt)
+    assert.equal(o.textOnly, true)
+    assert.equal(o.onProposal, undefined)
+    assert.deepEqual(o.tools, ['read'])
+    assert.equal(o.write, false)
+    return {
+      result: Promise.resolve({ status: 'completed', text: '会议结论' }),
+      async interrupt() {},
+      async steer() {},
+      dispose() {},
+    }
+  }
+  for (const bad of [{ ...options, tools: ['read', 'shell'] } as CodexOptions, { ...options, write: true }])
+    assert.equal((await startIsolated(bad, policy, start, never).result).status, 'failed')
+  assert.equal((await startIsolated(options, defaultIsolation(), start, never).result).status, 'failed')
+  assert.equal(launched, 0)
+  assert.deepEqual(await startIsolated(options, policy, start, never).result, {
+    status: 'completed',
+    text: '会议结论',
+  })
+  assert.deepEqual(activity, [{ type: 'snapshot', count: 1, skipped: 0, isolated: true }])
+  assert.equal(launched, 1)
+  assert.deepEqual(await readdir(cwd), [])
+})
+
 const content = 'h1 { color: green; }\n'
 const mock =
   (path = 'style.css') =>

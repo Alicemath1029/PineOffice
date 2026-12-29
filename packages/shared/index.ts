@@ -120,6 +120,7 @@ export interface Directory {
   isPrimary: boolean
 }
 export interface Lobby {
+  generalEnabled?: boolean
   learningEnabled?: boolean
   storage?: 'git' | 'layerfs'
   account?: import('./access.js').Access
@@ -140,6 +141,7 @@ export interface Employee {
 export type TaskStatus =
   'draft' | 'active' | 'changes_requested' | 'in_review' | 'accepted' | 'cancelled' | 'answered'
 export interface Task {
+  general?: import('./general.js').GeneralSummary
   goalId?: string
   goalManaged?: boolean
   id: string
@@ -193,7 +195,8 @@ export interface Run {
   kind: 'implementation' | 'review' | 'verification'
   attempt: number
   status: RunStatus
-  mode: Method | 'verify' | 'report'
+  role?: string
+  mode: Method | 'verify' | 'report' | 'general'
   revisionId: string | null
   createdAt: number
   endedAt: number | null

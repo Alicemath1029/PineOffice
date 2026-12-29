@@ -9,6 +9,7 @@ services:
         NPM_CONFIG_REGISTRY: ${NPM_CONFIG_REGISTRY:-https://registry.npmjs.org}
     environment:
       PINE_PUBLIC_ORIGIN: https://${PINE_HOST:?Set PINE_HOST to your hostname}
+      PINE_ENTRY_SOCKET: /tmp/pine-owner/entry.sock
       TZ: ${PINE_TIME_ZONE:-Asia/Shanghai}
     restart: unless-stopped
     init: true
@@ -32,7 +33,11 @@ services:
         - CMD
         - node
         - -e
-        - "require('node:http').get({host:'127.0.0.1',port:4173,path:'/',headers:{Host:new URL(process.env.PINE_PUBLIC_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+        - >-
+          require('node:http').get({
+            host: '127.0.0.1', port: 4173, path: '/health/ready',
+            headers: { Host: new URL(process.env.PINE_PUBLIC_ORIGIN).host }
+          }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))
       interval: 15s
       timeout: 5s
       start_period: 5s
@@ -49,7 +54,8 @@ services:
       target: proxy
     depends_on:
       studio:
-        condition: service_healthy
+        # Keep read-only history reachable if the studio reports degraded readiness.
+        condition: service_started
     environment:
       PINE_HOST: ${PINE_HOST:?Set PINE_HOST to your hostname}
     restart: unless-stopped
@@ -67,6 +73,17 @@ services:
       - tls_data:/data
       - tls_config:/config
     networks: [backend,edge]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 4
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "2"
     ports:
       - "80:80"
       - "443:443"

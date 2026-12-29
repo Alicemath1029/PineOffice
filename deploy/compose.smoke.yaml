@@ -24,6 +24,22 @@ services:
         printf '%s\n' '<!doctype html><meta charset=utf-8><h1>Read only</h1>' > index.html
         git add index.html
         git -c user.email=fixture@pine.invalid -c user.name=Smoke commit -qm fixture
+  mobile:
+    image: ${COMPOSE_PROJECT_NAME}-studio
+    pull_policy: never
+    profiles: [smoke]
+    networks: [backend]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./playwright-seccomp.json
+    shm_size: 256m
+    mem_limit: 1g
+    pids_limit: 160
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=256m,mode=1777
   proxy:
     restart: "no"
     ports: !override

@@ -3,7 +3,7 @@ import { migrations } from '../../apps/server/store/migrations.js'
 import { Releases } from '../../apps/server/domain/releases.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { setup } from './fixture.js'
 import { planIntegration } from '../../apps/server/domain/integration.js'
@@ -280,25 +280,38 @@ test('v11 旧候选升级后可下载并核对未知发布，不能冒用当前�
   f.behavior.dropReply = true
   await assert.rejects(f.releases.publish(f.w, lost.body), /lost reply/)
   const office = await f.restart((data) => {
-    // Strip objects added after v11 from this closed, disposable fixture. The startup
-    // code checks the complete v11 schema and backs it up before migration.
-    const db = new DatabaseSync(join(data, 'studio.sqlite'))
-    const previous = new DatabaseSync(':memory:')
+    // The current tasks/runs CHECK constraints differ from v11. Materialize
+    // the historical schema from its own migrations, then project only the
+    // columns it knew from the closed fixture. Never alter startup validation.
+    const file = join(data, 'studio.sqlite')
+    const source = join(data, 'fixture-source.sqlite')
+    renameSync(file, source)
+    writeFileSync(file, '', { mode: 0o600, flag: 'wx' })
+    const db = new DatabaseSync(file)
     try {
-      for (const sql of migrations.slice(0, 11)) previous.exec(sql)
-      db.exec('PRAGMA foreign_keys=OFF')
-      for (const type of ['trigger', 'table']) {
-        const names = (d: DatabaseSync) =>
-          d
-            .prepare('SELECT name FROM sqlite_schema WHERE type=?')
-            .all(type)
-            .map((r) => String(r.name))
-        const keep = new Set(names(previous))
-        for (const name of names(db)) if (!keep.has(name)) db.exec('DROP ' + type + ' "' + name + '"')
+      db.prepare('ATTACH DATABASE ? AS fixture').run(source)
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN;')
+      for (const sql of migrations.slice(0, 11)) db.exec(sql)
+      const objects = (kind: string) =>
+        db
+          .prepare("SELECT name,sql FROM main.sqlite_schema WHERE type=? AND name NOT GLOB 'sqlite_*'")
+          .all(kind)
+      const triggers = objects('trigger')
+      // These are completed historical rows. Do not fire insert-time side effects again.
+      for (const { name } of triggers) db.exec(`DROP TRIGGER main."${name}"`)
+      for (const { name } of objects('table')) {
+        const fields = db
+          .prepare(`PRAGMA main.table_info("${name}")`)
+          .all()
+          .map((col) => `"${col.name}"`)
+          .join(',')
+        db.exec(`DELETE FROM main."${name}";
+          INSERT INTO main."${name}" (${fields}) SELECT ${fields} FROM fixture."${name}" ORDER BY rowid`)
       }
-      db.exec('PRAGMA user_version=11')
+      for (const { sql } of triggers) db.exec(String(sql))
+      db.exec('PRAGMA user_version=11; COMMIT; PRAGMA foreign_keys=ON')
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
     } finally {
-      previous.close()
       db.close()
     }
   })

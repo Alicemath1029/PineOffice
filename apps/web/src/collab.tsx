@@ -761,7 +761,8 @@ export function Collab({ s, close, open, initialId }: Props) {
   const viewer = lobby?.account?.role === 'viewer'
   const writable =
     !viewer && !lobby?.readOnly && s.workspace.status !== 'archived' && network === 'online' && !error
-  const task = s.tasks.find((t) => t.id === (id ?? data?.plans[0]?.taskId)) ?? s.tasks[0]
+  const tasks = s.tasks.filter((t) => !t.general)
+  const task = tasks.find((t) => t.id === (id ?? data?.plans[0]?.taskId)) ?? tasks[0]
   const groups = data?.plans.filter((p) => p.taskId === task?.id) ?? []
   const current = tab ?? (groups.length ? 2 : isOwner ? 0 : 1)
   const ready = useDetail(current === 1 ? task?.id : undefined)
@@ -786,7 +787,7 @@ export function Collab({ s, close, open, initialId }: Props) {
         {!data ? (
           !error && <p>正在读取协作记录…</p>
         ) : !task ? (
-          <p>{viewer ? '还没有工单。' : '请先创建一张工单作为团队目标。'}</p>
+          <p>这里可为研发工单安排协作。通用任务请在工单详情查看分工。</p>
         ) : (
           <>
             <div className="coop-context">
@@ -800,7 +801,7 @@ export function Collab({ s, close, open, initialId }: Props) {
                     seedPlan(undefined)
                   }}
                 >
-                  {s.tasks.map((t) => (
+                  {tasks.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.title}
                     </option>

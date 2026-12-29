@@ -1,3 +1,4 @@
+import { registerGeneral } from './general.js'
 import { statePage } from '../domain/state.js'
 import { ManagedControl } from './managed.js'
 import { registerLearning } from './learning.js'
@@ -69,6 +70,20 @@ interface Config {
   picker?: (write: boolean) => Promise<string | null>
   start?: typeof startCodex
 }
+export function siteOrigin(publicOrigin?: string) {
+  if (publicOrigin === undefined) return undefined
+  const remote = URL.parse(publicOrigin)
+  ensure(
+    remote &&
+      remote.protocol === 'https:' &&
+      remote.origin === publicOrigin &&
+      remote.username === '' &&
+      remote.password === '',
+    '远程入口必须使用完整 HTTPS 源地址。',
+  )
+  return remote
+}
+
 export async function createApp(config: Config) {
   if (config.managed)
     ensure(
@@ -81,15 +96,7 @@ export async function createApp(config: Config) {
         config.storage !== 'git',
       '受管演练不允许外部权限。',
     )
-  const remote = config.publicOrigin ? new URL(config.publicOrigin) : undefined
-  if (remote)
-    ensure(
-      remote.protocol === 'https:' &&
-        remote.origin === config.publicOrigin &&
-        remote.username === '' &&
-        remote.password === '',
-      '远程入口必须使用完整 HTTPS 源地址。',
-    )
+  const remote = siteOrigin(config.publicOrigin)
   preflight(config.data, config.grants ?? [])
   const git = config.storage === 'git' ? await import('../workspace/git-backend.js') : undefined
   const db = new Store(config.data, config.managed)
@@ -111,11 +118,18 @@ export async function createApp(config: Config) {
     exposeHeadRoutes: false,
     forceCloseConnections: 'idle',
   })
-  let ticket = secret()
-  const expires = Date.now() + 10 * 60 * 1000
+  const entries = new Map<string, number>()
+  const issueEntry = () => {
+    for (const [key, expires] of entries) if (expires <= Date.now()) entries.delete(key)
+    if (entries.size >= 8) entries.delete(entries.keys().next().value!)
+    const key = secret()
+    entries.set(key, Date.now() + 10 * 60 * 1000)
+    return key
+  }
+  const ticket = issueEntry()
   const sessions = new Map<string, { csrf: string; expires: number; account?: Access; key: string }>()
   const actions = new WeakMap<FastifyRequest, Access>()
-  const streams = new Map<() => void, string | undefined>()
+  const streams = new Map<() => void, { key: string; account?: Access }>()
   const cookieName = 'pine_' + secret().slice(0, 12)
   const issueSession = (account?: Access) => {
     const key = secret(),
@@ -128,7 +142,7 @@ export async function createApp(config: Config) {
   // no reusable HTTP ticket, account selection or change to write admission.
   const renewManagedSession = managed
     ? () => {
-        ensure(!ticket && sessions.size === 1, '受管实例尚未完成登录。')
+        ensure(!entries.size && sessions.size === 1, '受管实例尚未完成登录。')
         sessions.clear()
         return issueSession()
       }
@@ -142,7 +156,11 @@ export async function createApp(config: Config) {
   }
   const session = (q: FastifyRequest) => {
     const value = currentSession(q)
-    ensure(value && value.expires > Date.now(), '请使用启动终端给出的本机入口重新连接。', 401)
+    ensure(
+      value && value.expires > Date.now(),
+      remote ? '请使用服务器生成的新入口或有效的项目访问链接。' : '请使用启动终端给出的本机入口重新连接。',
+      401,
+    )
     return value
   }
   api.setErrorHandler((error: unknown, _q, reply) => {
@@ -159,7 +177,7 @@ export async function createApp(config: Config) {
     res.headers(headers).header('Cache-Control', 'no-store')
     const host = remote?.host ?? '127.0.0.1:' + q.raw.socket.localPort
     const origin = remote?.origin ?? 'http://' + host
-    ensure(q.headers.host === host, '仅限本机访问。', 403)
+    ensure(q.headers.host === host, remote ? '服务地址不匹配。' : '仅限本机访问。', 403)
     const mutating = q.method !== 'GET' && q.method !== 'HEAD'
     ensure((!mutating && !q.headers.origin) || q.headers.origin === origin, '访问来源无效。', 403)
     ensure(
@@ -174,10 +192,13 @@ export async function createApp(config: Config) {
       ensure(q.headers['content-type']?.split(';')[0] === 'application/json', '请使用 JSON。', 415)
     if (path === '/api/session' && q.method === 'POST') return
     const auth = session(q)
+    if (!mutating && q.headers['x-pine-csrf'] !== undefined)
+      ensure(q.headers['x-pine-csrf'] === auth.csrf, '登录已切换，请重新连接。', 401)
     if (remote)
       ensure(
-        !/\/(maintenance|goals|emergency|learning|versions\/workspaces)(?:\/|$)/.test(path) &&
-          !/\/versions\/(?:decide|:id\/decision-preview|(?:branches\/)?:id\/reconcile)$/.test(path),
+        !/\/(maintenance|goals|emergency|learning|git|isolation|roots\/pick|versions\/workspaces)(?:\/|$)/.test(
+          path,
+        ) && !/\/versions\/(?:decide|:id\/decision-preview|(?:branches\/)?:id\/reconcile)$/.test(path),
         '该操作仅支持本机所有者。',
         403,
       )
@@ -185,7 +206,11 @@ export async function createApp(config: Config) {
       if (mutating) actions.set(q, auth.account)
       authorize(q, path, auth.account, mutating)
     }
-    ensure(!mutating || !db.readOnly, '数据库升级未完成。当前仅可查看记录。', 503)
+    ensure(
+      !mutating || !db.readOnly || path === '/api/session/end',
+      '数据库升级未完成。当前仅可查看记录。',
+      503,
+    )
     ensure(!mutating || q.headers['x-pine-csrf'] === auth.csrf, '请求凭据已失效。', 403)
     if (mutating) managed?.admit(res)
   })
@@ -226,12 +251,14 @@ export async function createApp(config: Config) {
       if (a.account?.id === id) {
         a.expires = 0
         sessions.delete(key)
+        for (const [close, stream] of streams) if (stream.key === key) close()
       }
   })
   api.post('/api/session/end', async (q, res) => {
     const auth = session(q)
     auth.expires = 0
     sessions.delete(auth.key)
+    for (const [close, stream] of streams) if (stream.key === auth.key) close()
     res.header(
       'Set-Cookie',
       cookieName + '=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0' + (remote ? '; Secure' : ''),
@@ -242,10 +269,12 @@ export async function createApp(config: Config) {
     const value = z.strictObject({ ticket: z.string().min(24) }).parse(q.body)
     const account = managed ? undefined : issueLink(db, value.ticket)
     ensure(
-      account || (ticket && value.ticket === ticket && Date.now() < expires),
+      account || (entries.get(value.ticket) ?? 0) > Date.now(),
       value.ticket.startsWith('pine_')
         ? '项目访问链接已无效、过期或撤销，请联系项目所有者。'
-        : '本机入口已使用或已过期，请重新启动服务。',
+        : remote
+          ? '入口已使用或过期，请向服务器管理员申请新入口。'
+          : '本机入口已使用或已过期，请重新启动服务。',
       401,
     )
     for (const [key, a] of sessions) if (a.expires <= Date.now()) sessions.delete(key)
@@ -254,16 +283,24 @@ export async function createApp(config: Config) {
     const current = currentSession(q)
     if (current) {
       ensure(
-        account && current.account?.id === account.id,
+        current.account?.id === account?.id,
         '此浏览器已登录其他账号。请在独立的浏览器个人资料或无痕窗口中打开新链接。重新连接将返回原账号。',
         409,
       )
+      if (!account) entries.delete(value.ticket)
       return { csrf: current.csrf }
     }
     if (account) {
       const logins = [...sessions.values()].filter((a) => a.account?.id === account.id)
       ensure(logins.length < 8 && sessions.size < 240, '此账号已经登录多个窗口，请先退出不用的会话。', 429)
-    } else ticket = ''
+    } else {
+      ensure(
+        [...sessions.values()].filter((s) => !s.account).length < 16,
+        '已达到所有者设备上限，请先退出其他设备。',
+        429,
+      )
+      entries.delete(value.ticket)
+    }
     const { cookie, csrf, expiresAt } = issueSession(account)
     res.header(
       'Set-Cookie',
@@ -276,6 +313,7 @@ export async function createApp(config: Config) {
   })
   const lifetime = new AbortController()
   const reason = analyst(offices, queue, lifetime.signal)
+  if (!managed && db.version >= 15) registerGeneral(api, queue)
   registerCollab(api, offices, queue, reason)
   registerMeetings(api, offices, reason)
   registerGrowth(api, offices)
@@ -311,11 +349,16 @@ export async function createApp(config: Config) {
     q.raw.socket.setTimeout(130_000)
     return offices.pick(params(q).workspaceId, contract.selectRoot.parse(q.body))
   })
+  if (!managed)
+    api.get('/health/ready', async (_q, res) => {
+      const ready = !db.readOnly && db.db.isOpen && !!db.one('SELECT 1 FROM workspaces LIMIT 1')
+      return res.code(ready ? 200 : 503).send({ ready })
+    })
   api.get('/api/session', async (q) => ({ csrf: session(q).csrf }))
   api.get('/api/workspaces', async (q) => {
     if (managed) return managed.lobby(q.query)
     const { account } = session(q),
-      lobby = offices.lobby()
+      lobby = { ...offices.lobby(), ...(db.version >= 15 ? { generalEnabled: true } : {}) }
     if (!account)
       return remote
         ? { ...lobby, remote: true }
@@ -336,7 +379,11 @@ export async function createApp(config: Config) {
   })
   api.get(space + '/state', async (q) => {
     const w = params(q).workspaceId
-    return Object.keys(q.query as object).length ? statePage(offices, w, q.query) : offices.snapshot(w)
+    const state = Object.keys(q.query as object).length
+      ? statePage(offices, w, q.query)
+      : offices.snapshot(w)
+    // Members follow run statuses. Only the owner reviews approval details.
+    return session(q).account ? { ...state, approvals: [] } : state
   })
   api.get(space + '/roots/:id', async (q) => {
     const { workspaceId: w, id } = params(q)
@@ -451,7 +498,8 @@ export async function createApp(config: Config) {
     const auth = session(q)
     if (auth.account)
       ensure(
-        streams.size < 28 && [...streams.values()].filter((id) => id === auth.account?.id).length < 6,
+        streams.size < 28 &&
+          [...streams.values()].filter((a) => a.account?.id === auth.account?.id).length < 6,
         '项目连接过多，请关闭部分窗口。',
         429,
       )
@@ -500,7 +548,7 @@ export async function createApp(config: Config) {
     }
     const timer = setInterval(() => push(': ping\n\n'), 12_000)
     out.once('close', done)
-    streams.set(done, auth.account?.id)
+    streams.set(done, auth)
     db.listeners.add(send)
     push('retry: 1500\n\n')
     if (recent.length > 2000 || after > latest) push('event: reset\ndata: {}\n\n')
@@ -528,7 +576,16 @@ export async function createApp(config: Config) {
       if (!db.readOnly) queue.recover(!remote)
       timers.start()
     }
-    return { api, ticket, offices, queue, timers, managed, renewManagedSession }
+    return {
+      api,
+      ticket,
+      offices,
+      queue,
+      timers,
+      managed,
+      renewManagedSession,
+      issueEntry: managed ? undefined : issueEntry,
+    }
   } catch (err) {
     await api.close()
     throw err

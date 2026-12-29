@@ -1,3 +1,4 @@
+import { generalTask } from './general.js'
 import type { z } from 'zod'
 import { requireRunning } from './emergency.js'
 import type { OfficeEvent } from '../../../packages/shared/index.js'
@@ -130,6 +131,7 @@ export class CollaborationService {
   }
   private task(w: string, id: string, version?: number) {
     ensure(this.s.office(w).status !== 'archived', '办公室已归档。')
+    ensure(!generalTask(this.s, id), '请在通用工单中查看协作分工。')
     const task = this.s.task(w, id)
     if (version !== undefined) ensure(task.version === version, '工单已变更，请核对后再试。')
     return task

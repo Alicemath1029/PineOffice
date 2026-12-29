@@ -91,6 +91,59 @@ function setup(t: TestContext, scenario: string) {
   }
 }
 
+test('通用文字会话禁用工具、网络、续接和项目上下文，拒绝越权事件', async (t) => {
+  const options: Partial<CodexOptions> = { textOnly: true, prompt: '整理会议纪要', tools: ['read'] }
+  const f = setup(t, 'early')
+  assert.deepEqual(await f.run(false, options).result, { status: 'completed', text: '提前到达的回复' })
+  const trace = f.trace()
+  const thread = trace.find((e) => e.method === 'thread/start').params
+  assert.equal(thread.ephemeral, true)
+  assert.equal(thread.approvalPolicy, 'never')
+  assert.match(thread.developerInstructions, /文字材料/)
+  assert.doesNotMatch(thread.developerInstructions, /项目|仓库/)
+  const turn = trace.find((e) => e.method === 'turn/start').params
+  assert.deepEqual(turn.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+  assert.deepEqual(turn.input, [{ type: 'text', text: options.prompt, text_elements: [] }])
+  for (const flag of [
+    'features.shell_tool=false',
+    'features.unified_exec=false',
+    'features.computer_use=false',
+    'web_search="disabled"',
+  ])
+    assert.ok(f.launches[0].args.includes(flag))
+  // Its trace file now makes this an invalid work directory.
+  assert.equal((await f.run(false, options).result).status, 'failed')
+  assert.equal(f.launches.length, 1)
+
+  const invalid = setup(t, 'early')
+  assert.equal((await invalid.run(true, options).result).status, 'failed')
+  assert.equal((await invalid.run(false, { ...options, tools: ['read', 'shell'] }).result).status, 'failed')
+  assert.equal(
+    (
+      await invalid.run(false, {
+        ...options,
+        resume: { threadId: 'other', input: 1, output: 1, cached: 0 },
+      }).result
+    ).status,
+    'failed',
+  )
+  assert.equal((await invalid.run(false, { ...options, onProposal() {} }).result).status, 'failed')
+  assert.equal(invalid.launches.length, 0)
+  assert.equal((await setup(t, 'persisted').run(false, options).result).status, 'failed')
+  assert.equal((await setup(t, 'network').run(false, options).result).status, 'failed')
+  assert.equal((await setup(t, 'monitor').run(false, options).result).status, 'unknown')
+  assert.deepEqual(await setup(t, 'text-limit').run(false, options).result, {
+    status: 'completed',
+    text: '🌲'.repeat(4000),
+  })
+  for (const scenario of ['text-over', 'text-over-stream']) {
+    const result = await setup(t, scenario).run(false, options).result
+    assert.equal(result.status, 'failed')
+    assert.match(result.text, /8000/)
+  }
+  assert.equal((await setup(t, 'text-over').run().result).status, 'completed')
+})
+
 test('Codex 工位只显示本轮程序名、退出码和文件操作计数，不透出命令、工具输出和隐藏推理', async (t) => {
   const f = setup(t, 'monitor')
   const activity: unknown[] = [],

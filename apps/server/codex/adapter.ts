@@ -1,3 +1,4 @@
+import { readdirSync } from 'node:fs'
 import { Approvals, type ApprovalHooks } from './approvals.js'
 import type { ModelActivity } from '../domain/monitor.js'
 import { answer, canonical, guardrails, sandboxPolicy, validId } from './policy.js'
@@ -13,6 +14,8 @@ import {
 } from './transport.js'
 
 export interface CodexOptions extends ApprovalHooks {
+  /** A single, ephemeral text request. No project snapshot, tools or proposals. */
+  textOnly?: boolean
   provider?: 'claude' | 'gemini' | 'codex'
   resume?: { threadId: string; input: number; output: number; cached: number }
   model?: string
@@ -30,6 +33,18 @@ export interface CodexOptions extends ApprovalHooks {
   onMessage(message: string): void
   onActivity?(action: ModelActivity): void
   onScreen?(frame: Partial<import('../../../packages/shared/index.js').ScreenFrame>): void
+}
+
+export function verifyTextOnly(o: CodexOptions) {
+  if (
+    o.write !== false ||
+    o.resume ||
+    o.onProposal ||
+    o.tools?.length !== 1 ||
+    o.tools[0] !== 'read' ||
+    readdirSync(canonical(o.cwd)).length
+  )
+    throw new CodexError('通用任务只允许在空目录中处理文字，不能恢复会话或启用工具。')
 }
 
 export interface CodexResult {
@@ -56,25 +71,35 @@ const unknown = (): CodexResult => ({
 })
 const interrupted = (): CodexResult => ({ status: 'interrupted', text: '本次执行已停止。' })
 
-function modelText(item: unknown, cwd: string, proposal?: CodexOptions['onProposal']) {
+function modelText(item: unknown, cwd: string, last: string | null, options?: CodexOptions): string | null {
+  // An oversized final answer invalidates the entire text delivery, even
+  // when the stream and turn completion contain different message lists.
+  if (last === null) return null
   if (
     record(item) &&
     item.type === 'agentMessage' &&
     typeof item.text === 'string' &&
     (item.phase === 'final_answer' || item.phase == null)
   ) {
+    if (options?.textOnly && item.text.length > 8000) return null
+    const proposal = options?.onProposal
     if (proposal) {
       // Do not run code through display redaction or truncation before validation.
       // Overlong responses invalidate any previously received proposal.
       proposal(Buffer.byteLength(item.text) <= 1024 * 1024 ? item.text : '')
       return '已收到待核验的隔离方案。'
     }
-    return answer(item.text, cwd)
+    return answer(item.text, cwd) || last
   }
-  return ''
+  return last
 }
 
-function terminal(turn: Row, cwd: string, last = '', proposal?: CodexOptions['onProposal']): CodexResult {
+const textItem = (item: unknown) =>
+  record(item) &&
+  ['userMessage', 'agentMessage', 'reasoning', 'plan', 'contextCompaction'].includes(String(item.type))
+
+function terminal(turn: Row, cwd: string, last: string | null = '', options?: CodexOptions): CodexResult {
+  if (options?.textOnly && Array.isArray(turn.items) && !turn.items.every(textItem)) return unknown()
   if (turn.status === 'interrupted') return interrupted()
   if (turn.status === 'failed') {
     const reason =
@@ -90,8 +115,9 @@ function terminal(turn: Row, cwd: string, last = '', proposal?: CodexOptions['on
     return { status: 'failed', text }
   }
   if (turn.status !== 'completed' || turn.error != null) return unknown()
-  if (Array.isArray(turn.items))
-    for (const item of turn.items) last = modelText(item, cwd, proposal) || last
+  if (Array.isArray(turn.items)) for (const item of turn.items) last = modelText(item, cwd, last, options)
+  if (last === null) return { status: 'failed', text: '文字成果超过 8000 个字符，请缩短或拆分任务。' }
+  if (options?.textOnly && !last) return { status: 'failed', text: '本次未收到文字成果。' }
   return { status: 'completed', text: last || '本轮执行已结束，未收到可显示的最终回复。' }
 }
 
@@ -112,7 +138,7 @@ class Run implements CodexRun {
   private cwd = ''
   private threadId?: string
   private turnId?: string
-  private lastAnswer = ''
+  private lastAnswer: string | null = ''
   private lastActivity = ''
   private diffFiles = 0
   private requests: Frame[] = []
@@ -133,6 +159,7 @@ class Run implements CodexRun {
       runtime,
       (method, params, id) => this.receive({ method, params, id }),
       (reason) => this.lost(reason),
+      options.textOnly,
     )
     this.deadline = setTimeout(() => {
       this.grace = setTimeout(() => this.lost(unavailable()), 10_000)
@@ -145,6 +172,7 @@ class Run implements CodexRun {
     const { prompt, write } = this.options
     const task = input(prompt)
     if (typeof write !== 'boolean') throw unavailable()
+    if (this.options.textOnly) verifyTextOnly(this.options)
     if (
       this.options.onProposal &&
       (write || this.options.resume || this.options.tools?.length !== 1 || this.options.tools[0] !== 'read')
@@ -188,7 +216,7 @@ class Run implements CodexRun {
     this.options.onIdentity(this.threadId, this.turnId)
     for (const frame of this.requests.splice(0)) this.receive(frame)
     if (!this.done && turn.status !== 'inProgress')
-      this.finish(terminal(turn, this.cwd, this.lastAnswer, this.options.onProposal))
+      this.finish(terminal(turn, this.cwd, this.lastAnswer, this.options))
   }
 
   private receive(frame: Frame) {
@@ -230,6 +258,7 @@ class Run implements CodexRun {
       return
     }
     if (matches && method === 'turn/diff/updated' && typeof params.diff === 'string') {
+      if (this.options.textOnly && params.diff) return this.finish(unknown())
       const files = params.diff.match(/^diff --git /gm)?.length ?? 0
       if (files && files !== this.diffFiles) this.options.onActivity?.({ type: 'diff', files })
       this.diffFiles = files
@@ -238,12 +267,13 @@ class Run implements CodexRun {
     }
     if (method === 'serverRequest/resolved') return this.approvals.resolved(params.requestId)
     if (method === 'turn/completed' && record(params.turn) && params.turn.id === this.turnId) {
-      this.finish(terminal(params.turn, this.cwd, this.lastAnswer, this.options.onProposal))
+      this.finish(terminal(params.turn, this.cwd, this.lastAnswer, this.options))
       return
     }
     if (!matches || !record(params.item) || (method !== 'item/started' && method !== 'item/completed'))
       return
     const item = params.item
+    if (this.options.textOnly && !textItem(item)) return this.finish(unknown())
     this.approvals.track(method, item)
     if (item.type === 'commandExecution') {
       const name =
@@ -287,7 +317,7 @@ class Run implements CodexRun {
       this.options.onActivity?.({ type: 'files', state, ...counts })
     }
     if (method === 'item/completed') {
-      this.lastAnswer = modelText(item, this.cwd, this.options.onProposal) || this.lastAnswer
+      this.lastAnswer = modelText(item, this.cwd, this.lastAnswer, this.options)
     } else {
       const message =
         item.type === 'commandExecution'
@@ -323,7 +353,8 @@ class Run implements CodexRun {
 
   async steer(text: string) {
     const stale = () => new CodexError('本轮已结束或暂时无法追加，请刷新后核对。')
-    if (this.done || this.stopping || !this.rpc || !this.threadId || !this.turnId) throw stale()
+    if (this.options.textOnly || this.done || this.stopping || !this.rpc || !this.threadId || !this.turnId)
+      throw stale()
     try {
       const response = await this.rpc.request('turn/steer', {
         threadId: this.threadId,

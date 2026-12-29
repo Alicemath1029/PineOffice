@@ -20,6 +20,10 @@ import Foundation
         precondition(!origin.allows(URL(string:"http://127.0.0.1:4217@malicious.test/")!))
         precondition(origin.artifact(URL(string:"http://127.0.0.1:4217/api/workspaces/w/artifacts/a")!))
         precondition(!origin.artifact(URL(string:"http://127.0.0.1:4217/api/workspaces/w/state")!))
+        let text = "http://127.0.0.1:4217/api/workspaces/w/general/t/"+String(repeating:"a",count:64)+"/download"
+        precondition(origin.artifact(URL(string:text)!))
+        precondition(!origin.artifact(URL(string:text+"?q=1")!))
+        precondition(!origin.artifact(URL(string:text.replacingOccurrences(of:"4217",with:"4218"))!))
         precondition(Origin.pullRequest(URL(string:"https://github.com/example/studio/pull/3")!))
         precondition(!Origin.pullRequest(URL(string:"https://github.com/example/studio/pull/3?ref=1")!))
         let parent = URL(fileURLWithPath:args[3]).deletingLastPathComponent().resolvingSymlinksInPath()

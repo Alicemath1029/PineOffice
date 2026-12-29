@@ -8,7 +8,20 @@ https://{$PINE_HOST} {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
 	}
-	reverse_proxy studio:4173 {
-		flush_interval -1
+	encode /assets/* zstd gzip
+	# Caddy flushes text/event-stream immediately and cancels upstream on disconnect.
+	reverse_proxy studio:4173
+}
+
+# Private upstream probe. External monitoring must also verify the public TLS site.
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	handle /health/ready {
+		reverse_proxy studio:4173 {
+			header_up Host {$PINE_HOST}
+		}
+	}
+	handle {
+		respond 404
 	}
 }

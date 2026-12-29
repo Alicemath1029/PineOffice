@@ -60,6 +60,19 @@ const requiredTests = [
   'tests/workspace/state.test.ts',
   'tests/http/autonomy.test.ts',
   'tests/http/collab.test.ts',
+  'tests/workspace/general.test.ts',
+  'tests/domain/general-plan.test.ts',
+  'tests/domain/general-migration.test.ts',
+  'tests/codex/adapter.test.ts',
+  'tests/domain/providers.test.ts',
+  'tests/domain/isolation.test.ts',
+  'tests/browser/general.spec.ts',
+  'tests/browser/staff.spec.ts',
+  'tests/http/web-host.test.ts',
+  'tests/domain/host-deployment.test.ts',
+  'tests/browser/https.ts',
+  'tests/browser/mobile-progress.spec.ts',
+  'tests/browser/web-remote.spec.ts',
   'tests/browser/exports.spec.ts',
   'tests/browser/review.spec.ts',
   'tests/browser/history.spec.ts',
@@ -153,6 +166,26 @@ export function capture(source, controller = control) {
   for (const dir of ['apps', 'packages', 'desktop', 'scripts', 'src', 'fixtures'])
     tree(source, dir, product)
   for (const name of ['bridge.mjs', 'index.html', 'docs/contracts/schema.sql']) add(source, name, product)
+  // Freeze only the reviewed deployment files. Never copy host .env files or runtime data.
+  for (const name of [
+    'host/Caddyfile',
+    'host/host.mjs',
+    'host/pine-office.env.example',
+    'host/pine-office.service',
+    'host/README.md',
+    'Caddyfile',
+    'Dockerfile',
+    'Dockerfile.dockerignore',
+    'compose.repo.yaml',
+    'compose.smoke.yaml',
+    'compose.yaml',
+    'playwright-LICENSE.txt',
+    'playwright-seccomp.json',
+    'README.md',
+  ])
+    add(source, 'deploy/' + name, product)
+  for (const name of ['deploy/smoke.mjs', 'deploy/mobile-smoke.mjs', '.github/workflows/deployment.yml'])
+    add(controller, name, policy)
   for (const name of ['bridge.test.mjs', 'docs/contracts/schema.test.mjs']) add(controller, name, tests)
   tree(controller, 'tests', tests)
   for (const name of requiredTests) assert.ok(files.has(name), '缺少控制端测试 ' + name)

@@ -17,7 +17,7 @@ struct Origin: Equatable {
     }
     func artifact(_ url: URL) -> Bool {
         allows(url) && url.path.range(
-            of: #"^/api/workspaces/[a-zA-Z0-9_-]{1,90}/artifacts/[a-zA-Z0-9_-]{1,90}$"#,
+            of: #"^/api/workspaces/[a-zA-Z0-9_-]{1,90}/(?:artifacts/[a-zA-Z0-9_-]{1,90}|general/[a-zA-Z0-9_-]{1,90}/[a-f0-9]{64}/download)$"#,
             options: .regularExpression) != nil && url.query == nil && url.fragment == nil
     }
     static func pullRequest(_ url: URL) -> Bool {

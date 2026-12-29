@@ -4,6 +4,7 @@ import { defaultAppearance } from '../../../packages/shared/staff.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   XIcon,
+  ArrowLeftIcon,
   MonitorIcon,
   WarningCircleIcon,
   StopCircleIcon,
@@ -148,11 +149,13 @@ export function Modal({
   title,
   children,
   close,
+  returnLabel,
   wide = false,
 }: {
   title: string
   children: ReactNode
   close: () => void
+  returnLabel?: string
   wide?: boolean
 }) {
   const Icon = dialogIcons[title] ?? ClipboardTextIcon
@@ -162,7 +165,20 @@ export function Modal({
     const item = ref.current!
     const prev = document.activeElement as HTMLElement | null
     item.showModal()
+    // On touch devices a keyboard can overlay the layout viewport. Keep the
+    // dialog's own scroll area within the part of the screen still visible.
+    const viewport = window.visualViewport
+    const fit = () => {
+      if (!viewport || viewport.scale !== 1) return
+      item.style.setProperty('--visible-height', viewport.height + 'px')
+      item.style.setProperty('--visible-top', viewport.offsetTop + 'px')
+    }
+    fit()
+    viewport?.addEventListener('resize', fit)
+    viewport?.addEventListener('scroll', fit)
     return () => {
+      viewport?.removeEventListener('resize', fit)
+      viewport?.removeEventListener('scroll', fit)
       item.close()
       prev?.focus({ preventScroll: true })
     }
@@ -182,8 +198,14 @@ export function Modal({
     >
       <section className="sheet">
         <div className="sheet-title">
+          {returnLabel && (
+            <button type="button" className="link sheet-return" onClick={close}>
+              <ArrowLeftIcon />
+              {returnLabel}
+            </button>
+          )}
           <h2 id={label}>
-            <Icon weight="duotone" />
+            {!returnLabel && <Icon weight="duotone" />}
             {title}
           </h2>
           <button type="button" className="icon" aria-label="关闭" onClick={close}>
@@ -251,6 +273,15 @@ export function Timeline({
           </div>
         </div>
       ))}
+    </div>
+  )
+}
+
+export function Logo() {
+  return (
+    <div className="logo">
+      <img src="/mark.svg" width={36} height={36} alt="" />
+      <strong>松屿工作室</strong>
     </div>
   )
 }

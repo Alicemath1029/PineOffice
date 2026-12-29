@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -11,16 +11,19 @@ import type { ApprovalRequest, CodexOptions } from '../../apps/server/codex/inde
 type Provider = 'claude' | 'gemini'
 const fakeKey = 'fake-unit-fixture-0123456789'
 const changed = 'h1 { white-space:normal; }\n'
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, textOnly = false) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'pine-provider-test-')))
   t.after(() => rm(base, { recursive: true, force: true }))
   const original = join(base, 'original'),
     cwd = join(base, 'checkout')
-  await createSample(original)
-  await checkout(original, cwd)
+  if (textOnly) await mkdir(cwd)
+  else {
+    await createSample(original)
+    await checkout(original, cwd)
+    await writeFile(join(cwd, '.env'), 'shouldNeverAppear')
+    await writeFile(join(cwd, 'config.ts'), 'const api_key="confidential"')
+  }
   const style = join(cwd, 'style.css')
-  await writeFile(join(cwd, '.env'), 'shouldNeverAppear')
-  await writeFile(join(cwd, 'config.ts'), 'const api_key="confidential"')
   const trace = join(base, 'trace.json')
   const binary = join(base, 'local-provider')
   await writeFile(
@@ -59,10 +62,11 @@ else if(id==='sleep')setTimeout(()=>{},30000)
 else if(id==='stderr'){process.stderr.write(env.GEMINI_API_KEY||env.ANTHROPIC_API_KEY);process.exit(1)}
 else if(id==='leak'){proposal.summary=env.GEMINI_API_KEY||env.ANTHROPIC_API_KEY;process.stdout.write(JSON.stringify({response:JSON.stringify(proposal)}))}
 else{
- const answer=JSON.stringify(proposal)
+ const answer=id==='text'?'邀请函正文':id==='blank'?' ':JSON.stringify(proposal)
  const result=claude?{type:'result',subtype:'success',is_error:false,result:answer,usage:{input_tokens:10,output_tokens:5,cache_read_input_tokens:3,cache_creation_input_tokens:2},total_cost_usd:0.025}:
  {response:answer,stats:{models:{one:{tokens:{prompt:7,candidates:4,cached:3}},two:{tokens:{prompt:2,candidates:1,thoughts:1}}},tools:{totalCalls:id==='tool'?1:0}}}
   if(id==='missingUsage'){delete result.stats;delete result.usage}
+  if(id==='tool'&&claude)result.permission_denials=[{tool_name:'Read'}]
   if(id==='badUsage'){
     if(claude)result.usage.output_tokens='bad'
     else result.stats.models.two.tokens.prompt=-1
@@ -114,6 +118,40 @@ else{
     }
   return { base, cwd, original, style, rt, start, options, approvals, closed, usage, events, readTrace }
 }
+
+test('Claude 和 Gemini 仅接收本轮文字，保留用量核算且拒绝工具结果', async (t) => {
+  const f = await fixture(t, true)
+  for (const provider of ['gemini', 'claude'] as const) {
+    const o: CodexOptions = {
+      ...f.options(provider, 'text'),
+      textOnly: true,
+      write: false,
+      tools: ['read'],
+      prompt: '起草邀请函 @张先生',
+      assertOwned: async () => assert.fail('不得加载项目'),
+    }
+    const before = f.usage.length
+    assert.deepEqual(await f.start(o).result, { status: 'completed', text: '邀请函正文' })
+    assert.equal(f.usage.length, before + 1)
+    const trace = await f.readTrace()
+    assert.notEqual(trace.cwd, f.cwd)
+    assert.doesNotMatch(trace.payload, /@|项目|summary|files/)
+    assert.deepEqual(JSON.parse(trace.payload.split('\n').at(-1)!), { task: o.prompt })
+    if (provider === 'gemini') {
+      assert.deepEqual(trace.settings.tools.core, [])
+      assert.match(trace.policy, /deny/)
+      assert.match(trace.args[trace.args.indexOf('--prompt') + 1], /文字成果/)
+    } else {
+      assert.equal(trace.args[trace.args.indexOf('--tools') + 1], '')
+      assert.ok(trace.args.includes('--no-session-persistence'))
+    }
+    for (const model of ['tool', 'blank'])
+      assert.equal((await f.start({ ...o, model }).result).status, 'failed')
+    assert.equal((await f.start({ ...o, write: true, tools: ['read', 'write'] }).result).status, 'failed')
+  }
+  assert.deepEqual(f.approvals, [])
+  assert.deepEqual(await readdir(f.cwd), [])
+})
 
 for (const provider of ['gemini', 'claude'] as const) {
   test(provider + ' · 启动失败不计费，缺少用量或只返回部分有效数据时保持未知', async (t) => {

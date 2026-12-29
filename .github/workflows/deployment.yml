@@ -26,5 +26,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24.24.0'
-      - name: Check HTTPS, isolated repositories, previews and recovery on loopback
+      - name: Validate both deployment configurations
+        working-directory: deploy
+        env:
+          PINE_HOST: pine.example.com
+          PINE_REPO: /srv/pine-fixtures/project
+        run: |
+          docker compose -f compose.yaml config --quiet
+          docker compose -f compose.yaml -f compose.repo.yaml config --quiet
+          node --check smoke.mjs
+          node --check mobile-smoke.mjs
+      - name: Verify private entry, HTTPS, mobile sessions, SSE and restart on loopback
         run: node deploy/smoke.mjs

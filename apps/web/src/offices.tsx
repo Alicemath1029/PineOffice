@@ -12,6 +12,7 @@ import {
   ArrowLeftIcon,
 } from '@phosphor-icons/react'
 import type { Snapshot, Lobby, Office, Directory, ImportReview } from '../../../packages/shared/index.js'
+import { generalMember } from '../../../packages/shared/staff.js'
 import { client, useAction } from './client.js'
 import { Avatar, Empty, Modal, Warning } from './ui.js'
 type Props = { s: Snapshot; lobby: Lobby; close: () => void; initial: 'list' | 'manage' | 'hire' }
@@ -472,7 +473,7 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
               void act(async () => {
                 await client.command('/employees', {
                   name: name.trim(),
-                  role: role.trim(),
+                  role: role.trim() || generalMember,
                   expectedVersion: space.version,
                 })
                 close()
@@ -486,17 +487,16 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
             <label>
               岗位
               <input
-                placeholder="例如 交互设计师"
+                placeholder="选填，默认通用成员"
                 maxLength={18}
                 value={role}
                 onChange={(e) => setRole(e.target.value)}
-                required
               />
             </label>
             <p className="sub">
-              新成员将拥有独立工位，可以接受只读分析或实现任务。可在项目中心的员工档案中调整验证和交付负责人。
+              在员工档案中设置擅长的能力。通用任务按需分工，研发任务仍可指定测试与交付负责人。
             </p>
-            <button className="primary" disabled={busy || !name.trim() || !role.trim()}>
+            <button className="primary" disabled={busy || !name.trim()}>
               加入办公室
             </button>
           </form>

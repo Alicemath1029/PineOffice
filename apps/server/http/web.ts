@@ -29,13 +29,33 @@ export function registerWeb(server: FastifyInstance, web: string) {
       })
     }
   }
+  // Installed shortcuts always start at the origin, never at an entry fragment.
+  server.get('/app.webmanifest', async (_, res) =>
+    res.type('application/manifest+json').send({
+      id: '/',
+      start_url: '/',
+      scope: '/',
+      name: '松屿工作室 · Pine Office',
+      short_name: '松屿工作室',
+      lang: 'zh-CN',
+      display: 'standalone',
+      theme_color: '#f6f7f1',
+      background_color: '#f6f7f1',
+      icons: [{ src: '/mark.svg', type: 'image/svg+xml', sizes: 'any' }],
+    }),
+  )
   register('index.html')
   register('mark.svg')
   for (const folder of ['assets', 'portraits']) {
     const path = join(web, folder)
     ensure(lstatSync(path).isDirectory(), '网页产物目录无效。')
     for (const name of readdirSync(path)) {
-      if (/^[A-Za-z0-9_-]+\.(?:js|css|woff2|png|svg)$/.test(name)) register(folder + '/' + name)
+      // Shared icon modules emitted by Vite use names like Check.es-<hash>.js.
+      if (
+        (folder === 'assets' && /^\w+\.es-[\w-]{8}\.js$/.test(name)) ||
+        /^[A-Za-z0-9_-]+\.(?:js|css|woff2|png|svg)$/.test(name)
+      )
+        register(folder + '/' + name)
     }
   }
 }

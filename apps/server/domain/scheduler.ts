@@ -1,3 +1,5 @@
+import { GeneralWorkflow, generalTask } from './general.js'
+import { cancelGeneral, executeGeneral, finishGeneral } from './general-run.js'
 import { ExportRecovery } from './export-recovery.js'
 import { LearningEngine } from './learning.js'
 import { Goals } from './goals.js'
@@ -45,6 +47,7 @@ export class Scheduler {
   readonly integration: Integration
   readonly control: Control
   readonly learning: LearningEngine
+  readonly general: GeneralWorkflow
   readonly goals: Goals
   get inFlightCount() {
     return this.running.size
@@ -66,6 +69,14 @@ export class Scheduler {
     this.control.onFault = (err) => this.halt(err)
     this.learning = new LearningEngine(offices, this.vault)
     this.goals = new Goals(this)
+    this.general = new GeneralWorkflow(offices, (w, t, step) =>
+      this.insert(w, t, {
+        mode: 'general',
+        employee: step.employeeId,
+        base: '',
+        instruction: step.instruction,
+      }),
+    )
   }
   // Recovery never resends a start request. Queued jobs have no external effect yet.
   recover(localOwner = true) {
@@ -129,6 +140,7 @@ export class Scheduler {
       name +
         ' · ' +
         {
+          general: '通用任务',
           sample: '样例演练',
           read: '只读分析',
           write: '修改副本',
@@ -143,6 +155,7 @@ export class Scheduler {
   }
   dispatch(w: string, id: string, input: Input, fromGoal = false) {
     requireRunning(this.s)
+    ensure(!generalTask(this.s, id), '请在通用工单中重新预览分工。')
     ensure(fromGoal || !managed(this.s, id), '目标正在执行，不能手动派发。')
     const s = this.s,
       t = s.task(w, id)
@@ -363,14 +376,24 @@ export class Scheduler {
         s.run('UPDATE runs SET followup=NULL WHERE id=?', r.id)
       })
     while (this.running.size < 3) {
-      // The earliest queued step of a task must finish before any following step can start.
+      // R&D handoffs are serialized. Only verified general steps with no
+      // unfinished dependencies can share a task with another running step.
+      const eligible =
+        s.version >= 15
+          ? `AND (q.mode<>'general' OR EXISTS(
+        SELECT 1 FROM general_steps g WHERE g.run_id=q.id AND NOT EXISTS (
+          SELECT 1 FROM json_each(g.depends_json) dep
+          LEFT JOIN general_steps p ON p.task_id=g.task_id AND p.round=g.round AND p.slot=dep.value
+          LEFT JOIN runs d ON d.id=p.run_id WHERE d.status IS NOT 'completed'
+        )))`
+          : ''
       const r = s.one<DbRun>(
         `SELECT q.* FROM runs q JOIN workspaces w ON q.workspace_id=w.id
-       WHERE q.status='queued' AND w.status='active' AND (q.mode NOT IN ('read','write') OR coalesce((SELECT provider FROM model_runs WHERE run_id=q.id),'codex') IN (SELECT value FROM json_each(?))) AND NOT EXISTS (
-        SELECT 1 FROM runs a WHERE (a.task_id=q.task_id AND a.status='queued' AND a.rowid<q.rowid)
+       WHERE q.status='queued' AND w.status='active' ${eligible} AND (q.mode NOT IN ('read','write') OR coalesce((SELECT provider FROM model_runs WHERE run_id=q.id),'codex') IN (SELECT value FROM json_each(?))) AND NOT EXISTS (
+        SELECT 1 FROM runs a WHERE (q.mode<>'general' AND a.task_id=q.task_id AND a.status='queued' AND a.rowid<q.rowid)
         OR (a.status IN ('starting','running','waiting_approval','cancelling','unknown') AND
-        (a.employee_id=q.employee_id OR a.task_id=q.task_id OR (q.exclusive_write=1 AND q.kind='implementation' AND a.kind='implementation' AND a.root_id=q.root_id)
-         OR (q.workspace_id=a.workspace_id AND q.mode IN ('read','write') AND a.mode IN ('read','write')
+        (a.employee_id=q.employee_id OR (a.task_id=q.task_id AND q.mode<>'general') OR (q.exclusive_write=1 AND q.kind='implementation' AND a.kind='implementation' AND a.root_id=q.root_id)
+         OR (q.workspace_id=a.workspace_id AND q.mode IN ('read','write','general') AND a.mode IN ('read','write','general')
            AND EXISTS (SELECT 1 FROM project_budget b WHERE b.workspace_id=q.workspace_id AND (json_extract(b.settings,'$.tokens')>0 OR json_extract(b.settings,'$.dollars')>0))))))
        ORDER BY coalesce((SELECT b.priority FROM task_board b WHERE b.task_id=q.task_id AND b.workspace_id=q.workspace_id),1) DESC, q.rowid LIMIT 1`,
         JSON.stringify(this.offices.providers),
@@ -387,6 +410,7 @@ export class Scheduler {
           this.end(r, 'failed', retained ? '工作区状态待核对，已保留现场。' + message(e) : message(e))
         })
         .then(async () => {
+          if (r.mode === 'general') return
           const job = s.job(r.workspaceId, r.id)
           if (!this.offices.backend.versions) return
           if (job.status === 'unknown') {
@@ -419,11 +443,24 @@ export class Scheduler {
     if (goal) ensure(goal.active && goal.expiresAt > Date.now(), '目标超时或授权已终止。')
     ensure(!this.closing && !this.stopped(r), cancel)
   }
+  private interruptPeers(w: string, ids: string[]) {
+    // Only interrupt after the transaction has committed the cancellation.
+    for (const id of ids)
+      queueMicrotask(() => {
+        if (!this.control.handles.has(id)) return
+        const job = this.s.job(w, id)
+        if (job.status === 'cancelling') void this.control.interrupt(job).catch((e) => this.halt(e))
+      })
+  }
   private finish(r: DbRun, status: CodexResult['status'], text: string, task?: TaskStatus) {
     const s = this.s,
       w = r.workspaceId,
       t = r.taskId,
       ok = status === 'completed'
+    if (r.mode === 'general') {
+      this.interruptPeers(w, finishGeneral(this.offices, r, status, text))
+      return
+    }
     const current = s.task(w, t)
     const next =
       task ??
@@ -492,15 +529,22 @@ export class Scheduler {
       s.event(
         w,
         'run.running',
-        r.mode === 'report'
-          ? '正在汇总本轮证据。'
-          : r.mode === 'verify'
-            ? '正在准备独立验证。'
-            : '正在创建独立工作副本。',
+        r.mode === 'general'
+          ? '正在准备独立的文字任务。'
+          : r.mode === 'report'
+            ? '正在汇总本轮证据。'
+            : r.mode === 'verify'
+              ? '正在准备独立验证。'
+              : '正在创建独立工作副本。',
         t.id,
         r.id,
       )
     })
+    if (r.mode === 'general') {
+      const result = await executeGeneral(this.offices, this.control, r)
+      if (result.status === 'completed') this.guard(r)
+      return this.end(r, result.status, result.text)
+    }
     const autonomous = this.goals.orchestrator.guard(r)
     if (r.mode === 'report') {
       s.transaction(() => {
@@ -831,6 +875,15 @@ export class Scheduler {
         ['queued', 'running', 'starting', 'waiting_approval'].includes(r.status),
         '运行已结束或停止请求已受理。',
       )
+      if (r.mode === 'general') {
+        if (r.status === 'queued') this.finish(r, 'interrupted', '本轮已中止。')
+        else
+          this.interruptPeers(
+            w,
+            cancelGeneral(s, w, r.taskId).filter((other) => other !== id),
+          )
+        return { id }
+      }
       const working = s.one<DbRun>(
         "SELECT * FROM runs WHERE task_id=? AND status IN ('starting','running','waiting_approval','cancelling','unknown')",
         r.taskId,
@@ -860,6 +913,10 @@ export class Scheduler {
       '此执行器不支持远程核对，请核对后手动释放。',
     )
     ensure(this.offices.codex || body.action === 'release', '离线模式下请手动核对或启用 Codex 后查询。')
+    ensure(
+      body.action === 'release' || this.s.job(w, id).mode !== 'general',
+      '通用任务使用独立短期会话，确认执行器已退出后请手动释放。',
+    )
     const result = await this.control.lookup(w, id, body)
     const s = this.s
     const cmd = s.command(w, 'resolve/' + id, body, () => {

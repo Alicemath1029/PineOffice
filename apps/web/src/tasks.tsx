@@ -1,3 +1,4 @@
+import { GeneralTask } from './general.js'
 import { Speak } from './voice.js'
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { useEffect, useState } from 'react'
@@ -10,8 +11,19 @@ import { Dispatch, type TaskProps } from './dispatch.js'
 import { Running } from './running.js'
 import { Delivery } from './delivery.js'
 export function TaskDialog(
-  props: TaskProps & { monitor: () => void; manage: () => void; integrate?: () => void; goal?: () => void },
+  props: TaskProps & {
+    monitor: () => void
+    manage: () => void
+    integrate?: () => void
+    goal?: () => void
+    returnLabel?: string
+  },
 ) {
+  if (props.t.general) return <GeneralTask {...props} />
+  return <DevelopmentTask {...props} />
+}
+
+function DevelopmentTask(props: Parameters<typeof TaskDialog>[0]) {
   const { s, t, close } = props
   const [older, setOlder] = useState(props.evidence?.revisionId ?? '')
   const runs = forTask(s, t),
@@ -39,11 +51,8 @@ export function TaskDialog(
     t.requirements.length > 0 &&
     t.requirements.every((name) => checks.some((c) => c.caseId === name && c.status === 'passed'))
   const waiting = !t.goalManaged && t.status === 'in_review'
-  const archived =
-    !!props.lobby.account ||
-    s.workspace.status === 'archived' ||
-    !!props.lobby.readOnly ||
-    network !== 'online'
+  const archived = !!props.lobby.account || s.workspace.status === 'archived' || !!props.lobby.readOnly
+  const offline = network !== 'online'
   const actions =
     !t.goalManaged && ['draft', 'cancelled', 'changes_requested', 'answered'].includes(t.status)
   const delivery = s.revisions.some((v) => v.taskId === t.id)
@@ -68,7 +77,12 @@ export function TaskDialog(
       if (decision === 'return') setDispatch(true)
     })
   return (
-    <Modal close={close} wide={delivery && !showDispatch} title={showDispatch ? '派发工单' : '工单详情'}>
+    <Modal
+      close={close}
+      returnLabel={props.returnLabel}
+      wide={delivery && !showDispatch}
+      title={showDispatch ? '派发工单' : '工单详情'}
+    >
       <div className={'pad task-body ' + (delivery && !showDispatch ? 'split' : '')}>
         <div className="stack">
           <div className="row task-meta">
@@ -111,7 +125,7 @@ export function TaskDialog(
           )}
           {t.details && <p className="description">{t.details}</p>}
           {t.feedback && <div className="hint">退回意见　{t.feedback}</div>}
-          {network !== 'online' && <Warning text="连接中断，等待重新同步后再操作。" />}
+          {offline && <Warning text="连接中断，等待重新同步后再操作。" />}
           {showDispatch ? (
             <Dispatch
               key={t.version}
@@ -169,7 +183,7 @@ export function TaskDialog(
               {actions && !archived && (
                 <button
                   className="primary"
-                  disabled={s.workspace.status !== 'active'}
+                  disabled={offline || s.workspace.status !== 'active'}
                   onClick={() => setDispatch(true)}
                 >
                   {t.status === 'draft'
@@ -188,11 +202,15 @@ export function TaskDialog(
                   </h3>
                   {!decision || stale ? (
                     <div className="actions">
-                      <button className="secondary" onClick={() => confirm('return')}>
+                      <button className="secondary" disabled={offline} onClick={() => confirm('return')}>
                         <ArrowClockwiseIcon />
                         退回修改
                       </button>
-                      <button className="primary" disabled={!pass} onClick={() => confirm('accept')}>
+                      <button
+                        className="primary"
+                        disabled={offline || !pass}
+                        onClick={() => confirm('accept')}
+                      >
                         <CheckIcon />
                         验收
                       </button>
@@ -215,7 +233,7 @@ export function TaskDialog(
                         <button className="secondary" onClick={() => choose('')}>
                           取消
                         </button>
-                        <button className="primary" disabled={busy} onClick={submit}>
+                        <button className="primary" disabled={offline || busy} onClick={submit}>
                           {decision === 'accept' ? '确认验收' : '确认退回'}
                         </button>
                       </div>

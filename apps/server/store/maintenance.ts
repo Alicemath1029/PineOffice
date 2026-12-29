@@ -439,6 +439,17 @@ function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
     ),
     '工作区核对、分支清理或发布裁决的命令回执与快照不同，不能回退这些记录。',
   )
+  // Text deliveries have no revision_checkpoints. Protect their source
+  // answers, plans, owner decisions and replay receipts at both restore checks.
+  ensure(
+    sameRows(current, backup, 'general_rounds') &&
+      sameRows(current, backup, 'general_steps') &&
+      sameRows(current, backup, 'general_deliveries') &&
+      sameRows(current, backup, 'tasks', 'WHERE id IN (SELECT task_id FROM general_rounds)') &&
+      sameRows(current, backup, 'runs', "WHERE mode='general'") &&
+      sameRows(current, backup, 'commands', "WHERE name GLOB 'general.*'"),
+    '通用任务的分工、答复、交付或命令回执与快照不同，不能回退这些记录。',
+  )
   // A stopped goal may have no active runs. Never allow a prior generation,
   // spent budget or an earlier emergency state to replace today's records.
   for (const table of [

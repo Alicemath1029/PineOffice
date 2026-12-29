@@ -53,6 +53,7 @@ function setup(t: TestContext) {
   save('dist/packages/shared/index.js', 'export default 1')
   save('dist/web/index.html', '<div id="root"></div>')
   save('dist/web/assets/app.js', 'void 0')
+  save('dist/web/assets/Check.es-Dhv41_F-.js', 'void 0')
   return { dir, build, sealed, dest, save }
 }
 
@@ -67,6 +68,7 @@ test('升级制品 · 离线固定依赖和目录摘要，复制后独立复核�
   save(entry + '.map', 'ignored stale source map')
   assert.equal(pack(build, sealed + '-copy'), expected)
   assert.equal(installArtifact(sealed, dest, expected), expected)
+  assert.ok(existsSync(join(dest, 'dist/web/assets/Check.es-Dhv41_F-.js')))
   for (const path of ['.env', 'scripts', 'node_modules/.pnpm', entry + '.map'])
     assert.ok(!existsSync(join(dest, path)))
   const pkg = JSON.parse(readFileSync(join(dest, 'package.json'), 'utf8'))

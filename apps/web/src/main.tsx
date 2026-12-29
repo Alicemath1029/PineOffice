@@ -1,9 +1,7 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { createRoot } from 'react-dom/client'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Center, isPanel, type Panel } from './center.js'
 import { EmergencyDialog, useEmergency } from './emergency.js'
 import { Monitor, useDeskDisplays, preferredRun } from './monitor.js'
-import { Notes } from './notes.js'
 import {
   SquaresFourIcon,
   NotebookIcon,
@@ -15,7 +13,7 @@ import {
   BuildingsIcon,
   StorefrontIcon,
   MinusIcon,
-  ClockIcon,
+  ActivityIcon,
   SpeakerHighIcon,
   SpeakerSlashIcon,
   GearSixIcon,
@@ -34,7 +32,6 @@ import {
   PauseIcon,
   CloudSlashIcon,
   CheckCircleIcon,
-  ArrowsClockwiseIcon,
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
   CompassIcon,
@@ -47,25 +44,15 @@ import {
 } from '@phosphor-icons/react'
 import type { Lobby, Snapshot, Task, Employee } from '../../../packages/shared/index.js'
 import { useStudio, useDetail, useHistory, client } from './client.js'
-import {
-  Avatar,
-  Badge,
-  Empty,
-  Modal,
-  Timeline,
-  Warning,
-  peopleFor,
-  live,
-  prettyTime,
-  usePreference,
-} from './ui.js'
-import { NewTask } from './dispatch.js'
-import { TaskDialog } from './tasks.js'
-import { OfficesDialog } from './offices.js'
+import { Avatar, Empty, Modal, Timeline, Logo, peopleFor, live, prettyTime, usePreference } from './ui.js'
 import { unresolvedBugs, type SceneDefect } from './scene/bugs.js'
 import type { OfficeSceneProps, ScenePerson } from './scene/types.js'
-import './style.css'
+import { Progress, TaskRow, useCompact, useTaskBack } from './task-list.js'
 
+const Notes = lazy(() => import('./notes.js').then((m) => ({ default: m.Notes })))
+const TaskDialog = lazy(() => import('./tasks.js').then((m) => ({ default: m.TaskDialog })))
+const OfficesDialog = lazy(() => import('./offices.js').then((m) => ({ default: m.OfficesDialog })))
+const NewTask = lazy(() => import('./dispatch.js').then((m) => ({ default: m.NewTask })))
 const OfficeScene = lazy(() => import('./scene/OfficeScene.js'))
 type View = OfficeSceneProps['view']
 type Layer =
@@ -90,18 +77,11 @@ const staffLabels: Record<ScenePerson['status'], string> = {
   error: '需关注',
 }
 const tabs = [
+  { id: 'progress', label: '进度', Icon: ActivityIcon },
   { id: 'team', label: '团队', Icon: UsersIcon },
   { id: 'tasks', label: '工单', Icon: ClipboardTextIcon },
   { id: 'events', label: '动态', Icon: ClockCounterClockwiseIcon },
 ] as const
-function Logo() {
-  return (
-    <div className="logo">
-      <img src="/mark.svg" width={36} height={36} alt="" />
-      <strong>松屿工作室</strong>
-    </div>
-  )
-}
 function Status({ person }: { person: ScenePerson }) {
   return (
     <span className={'person-status ' + person.status}>
@@ -110,60 +90,18 @@ function Status({ person }: { person: ScenePerson }) {
     </span>
   )
 }
-function TaskTime({ updated }: { updated: number }) {
-  const date = new Date(updated)
-  const today = new Date().toDateString() === date.toDateString()
-  const stamp = today
-    ? prettyTime(updated)
-    : date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
-  return (
-    <time className="task-time" dateTime={date.toISOString()} title={date.toLocaleString('zh-CN')}>
-      <ClockIcon />
-      {stamp}
-    </time>
-  )
-}
-function TaskRow({ s, t, open }: { s: Snapshot; t: Task; open: (id: string) => void }) {
-  const { lobby } = useStudio()
-  const employee = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === t.employeeId)!
-  return (
-    <button className="task-link" onClick={() => open(t.id)}>
-      <span className="row">
-        <Badge task={t} s={s} />
-        <span className="grow" />
-        <TaskTime updated={t.updatedAt} />
-      </span>
-      <strong>{t.title}</strong>
-      {t.details && <span className="task-excerpt">{t.details}</span>}
-      <span className="row">
-        <Avatar p={employee} size={25} />
-        <span className="task-assignee grow">
-          {employee.name} · {employee.role}
-        </span>
-        <span className="next">
-          {lobby?.account
-            ? '查看'
-            : t.status === 'draft'
-              ? '去派发'
-              : t.status === 'changes_requested'
-                ? '去返工'
-                : '查看'}
-          <ArrowRightIcon />
-        </span>
-      </span>
-    </button>
-  )
-}
-function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
+export default function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const { network, error, lastSync, office, paging, missing } = useStudio()
   const online = network === 'online'
   const w = s.workspace
   const [view, setView] = useState<View>('overview'),
     [selected, choose] = useState<string | null>(null)
   const [evidence, focusEvidence] = useState<SceneDefect>()
+  const compact = useCompact()
   const [layer, show] = useState<Layer>(null),
     [taskId, selectTask] = useState(''),
-    [tab, setTab] = useState<'team' | 'tasks' | 'events'>('team')
+    [choice, setTab] = useState<(typeof tabs)[number]['id']>(lobby.remote ? 'progress' : 'team')
+  const tab = !compact && choice === 'progress' ? 'team' : choice
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all')
   const [list, toggleList] = usePreference('list'),
     [reduced, toggleMotion] = usePreference(
@@ -213,6 +151,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   )
   const extraPending = !owner ? [] : lobby.workspaces.filter((o) => o.id !== w.id && o.pending > 0)
   const inList = list || fallback
+  const deskOnly = compact && tab !== 'team' && !expanded
   const activeView = inList ? 'overview' : view
   const atDesk = activeView === 'desk'
   const staffTask = (p: Employee) => {
@@ -234,10 +173,13 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
   const display = useDeskDisplays(
     s,
     people,
-    !inList && !layer && online,
+    !deskOnly && !inList && !layer && online,
     activeView === 'desk' ? selected : null,
   )
+  const [returnTask, setReturnTask] = useState(false)
+  const [fromAlerts, setFromAlerts] = useState(false)
   const monitor = (employeeId: string, runId?: string) => {
+    setReturnTask(compact && layer === 'task')
     setMonitorTarget({ employeeId, runId })
     show('monitor')
   }
@@ -245,8 +187,12 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
     const run = preferredRun(s.runs.filter((r) => r.taskId === t.id))
     monitor(run?.employeeId ?? t.employeeId, run?.id)
   }
-  const close = () => show(null)
+  const previous =
+    layer === 'task' && fromAlerts ? 'alerts' : layer === 'monitor' && returnTask ? 'task' : null
+  const close = () => show(previous)
+  useTaskBack(compact && (layer === 'task' || layer === 'monitor' || layer === 'alerts'), close, !!previous)
   const open = (id: string, defect?: SceneDefect) => {
+    setFromAlerts(compact && layer === 'alerts')
     focusEvidence(defect)
     selectTask(id)
     show('task')
@@ -373,7 +319,7 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
         </button>
         <span className={'network ' + (online ? '' : 'down')} role="status">
           <i />
-          {online ? '本地已连接' : '重连中'}
+          {online ? (lobby.remote ? '服务器已连接' : '本地已连接') : '重连中'}
         </span>
         <i className="divider desktop" />
         <button
@@ -438,9 +384,13 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           {error} · 最后同步 {prettyTime(lastSync)}
         </div>
       )}
-      <main>
-        <section className={'stage ' + (inList ? 'list-mode' : '')} aria-label="办公室场景">
-          {inList ? (
+      <main className={deskOnly ? 'desk-only' : undefined}>
+        <section
+          hidden={deskOnly}
+          className={'stage ' + (inList ? 'list-mode' : '')}
+          aria-label="办公室场景"
+        >
+          {deskOnly ? null : inList ? (
             <div className="roster-view">
               <div>
                 <h2>{w.name}</h2>
@@ -728,8 +678,15 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               )}
             </div>
             <div className="tabs">
-              {tabs.map(({ id, label, Icon }) => (
-                <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>
+              {(compact ? tabs : tabs.slice(1)).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  aria-pressed={tab === id}
+                  onClick={() => {
+                    setTab(id)
+                    if (compact && tab !== id) window.scrollTo(0, 0)
+                  }}
+                >
                   <Icon weight={tab === id ? 'fill' : 'regular'} />
                   {label}
                   {id === 'tasks' && active.length > 0 && <span>{active.length}</span>}
@@ -737,6 +694,12 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
               ))}
             </div>
             <div className="aside-scroll" key={tab}>
+              {tab === 'progress' && (
+                <>
+                  <Progress s={s} open={open} />
+                  <div className="lakeshore" aria-hidden="true" />
+                </>
+              )}
               {tab === 'team' && (
                 <>
                   <div className="row group-title">
@@ -911,39 +874,54 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
           create={create}
         />
       )}
-      {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
-      {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
-      {!needsHistory && layer === 'monitor' && monitorTarget && (
-        <Monitor
-          s={s}
-          initial={monitorTarget}
-          close={close}
-          open={open}
-          create={
-            archived || !online
-              ? undefined
-              : (id) => {
-                  choose(id)
-                  create()
-                }
-          }
-        />
-      )}
-      {layer === 'task' && ready && task && (
-        <TaskDialog
-          integrate={() => show(lobby.storage === 'layerfs' ? 'versions' : 'git')}
-          monitor={() => taskMonitor(task)}
-          goal={local && task.goalId && lobby.storage === 'layerfs' ? () => show('goals') : undefined}
-          {...common}
-          manage={() => show('board')}
-          key={task.id}
-          evidence={evidence}
-          t={task}
-        />
-      )}
-      {owner && (layer === 'list' || layer === 'manage' || layer === 'hire') && (
-        <OfficesDialog {...common} initial={layer} />
-      )}
+      <Suspense
+        fallback={
+          <Modal title="打开工作台" close={close}>
+            <div className="pad">正在加载…</div>
+          </Modal>
+        }
+      >
+        {layer === 'notes' && <Notes s={s} close={close} selected={current?.id} />}
+        {layer === 'new' && !viewer && <NewTask {...common} employee={current?.id} open={open} />}
+        {!needsHistory && layer === 'monitor' && monitorTarget && (
+          <Monitor
+            s={s}
+            initial={monitorTarget}
+            close={close}
+            open={open}
+            create={
+              archived || !online
+                ? undefined
+                : (id) => {
+                    choose(id)
+                    create()
+                  }
+            }
+          />
+        )}
+        {layer === 'task' && ready && task && (
+          <TaskDialog
+            integrate={
+              lobby.storage === 'layerfs'
+                ? () => show('versions')
+                : !lobby.remote
+                  ? () => show('git')
+                  : undefined
+            }
+            monitor={() => taskMonitor(task)}
+            goal={local && task.goalId && lobby.storage === 'layerfs' ? () => show('goals') : undefined}
+            {...common}
+            returnLabel={compact ? (fromAlerts ? '返回待处理' : '返回工作台') : undefined}
+            manage={() => show('board')}
+            key={task.id}
+            evidence={evidence}
+            t={task}
+          />
+        )}
+        {owner && (layer === 'list' || layer === 'manage' || layer === 'hire') && (
+          <OfficesDialog {...common} initial={layer} />
+        )}
+      </Suspense>
       {layer === 'alerts' && (
         <Modal title="待处理" close={close}>
           <div className="pad stack">
@@ -990,6 +968,14 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
             </p>
             {owner ? (
               <>
+                {lobby.generalEnabled && (
+                  <>
+                    <h3>安排通用任务</h3>
+                    <p>
+                      在「新建工单」选择「通用任务」，填写需求和验收标准。可以自动安排人数，也可以指定人数。核对本轮角色、分工与模型后再授权执行。
+                    </p>
+                  </>
+                )}
                 <h3>第一次交付</h3>
                 <p>
                   打开商品页工单进行本地演练。预设补丁会在独立副本运行，测试负责人检查两个视口，交付负责人整理报告。选中不完整修复就能体验返工。
@@ -1024,60 +1010,3 @@ function Studio({ s, lobby }: { s: Snapshot; lobby: Lobby }) {
     </div>
   )
 }
-function App() {
-  const state = useStudio()
-  useEffect(() => {
-    void client.boot()
-  }, [])
-  if (!state.office || !state.lobby)
-    return (
-      <div className="welcome">
-        <section>
-          <Logo />
-          {state.error ? (
-            <>
-              <h1>{state.network === 'locked' ? '需要登录入口' : '连接未完成'}</h1>
-              <Warning text={state.error} />
-              <p>
-                在项目目录执行 <code>pnpm start --open</code>，或返回已连接的浏览器窗口。
-              </p>
-              <button className="primary" onClick={() => void client.boot()}>
-                <ArrowsClockwiseIcon />
-                重新连接
-              </button>
-            </>
-          ) : (
-            <p>正在打开办公室…</p>
-          )}
-        </section>
-      </div>
-    )
-  return <Studio key={state.space} s={state.office} lobby={state.lobby} />
-}
-class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  render() {
-    return this.state.failed ? (
-      <div className="welcome">
-        <section>
-          <Logo />
-          <h2>界面暂时无法加载</h2>
-          <p>重新载入可以恢复工作台。运行中的任务会在本机继续。</p>
-          <button className="primary" onClick={() => location.reload()}>
-            重新载入
-          </button>
-        </section>
-      </div>
-    ) : (
-      this.props.children
-    )
-  }
-}
-createRoot(document.getElementById('root')!).render(
-  <Guard>
-    <App />
-  </Guard>,
-)

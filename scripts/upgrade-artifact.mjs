@@ -24,7 +24,8 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const MiB = 1024 * 1024
 const sample = ['index.html', 'style.css', 'trail.woff2', 'latin.woff2', 'README.md', 'OFL.txt']
 const source = /^dist\/(?:apps\/server|packages)\/(?:[\w-]+\/)*[\w-]+\.js$/
-const web = /^dist\/web\/(?:index\.html|mark\.svg|(?:assets|portraits)\/[\w-]+\.(?:js|css|svg|png|woff2))$/
+const web =
+  /^dist\/web\/(?:index\.html|mark\.svg|assets\/\w+\.es-[\w-]{8}\.js|(?:assets|portraits)\/[\w-]+\.(?:js|css|svg|png|woff2))$/
 const moduleFile =
   /^node_modules\/.+\.(?:[cm]?js|json|txt|md|ico|html|png|ttf|svg|css|webmanifest|bnf|LICENSE)$|^node_modules\/.+\/(?:license|notice)$/i
 

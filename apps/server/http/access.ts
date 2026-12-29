@@ -37,7 +37,7 @@ export function authorize(q: FastifyRequest, path: string, account: Access, writ
   const endpoint = path.slice(space.length)
   if (!write) {
     ensure(
-      /^\/(state|events|growth|board|meetings|collab|artifacts\/:id|experience\/:id|runs\/:id\/monitor)$/.test(
+      /^\/(state|events|growth|board|meetings|collab|artifacts\/:id|experience\/:id|runs\/:id\/monitor|general\/:id(?:\/:digest\/download)?)$/.test(
         endpoint,
       ),
       '请使用项目所有者账号。',

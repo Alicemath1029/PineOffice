@@ -85,7 +85,7 @@ test('升级数据 · v12 离线副本升级后兼容交接，原库不变，未
   assert.deepEqual(readFileSync(file), bytes)
   const maintenance = lockInstance(data, true)
   // Reproduce the previous release's offline migration on this copy only.
-  // Normal v14 startup cannot select v13, and managed startup cannot migrate.
+  // Normal startup cannot select v13, and managed startup cannot migrate.
   const later = migrations.splice(13)
   try {
     assert.throws(() => openStudio(data, true), /拒绝自动迁移/)
@@ -123,6 +123,11 @@ test('升级数据 · v12 离线副本升级后兼容交接，原库不变，未
 })
 
 test('升级数据 · 普通 v13 保留紧急停止与历史，升级 v14 后拒绝受管交接', async (t) => {
+  // Exercise the historical v14 boundary even as later ordinary migrations ship.
+  const later = migrations.splice(14)
+  t.after(() => {
+    migrations.push(...later)
+  })
   const { data, file, edit } = sandbox(t)
   edit((db) => {
     for (const sql of migrations.slice(0, 13)) db.exec(sql)

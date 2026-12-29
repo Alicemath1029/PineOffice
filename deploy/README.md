@@ -1,6 +1,6 @@
-# 松屿工作室的单机 HTTPS 部署
+# 松屿工作室的 Docker Compose 部署
 
-此参考镜像显式使用 `PINE_STORAGE=git`，未提供 LayerFS 宿主挂载。请勿将 LayerFS 工作室数据卷挂入该镜像。
+这里提供 Git 兼容工作室的离线部署。如需使用默认的 LayerFS 存储，请参阅[宿主机部署](host/README.md)。镜像固定使用 `PINE_STORAGE=git` 和 `--offline`，不提供 LayerFS 宿主挂载。请勿将 LayerFS 工作室数据卷挂入该镜像。
 
 这套配置把一个工作室实例放在自管 Linux 主机上。外部浏览器只接触 Caddy，工作室和 SQLite 留在专用容器网络及持久卷中。建议先用测试主机完成本机验收，确认域名、访问权限、数据备份与 Git 仓库的授权范围后再开放公网。
 
@@ -12,7 +12,9 @@
 node deploy/smoke.mjs
 ```
 
-测试会构建实际发布镜像，并启动独立的临时项目。只将测试代理映射到 `127.0.0.1` 的随机端口。脚本对测试用的本地 CA 进行证书校验，不修改系统证书库。它创建一个临时 Git 仓库，验证一次性入口、Secure Cookie、跨站请求拒绝、只读仓库的桌面和手机截图、内置演练的完整交付与重启后数据保留。结束时只清理本次随机项目、临时卷及本次生成的服务镜像。Docker 的构建缓存仍可复用。
+脚本构建实际发布镜像，创建随机命名的 Compose 项目、临时卷和只读 Git 仓库。仅将测试代理映射到 `127.0.0.1` 的随机端口。Node 通过这个项目的本地 CA 校验证书和主机名。独立的沙箱 Chromium 容器为本次测试额外信任经核验的证书公钥，不挂载工作室数据或证书卷，不修改系统信任库。
+
+冒烟覆盖两个服务的就绪检查、静态资源压缩、私有一次性入口、Cookie 属性、跨站请求拒绝、只读仓库的桌面和手机截图、内置演练和重启后的历史报告。浏览器按 390 × 844 模拟触控设备，检查所有者及访客登录、进度页、SSE 实时更新、角色隔离和退出。结束时仅清理测试项目、临时卷及对应的服务镜像，保留构建缓存。公网域名、证书签发和实体手机仍需在部署环境验证。
 
 构建阶段需下载固定版本基础镜像、npm 包、Debian 依赖及锁文件对应的 Chromium。拉取 npm 包慢时可以在 shell 里给 `NPM_CONFIG_REGISTRY` 设置受信任的 HTTPS 源。不要在构建参数中添加令牌或密码。生产运行阶段关闭了模型调用。
 
@@ -27,13 +29,26 @@ cd deploy
 export PINE_HOST=pine.example.com
 export PINE_TIME_ZONE=Asia/Shanghai
 docker compose config --quiet
-docker compose up -d --build --wait
-docker compose logs --tail 12 studio
+docker compose up -d --build --wait --wait-timeout 120
+docker compose ps
+curl --fail --show-error --silent --max-time 10 "https://$PINE_HOST/health/ready"
 ```
 
-登录链接含一次性 owner 票据，有效期 10 分钟。只在受信任的浏览器打开，确认地址栏域名和证书。不要把终端日志发送给团队、集中日志平台或工单系统。重启应用会使进程内的会话失效并产生新入口，可在管理终端执行 `docker compose restart studio` 后重新读取日志。
+两个容器都应显示 `healthy`。工作室直接检查就绪接口，代理通过仅在容器内回环监听的 8080 端口检查上游。再从外部网络运行上述 HTTPS 检查，确认域名解析和证书生效。健康时返回 HTTP 200 和 `{"ready":true}`，无需登录。只读降级时返回 503，`--wait` 会失败，代理仍允许查看历史。请核对 `docker compose ps` 和 `docker compose logs --tail 50 studio proxy`，检查磁盘、数据库状态及证书签发。不要关闭证书校验、删除数据卷或自动重试写操作。
 
-请在 **项目中心 → 访问权限** 为成员分配办公室和角色。使用成员自己的入口验证读写限制。owner 入口拥有整个实例的管理权限。应用严格核对 Host 和 Origin，Caddy 保留原始 Host，并及时转发进度事件。需要多层代理时，应另行审核域名、证书和来源边界。
+## 登录和手机访问
+
+在私有管理终端执行以下命令，获取一个所有者入口。
+
+```sh
+docker compose exec -T studio node dist/apps/server/main.js --entry
+```
+
+命令通过工作室容器内的 `/tmp/pine-owner/entry.sock` 请求链接。套接字位于私有临时目录，未映射到宿主机。服务日志不会打印入口。链接仅可使用一次，10 分钟内有效，包含对整个工作室的管理权限。只在受信任的浏览器打开，确认地址栏域名和证书。不要把命令输出写入日志、工单或共享终端。换设备、过期或退出后可直接再次运行命令，无需重启服务。重启后原会话和未使用的所有者入口均失效。
+
+1. 先在电脑上选定办公室，在 **项目中心 → 访问权限** 为每位成员分别创建访问链接。仅查看进度时选择访客，按需指定有效期。通过私密渠道把对应链接交给本人。设备遗失时撤销该账号。
+2. 在手机系统浏览器中打开完整 HTTPS 链接，保留末尾的 `#entry=…`。登录成功后地址栏应自动移除票据。核对办公室名称和角色，手机默认显示「进度」。同一浏览器已有其他身份时，请退出后再打开，或使用独立浏览器配置。
+3. 在电脑上更新测试工单，确认手机自动同步。检查访客无法管理账号，并从 **项目中心 → 访问权限** 退出。需要多层代理时，保留原始 Host 和 Origin，禁止缓存会话与 API 响应，关闭 SSE 缓冲。内置 Caddy 仅压缩 `/assets/*`，事件流直接转发。
 
 ## 可选的只读仓库
 
@@ -60,14 +75,19 @@ docker compose -f compose.yaml -f compose.repo.yaml up -d --build --wait
 备份前让任务自然完成，确认没有待审批或执行中的变更，然后停止应用。以下示例在 `deploy` 目录执行，产生的归档包含所有办公室数据与可能的敏感信息，须加密保存并限制访问。
 
 ```sh
-umask 077
-docker compose stop studio
-docker compose run --rm -T --no-deps --entrypoint tar studio -C /var/lib/pine -cf - . > ../pine-data-backup.tar
-tar -tf ../pine-data-backup.tar > /dev/null
-docker compose up -d --wait
+(
+  set -eu
+  umask 077
+  backup="$(mktemp -d "$HOME/pine-backup.XXXXXXXX")"
+  docker compose stop studio
+  docker compose run --rm -T --no-deps --entrypoint tar studio -C /var/lib/pine -cf - . > "$backup/data.tar"
+  tar -tf "$backup/data.tar" > /dev/null
+  printf '%s\n' "$backup/data.tar"
+  docker compose start studio
+)
 ```
 
-更新前保存对应代码版本与镜像信息，并单独备份证书卷。升级时运行 `docker compose up -d --build --wait`，检查健康状态并确认历史证据。恢复时使用与备份相匹配的版本，在新的空数据卷中解包受信任的归档，核对卷内文件只对应用用户可见。生产环境不要使用 `docker compose down -v`，它会删除具名卷。
+重新启动后复查就绪状态。如果归档或检查失败，脚本会停在当前步骤。核对服务状态、可用空间和备份后再决定是否恢复服务。列出归档目录只能排查部分损坏。更新前保存对应代码版本与镜像信息，单独备份证书卷，在隔离项目和新空卷上用匹配版本做还原演练，核对应用用户权限、历史工单和报告内容。升级与回退须由外部运维控制，先核对兼容性、在途任务和唯一写入者。生产环境不要使用 `docker compose down -v`，它会删除具名卷。
 
 ## 配置依据
 

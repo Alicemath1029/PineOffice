@@ -1,3 +1,4 @@
+import { GeneralComposer, initialBrief } from './general.js'
 import { IntegrationChooser } from './integrations.js'
 import type { Approval } from '../../../packages/shared/integrations.js'
 import { Dictate } from './voice.js'
@@ -17,7 +18,7 @@ import {
   sampleDetails,
   sampleTitle,
 } from '../../../packages/shared/index.js'
-import { client, useAction, useHistory } from './client.js'
+import { client, useAction, useHistory, useStudio } from './client.js'
 import { Warning, Modal, Avatar } from './ui.js'
 import type { SceneDefect } from './scene/bugs.js'
 import { MemoryPicker, type Reference } from './notes.js'
@@ -50,75 +51,113 @@ export function NewTask({
   s,
   close,
   employee,
+  lobby,
   open,
 }: Context & { employee?: string; open: (id: string) => void }) {
+  const [general, switchMode] = useState(false)
+  const [brief, setBrief] = useState(initialBrief)
+  const allowGeneral = lobby.generalEnabled && !lobby.account && !lobby.readOnly
   const [person, setPerson] = useState(employee ?? s.employees[0].id)
+  const { network } = useStudio()
   const [title, setTitle] = useState(''),
     [details, setDetails] = useState('')
-  const { act, busy, error } = useAction()
+  const work = useAction()
+  const { act, busy, error } = work
   return (
     <Modal title="新建工单" close={close}>
-      <form
-        className="pad stack"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void act(async () => {
-            const id = await client.command('/tasks', {
-              employeeId: person,
-              title: title.trim(),
-              details: details.trim() || undefined,
-            })
-            open(id)
-          })
-        }}
-      >
-        <label>
-          任务标题
-          <input
-            required
-            maxLength={140}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="这次想解决什么问题？"
-          />
-        </label>
-        <label>
-          任务说明
-          <textarea
-            rows={5}
-            maxLength={6000}
-            value={details}
-            onChange={(e) => setDetails(e.target.value)}
-            placeholder="描述预期效果、涉及的文件和验收条件。"
-          />
-        </label>
-        <Dictate append={(text) => setDetails((v) => (v + text).slice(0, 6000))} />
-        {s.roots.some((d) => d.sample) && (
-          <button
-            type="button"
-            className="link"
-            onClick={() => {
-              setTitle(sampleTitle)
-              setDetails(sampleDetails)
+      <div className="pad stack">
+        {allowGeneral && (
+          <div className="segmented" role="group" aria-label="任务类型">
+            <button
+              disabled={busy}
+              aria-pressed={!general}
+              onClick={() => {
+                work.clear()
+                switchMode(false)
+              }}
+            >
+              研发工单
+            </button>
+            <button
+              disabled={busy}
+              aria-pressed={general}
+              onClick={() => {
+                work.clear()
+                switchMode(true)
+              }}
+            >
+              通用任务
+            </button>
+          </div>
+        )}
+        {allowGeneral && general ? (
+          <GeneralComposer s={s} brief={brief} edit={setBrief} open={open} work={work} />
+        ) : (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void act(async () => {
+                const id = await client.command('/tasks', {
+                  employeeId: person,
+                  title: title.trim(),
+                  details: details.trim() || undefined,
+                })
+                open(id)
+              })
             }}
           >
-            <BugBeetleIcon />
-            填入商品页演练任务
-          </button>
+            <label>
+              任务标题
+              <input
+                required
+                maxLength={140}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="这次想解决什么问题？"
+              />
+            </label>
+            <label>
+              任务说明
+              <textarea
+                rows={5}
+                maxLength={6000}
+                value={details}
+                onChange={(e) => setDetails(e.target.value)}
+                placeholder="描述预期效果、涉及的文件和验收条件。"
+              />
+            </label>
+            <Dictate append={(text) => setDetails((v) => (v + text).slice(0, 6000))} />
+            {s.roots.some((d) => d.sample) && (
+              <button
+                type="button"
+                className="link"
+                onClick={() => {
+                  setTitle(sampleTitle)
+                  setDetails(sampleDetails)
+                }}
+              >
+                <BugBeetleIcon />
+                填入商品页演练任务
+              </button>
+            )}
+            <TeamPick s={s} id={person} pick={setPerson} />
+            <p className="sub">先保存工单，确认仓库和执行权限后再派发。</p>
+            <Warning text={error} />
+            {network !== 'online' && <Warning text="等待重新同步后再保存工单。" />}
+            <button className="primary" disabled={network !== 'online' || busy || !title.trim()}>
+              保存工单
+              <ArrowRightIcon />
+            </button>
+          </form>
         )}
-        <TeamPick s={s} id={person} pick={setPerson} />
-        <p className="sub">先保存工单，确认仓库和执行权限后再派发。</p>
-        <Warning text={error} />
-        <button className="primary" disabled={busy || !title.trim()}>
-          保存工单
-          <ArrowRightIcon />
-        </button>
-      </form>
+      </div>
     </Modal>
   )
 }
 type Target = { project?: ProjectConfig; id: string; base: string; dirty: boolean; message?: string }
 export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }) {
+  const { network } = useStudio()
   const prev = s.revisions.find((v) => v.id === t.currentRevisionId)
   const source = s.runs.find((r) => r.id === prev?.sourceRunId)
   const practice = t.title === sampleTitle || source?.mode === 'sample'
@@ -175,7 +214,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
     setTarget(undefined)
     setConfirmed(false)
     let cancelled = false
-    if (root?.available)
+    if (network === 'online' && root?.available)
       void client.inspect(root.id).then(
         (info) => {
           if (!cancelled) setTarget({ id: root.id, ...info })
@@ -187,7 +226,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
     return () => {
       cancelled = true
     }
-  }, [root?.id, root?.available])
+  }, [root?.id, root?.available, network])
   useEffect(() => {
     setConfirmed(false)
     remember(false)
@@ -205,6 +244,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
   }, [approval, rebase])
   const refsValid = refs.every((r) => s.notes.some((n) => n.id === r.id && n.version === r.version))
   const ready =
+    network === 'online' &&
     !loading &&
     (mode === 'sample' || refsValid) &&
     !!root?.available &&
@@ -472,7 +512,8 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                           setConfirmed(false)
                         }}
                       />
-                      恢复原生 Codex 对话，包含原会话中的上下文和记忆（仅限本机同一基线）
+                      恢复原生 Codex 对话，包含原会话中的上下文和记忆（仅限
+                      {lobby.remote ? '服务器' : '本机'}同一基线）
                     </label>
                   )}
                 {!resume &&
@@ -509,13 +550,15 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
               {!canModel ? (
                 <Warning
                   text={
-                    provider === 'codex'
-                      ? '当前未启用 Codex。请完成本机登录后重新启动工作室。'
-                      : '请安装 ' +
-                        label +
-                        ' 并配置 ' +
-                        (provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY') +
-                        ' 后重新启动。'
+                    lobby.remote
+                      ? '服务器未启用 ' + label + '，请联系管理员。'
+                      : provider === 'codex'
+                        ? '当前未启用 Codex。请完成本机登录后重新启动工作室。'
+                        : '请安装 ' +
+                          label +
+                          ' 并配置 ' +
+                          (provider === 'claude' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY') +
+                          ' 后重新启动。'
                   }
                 />
               ) : (
@@ -540,7 +583,8 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                               ? '只核对版本完整性，功能需人工检查。'
                               : '仅自动验证补丁重建，功能需人工检查。')
                       : '只读分析选定提交的副本，不交付代码。'}{' '}
-                    请求会将任务和相关代码发送给模型。限已信任的项目，工具仍可能读取本机其他文件。
+                    请求会将任务和相关代码发送给模型。限已信任的项目，工具仍可能读取
+                    {lobby.remote ? '服务器' : '本机'}其他文件。
                   </p>
                   <label className="check">
                     <input
@@ -548,7 +592,7 @@ export function Dispatch({ s, t, lobby, sent }: TaskProps & { sent: () => void }
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
                     />
-                    允许一次 {label} 任务，使用本机账号额度，不自动重试
+                    允许一次 {label} 任务，使用{lobby.remote ? '服务器' : '本机'}账号额度，不自动重试
                   </label>
                 </>
               )}

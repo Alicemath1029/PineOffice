@@ -28,6 +28,20 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
     'tests/workspace/state.test.ts',
     'tests/http/autonomy.test.ts',
     'tests/http/collab.test.ts',
+    'tests/workspace/general.test.ts',
+    'tests/domain/general-plan.test.ts',
+    'tests/domain/general-migration.test.ts',
+    'tests/codex/adapter.test.ts',
+    'tests/domain/providers.test.ts',
+    'tests/domain/isolation.test.ts',
+    'tests/browser/general.spec.ts',
+    'tests/browser/staff.spec.ts',
+    'tests/http/web-host.test.ts',
+    'tests/domain/host-deployment.test.ts',
+    'tests/browser/https.ts',
+    'tests/browser/mobile-progress.spec.ts',
+    'tests/browser/web-remote.spec.ts',
+    'tests/browser/layerfs.spec.ts',
     'tests/browser/exports.spec.ts',
     'tests/browser/review.spec.ts',
     'tests/browser/history.spec.ts',
@@ -77,6 +91,13 @@ test('人工门禁 · 候选不能替换控制端测试、命令和阈值，文�
   })
   const snapshot = capture(copy)
   assert.deepEqual(plan(snapshot, tools), baseline)
+  for (const name of ['deploy/host/host.mjs', 'deploy/host/pine-office.service', 'deploy/compose.yaml']) {
+    writeFileSync(join(copy, name), 'changed')
+    assert.notEqual(capture(copy).candidate, snapshot.candidate)
+    writeFileSync(join(copy, name), trusted.files.get(name))
+  }
+  writeFileSync(join(copy, 'deploy/.env'), 'ignored')
+  assert.equal(capture(copy).candidate, snapshot.candidate)
   const entry = join(copy, 'apps/server/main.ts')
   writeFileSync(entry, '')
   assert.notEqual(hash(plan(capture(copy), tools)), hash(baseline))
@@ -163,10 +184,37 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     '协作审查绑定完整候选，只读调用迟到后标注旧修订',
     '历史分页按事件游标同步，三千条长答复',
     '增量替换同一工单的修订证据',
+    '通用协作 · 无仓库并行分工、固定输入、逐项验收与重放',
+    '通用协作 · 返工保留材料，旧版、跨工作流和篡改结果无法通过',
+    '通用协作 · 预算整批预留、策略漂移与离线拒绝',
+    '通用协作 · 成员失败、整轮取消和紧急停止都阻断汇总',
+    '通用协作 · 重启后在途结果转人工核对，禁止重放和沿用旧授权',
+    '通用协作 · 已派发后失联须人工核对，停止和用量限制阻断迟到回复',
+    '通用协作 · 锁定步骤和材料，前序结果异常时禁止发起汇总',
+    'v11 旧候选升级后可下载并核对未知发布，不能冒用当前验收凭证',
     '自建项目 detach 后在紧急停止期间人工裁决',
   ]
   const full = [
     ...names,
+    '动态分工 · 简答、翻译与邮件润色只派一人，分析和策划按需协作',
+    '动态分工 · 全局匹配保留关键专长，不依赖岗位和研发分工',
+    '动态分工 · 历史验收按能力积累，结合当前负载与自定义专长',
+    '动态分工 · 自动缩减与明确指定人数，拒绝重复和离职成员',
+    '动态分工 · 专长和职业名称不能增加工具权限或更改执行器',
+    '动态分工 · 无固定岗位也可招聘，通用专长和自定义能力共同保留',
+    'v15 迁移保留研发交付、稀疏行号、在途运行与原有约束',
+    'v15 重建中断后仍可只读打开原 v14，再次启动完整迁移',
+    '通用交付必须逐轮验收，不能混用源码修订和仓库权限',
+    '快照在预约和恢复时均拒绝回退通用任务与命令回执',
+    '通用文字会话禁用工具、网络、续接和项目上下文，拒绝越权事件',
+    'Claude 和 Gemini 仅接收本轮文字，保留用量核算且拒绝工具结果',
+    '通用任务经容器核验完整文字，不加载项目或执行文件提案',
+    '宿主部署 · 固定 HTTPS 入口、单写者与默认离线',
+    '宿主部署 · 仅向回环发送无凭据就绪探测，拒绝异常响应',
+    '远程入口 · 独立私有目录，拒绝链接、重叠和已占用路径',
+    '远程入口 · 并发兑付、会话隔离、过期与只读就绪状态',
+    '远程入口 · 真实进程仅从私有通道签发，退出后释放路径',
+    '桌面增强 · 原生管道申请同一回环服务的独立浏览器入口',
     '旧版升级前备份可独立读回',
     '升级中遇到表结构冲突',
     '真实 npm 离线缓存',
@@ -229,8 +277,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
     ].join('\n')
   }
   for (const [suite, count, titles] of [
-    ['without-git', 137, names],
-    ['node', 343, full],
+    ['without-git', 144, names],
+    ['node', 371, full],
   ] as const) {
     const log = tap(count, titles)
     assert.deepEqual(evidence(suite, log), { passed: count })
@@ -246,8 +294,8 @@ test('人工门禁 · 退出码零也要核验 TAP 计划、计数、真实挂�
 })
 
 test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须匹配基准与阈值', () => {
-  const tests = Array.from({ length: 50 }, (_, i) => ({
-    projectName: i < 39 ? 'desktop' : 'mobile',
+  const tests = Array.from({ length: 58 }, (_, i) => ({
+    projectName: i < 44 ? 'desktop' : 'mobile',
     expectedStatus: 'passed',
     status: 'expected',
     results: [{ status: 'passed' }],
@@ -262,9 +310,19 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
     '版本中心在目标待复核时保留下载',
     'LayerFS · 策略改进离线评测、人工试用与撤回',
   ]
-  titles[40] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
-  titles[41] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
-  titles[39] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[8] = '远程 LayerFS · HTTPS 独立挂载、验收、源码与发布'
+  titles[9] = '手机进度 · 远程审批、成员只读与未决任务跟踪'
+  titles[47] = '手机进度 · 查看证据、退回、重验和返回 @no-webgl'
+  titles[48] = '移动 Web · 独立入口、网络恢复、会话切换与退出 @no-webgl'
+  titles[45] = '本机所有者核对历史导入、自建项目写授权与验证副本 @no-webgl'
+  titles[46] = '协作审查标明候选和运行，按账单核对缺失用量 @no-webgl'
+  titles[44] = 'Git 兼容 · 移动端紧急停止、刷新后仍锁定和人工解除 @no-webgl'
+  titles[10] = '通用任务 · 无仓库分工、退回重做、逐项验收与能力成长'
+  titles[11] = '通用任务 · 核对未知状态后重新授权，停止整轮分工'
+  titles[49] = '通用任务 · 手机答复、离线保护与成员只读 @no-webgl'
+  titles[12] = '通用任务 · 没有执行器也可预览分工'
+  titles[13] = '招聘、配置工具与外观、分工和交接后历史可查'
+  titles[50] = '手机可修改默认成员并预览造型 @no-webgl'
   const browser = () =>
     evidence(
       'browser',
@@ -276,20 +334,21 @@ test('人工门禁 · 浏览器仅接受双端完整通过，性能报告必须�
         stats: { expected: tests.length, skipped: 0, unexpected: 0, flaky: 0 },
       }),
     )
-  assert.deepEqual(browser(), { desktop: 39, mobile: 11 })
+  assert.deepEqual(browser(), { desktop: 44, mobile: 14 })
   tests[0].results[0].status = 'skipped'
   assert.throws(browser)
   tests[0].results[0].status = 'passed'
-  for (const index of [0, 1, 2, 3, 4, 5, 6, 7, 39, 40, 41]) {
+  for (const index of titles.keys()) {
     const title = titles[index]
+    if (!title) continue
     titles[index] = '未测试'
     assert.throws(browser)
     titles[index] = title
   }
   // Keep both device counts intact while swapping the newly required flows.
-  ;[titles[2], titles[39]] = [titles[39], titles[2]]
+  ;[titles[2], titles[44]] = [titles[44], titles[2]]
   assert.throws(browser)
-  ;[titles[2], titles[39]] = [titles[39], titles[2]]
+  ;[titles[2], titles[44]] = [titles[44], titles[2]]
   tests.pop()
   assert.throws(browser)
   tests.forEach((t) => (t.projectName = 'desktop'))

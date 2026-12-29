@@ -45,7 +45,7 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
     [confirmed, set] = useState(false)
   const { act, busy, error } = useAction(),
     path = '/runs/' + r.id
-  const { lobby } = useStudio()
+  const { lobby, network } = useStudio()
   const employee = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === r.employeeId)!
   const actions = s.approvals.filter((a) => a.runId === r.id)
   const codex = !r.provider || r.provider === 'codex'
@@ -56,7 +56,7 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
     r.status === 'running' &&
     ['read', 'write'].includes(r.mode)
   return (
-    <div className="stack">
+    <fieldset className="stack" disabled={network !== 'online'}>
       <div className="row">
         <Avatar p={employee} size={38} />
         <strong className="grow">
@@ -95,7 +95,7 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
             >
               释放工位
             </button>
-            {codex && (
+            {codex && r.mode !== 'general' && (
               <button
                 className="primary"
                 disabled={busy}
@@ -132,6 +132,6 @@ export function Running({ s, r }: { s: Snapshot; r: Run }) {
         </form>
       )}
       <Warning text={error} />
-    </div>
+    </fieldset>
   )
 }

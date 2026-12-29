@@ -1,5 +1,6 @@
 import { setup } from '../workspace/fixture.js'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { httpsStudio } from './https.js'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, stat, writeFile } from 'node:fs/promises'
@@ -8,7 +9,13 @@ import { dirname, join, resolve } from 'node:path'
 import { createApp } from '../../apps/server/http/app.js'
 import { layerCLI } from '../../apps/server/workspace/layer-cli.js'
 
-test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确认发布', async ({ page }) => {
+test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确认发布', async ({ page }) =>
+  delivery(page, false))
+test.describe('Web 服务', () => {
+  test.use({ ignoreHTTPSErrors: true })
+  test('远程 LayerFS · HTTPS 独立挂载、验收、源码与发布', async ({ page }) => delivery(page, true))
+})
+async function delivery(page: Page, remote: boolean) {
   test.skip(process.env.PINE_LAYERFS_LIVE !== '1', '需要真实 LayerFS 宿主挂载')
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'pine-browser-layer-')))
   // Never recursively remove a tree that may still contain a mount.
@@ -20,7 +27,7 @@ test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确
   await writeFile(join(root, '.env'), 'excluded')
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
-  const { offices, api, ticket } = await createApp({
+  const config: Parameters<typeof createApp>[0] = {
     data,
     web: resolve(process.env.PINE_LAYERFS_TEST_WEB || 'dist/web'),
     grants: [{ path: root, write: true }],
@@ -42,7 +49,9 @@ test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确
         dispose() {},
       }
     },
-  })
+  }
+  const server = remote ? await httpsStudio(config) : undefined
+  const { offices, api, ticket } = server ?? (await createApp(config))
   try {
     const lobby = offices.lobby()
     expect(lobby.storage).toBe('layerfs')
@@ -51,9 +60,9 @@ test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确
     offices.store.transaction(() => offices.mount(w.id, rootId, w.version))
     const head = async () => (await offices.inspect(w.id, rootId, true)).info.base
     const initial = await head()
-    const origin = await api.listen({ host: '127.0.0.1', port: 0 })
+    const origin = server?.origin ?? (await api.listen({ host: '127.0.0.1', port: 0 }))
     await page.goto(origin + '/#entry=' + ticket)
-    await expect(page.locator('header')).toContainText('本地已连接')
+    await expect(page.locator('header')).toContainText(remote ? '服务器已连接' : '本地已连接')
     const dialog = page.getByRole('dialog')
     const button = (name: string) => dialog.getByRole('button', { name, exact: true })
     await page.getByRole('button', { name: '新建工单', exact: true }).click()
@@ -89,10 +98,11 @@ test('LayerFS · 授权项目在独立挂载中交付，下载源码与二次确
     expect(await readFile(join(root, 'title.txt'), 'utf8')).toBe('old')
     expect(errors).toEqual([])
   } finally {
-    await api.close()
+    if (server) await server.close()
+    else await api.close()
     expect(await layerCLI(join(data, 'layerfs'))('workspace', 'list')).toEqual({ items: [] })
   }
-})
+}
 
 test('LayerFS · 冲突预览与人工选择，验收并核对集成记录', async ({ page }) => {
   test.skip(process.env.PINE_LAYERFS_LIVE !== '1', '需要真实 LayerFS 宿主挂载')

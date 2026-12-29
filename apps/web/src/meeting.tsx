@@ -39,7 +39,8 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
   const [history, set] = useState<Meeting[]>([])
   const [topic, title] = useState('')
   const [members, invite] = useState(s.employees.map((p) => p.id))
-  const [taskId, context] = useState(initialId ?? '')
+  const tasks = s.tasks.filter((t) => !t.general)
+  const [taskId, context] = useState(tasks.find((t) => t.id === initialId)?.id ?? '')
   const [message, say] = useState('')
   const [decision, decide] = useState('')
   const [person, pick] = useState(s.employees[0].id)
@@ -127,7 +128,7 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
                   关联工单
                   <select value={taskId} onChange={(e) => context(e.target.value)}>
                     <option value="">自由讨论 · 手动记录</option>
-                    {s.tasks.map((t) => (
+                    {tasks.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.title}
                       </option>

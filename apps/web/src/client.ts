@@ -56,9 +56,9 @@ class Session {
     timeoutMs = 20_000,
   ): Promise<T> {
     const headers: Record<string, string> = {}
+    if (this.key) headers['X-Pine-Csrf'] = this.key
     if (body) {
       headers['Content-Type'] = 'application/json'
-      headers['X-Pine-Csrf'] = this.key
     }
     const timeout = AbortSignal.timeout(timeoutMs)
     let res: Response
@@ -72,7 +72,7 @@ class Session {
         body: body ? JSON.stringify(body) : undefined,
       })
     } catch {
-      throw new TransportError('暂时无法连接本机服务，请确认服务仍在运行。')
+      throw new TransportError('暂时无法连接工作室，请检查网络和服务状态。')
     }
     const json = await res.json().catch(() => {
       throw new TransportError('未收到完整响应，请重试以核对结果。')
@@ -83,7 +83,22 @@ class Session {
     }
     return json
   }
+  // Suspend only sync traffic. An in-flight write may already have run.
+  private paused = false
+  syncVisibility() {
+    if (!this.data.lobby?.remote || !this.data.space || this.data.network === 'locked') return
+    this.paused = document.hidden || !navigator.onLine
+    this.stream?.close()
+    this.stream = undefined
+    clearTimeout(this.retry)
+    if (!navigator.onLine) this.update({ network: 'offline', error: '网络已断开，恢复后会自动同步。' })
+    if (!this.paused) {
+      this.update({ network: 'connecting', error: '' })
+      this.schedule()
+    }
+  }
   private stop() {
+    this.paused = false
     this.epoch++
     this.stream?.close()
     this.stream = undefined
@@ -100,30 +115,47 @@ class Session {
   }
   private lock(message: string) {
     this.stop()
-    this.update({ network: 'locked', office: undefined, lobby: undefined, error: message })
+    this.key = ''
+    this.intents.clear()
+    this.update({ space: '', network: 'locked', office: undefined, lobby: undefined, error: message })
   }
-  async boot() {
+  async boot(link?: string) {
     this.stop()
-    const ticket = new URLSearchParams(location.hash.slice(1)).get('entry')
-    if (ticket) history.replaceState(null, '', location.pathname)
+    this.key = ''
+    const epoch = this.epoch,
+      signal = this.controller.signal
+    const fragment = new URLSearchParams(location.hash.slice(1))
+    if (fragment.has('entry')) history.replaceState(null, '', location.pathname)
+    let ticket = fragment.get('entry')
+    if (link !== undefined) {
+      const input = link.trim()
+      const prefix = location.origin + '/#entry='
+      if (!input.startsWith(prefix) || !/^(?:pine_)?[A-Za-z0-9_-]{43}$/.test(input.slice(prefix.length))) {
+        this.lock('请粘贴本站的完整访问链接。')
+        return
+      }
+      ticket = input.slice(prefix.length)
+    }
     this.update({ network: 'connecting', error: '' })
     try {
       const url = '/api/session'
       const auth = ticket
-        ? await this.request<{ csrf: string }>(url, 'POST', { ticket })
-        : await this.request<{ csrf: string }>(url)
+        ? await this.request<{ csrf: string }>(url, 'POST', { ticket }, signal)
+        : await this.request<{ csrf: string }>(url, 'GET', undefined, signal)
+      if (epoch !== this.epoch) return
       this.key = auth.csrf
-      const lobby = await this.request<Lobby>('/api/workspaces')
+      const lobby = await this.request<Lobby>('/api/workspaces', 'GET', undefined, signal)
+      if (epoch !== this.epoch) return
       const id = lobby.workspaces.find((item) => item.id === chosen())?.id ?? lobby.workspaces[0]?.id
       this.update({ lobby })
       await this.select(id)
     } catch (e) {
-      if (this.data.network !== 'locked') this.update({ error: err(e), network: 'offline' })
+      if (epoch === this.epoch) this.update({ error: err(e), network: 'offline' })
     }
   }
   async signOut() {
     await this.request('/api/session/end', 'POST', {})
-    this.lock('已退出登录，请使用项目入口重新访问。')
+    this.lock('已退出登录，请使用新入口或有效的项目访问链接。')
   }
   async select(space: string) {
     this.stop()
@@ -151,24 +183,24 @@ class Session {
     }, 36)
   }
   private connect(snapshot: Snapshot) {
-    const epoch = this.epoch
     const link = new EventSource(pathFor(snapshot.workspace.id) + '/events?after=' + snapshot.cursor)
     this.stream = link
+    const active = () => this.stream === link
     link.onopen = () => {
-      if (epoch === this.epoch) {
+      if (active()) {
         this.update({ network: 'online', error: '' })
         this.schedule()
       }
     }
     link.addEventListener('reset', () => {
-      if (epoch === this.epoch) {
+      if (active()) {
         link.close()
         this.stream = undefined
         this.schedule()
       }
     })
     link.addEventListener('change', (e) => {
-      if (epoch !== this.epoch) return
+      if (!active()) return
       try {
         const event = eventSchema.parse(JSON.parse(e.data))
         if (event.workspaceId !== this.data.space || event.seq <= this.cursor) return
@@ -181,7 +213,7 @@ class Session {
       }
     })
     link.onerror = () => {
-      if (epoch !== this.epoch) return
+      if (!active()) return
       link.close()
       this.stream = undefined
       this.offline('连接已中断，正在重新同步…')
@@ -205,7 +237,7 @@ class Session {
     }
   }
   async refresh() {
-    if (!this.data.space || this.data.network === 'locked') return
+    if (this.paused || !this.data.space || this.data.network === 'locked') return
     if (this.refreshing) {
       this.dirty = true
       return
@@ -228,7 +260,7 @@ class Session {
         this.request<StatePage>(pathFor(this.data.space) + '/state?' + params, 'GET', undefined, signal),
         this.request<Lobby>('/api/workspaces', 'GET', undefined, signal),
       ])
-      if (epoch !== this.epoch || page.workspace.id !== this.data.space) return
+      if (this.paused || epoch !== this.epoch || page.workspace.id !== this.data.space) return
       let office = mergeState(previous, page)
       // Rebuild a previously complete panel off-screen on a cursor gap. A
       // partial replacement would unmount editors and discard unsaved inputs.
@@ -247,7 +279,7 @@ class Session {
             undefined,
             signal,
           )
-          if (epoch !== this.epoch) return
+          if (this.paused || epoch !== this.epoch) return
           if (older.sync.reset) throw new Error('历史记录已变化，正在重新同步。')
           office = mergeState(office, older)
         }
@@ -271,7 +303,7 @@ class Session {
       })
       if (!this.stream) this.connect(office)
     } catch (e) {
-      if (epoch === this.epoch) this.offline(err(e))
+      if (!this.paused && epoch === this.epoch) this.offline(err(e))
     } finally {
       if (epoch === this.epoch) {
         this.refreshing = false
@@ -337,10 +369,18 @@ class Session {
 export const client = new Session()
 // A link pasted over an open workspace may be a same-document navigation.
 // Restart the UI so the previous identity's dialogs and selections are gone.
-if (typeof window !== 'undefined')
+if (typeof window !== 'undefined') {
+  const sync = () => client.syncVisibility()
+  document.addEventListener('visibilitychange', sync)
+  window.addEventListener('offline', sync)
+  window.addEventListener('online', sync)
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) sync()
+  })
   window.addEventListener('hashchange', () => {
     if (new URLSearchParams(location.hash.slice(1)).has('entry')) location.reload()
   })
+}
 export function useStudio() {
   return useSyncExternalStore(client.subscribe, client.current)
 }

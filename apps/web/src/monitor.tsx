@@ -38,11 +38,12 @@ const modes = {
   write: '修改副本',
   verify: '交付测试',
   report: '整理报告',
+  general: '通用任务',
 }
-const modeName = (s: Snapshot, r: Run) =>
+export const modeName = (s: Snapshot, r: Run) =>
   r.mode === 'verify' && s.revisions.some((v) => v.id === r.revisionId && !v.sourceRunId)
     ? '基线检查'
-    : modes[r.mode]
+    : r.role || modes[r.mode]
 const tabs = [
   { id: 'process', label: '处理过程', Icon: PathIcon },
   { id: 'terminal', label: '终端', Icon: TerminalWindowIcon },
@@ -165,7 +166,9 @@ export function useDeskDisplays(
             ? ['已整理本轮验证报告']
             : job.mode === 'read' && job.status === 'completed'
               ? ['已完成只读分析']
-              : []
+              : job.mode === 'general' && job.status === 'completed'
+                ? ['已完成本轮分工']
+                : []
         const checks = s.checks
           .filter((c) => c.runId === job.id)
           .slice(-4)
@@ -329,7 +332,7 @@ function DesktopPane({
         <DesktopIcon weight="duotone" />
         <span>{person.name}的电脑</span>
         <i />
-        <span>{run.provider ? providerLabel[run.provider] : modeName(s, run)}</span>
+        <span>{run.role || (run.provider ? providerLabel[run.provider] : modeName(s, run))}</span>
         <span className="agent-sync" role="status">
           <b />
           {error ? '同步中断' : running ? '实时同步' : '历史记录'}
@@ -340,12 +343,14 @@ function DesktopPane({
         <span className="agent-status">{runLabel[run.status]}</span>
       </div>
       <div className="agent-tabs" role="group" aria-label="电脑窗口">
-        {tabs.map(({ id, label, Icon }) => (
-          <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>
-            <Icon />
-            {label}
-          </button>
-        ))}
+        {tabs
+          .filter((tab) => run.mode !== 'general' || tab.id === 'process')
+          .map(({ id, label, Icon }) => (
+            <button key={id} aria-pressed={tab === id} onClick={() => select(id)}>
+              <Icon />
+              {label}
+            </button>
+          ))}
       </div>
       <div className="agent-work" key={tab}>
         {tab === 'process' ? (

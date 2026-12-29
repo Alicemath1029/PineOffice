@@ -18,6 +18,7 @@ import {
   type Proposal,
 } from '../providers/cli-files.js'
 import { startProposal } from '../providers/cli.js'
+import { verifyTextOnly } from '../codex/adapter.js'
 import { answer } from '../codex/policy.js'
 import type { CodexOptions, CodexRun, CodexResult } from '../codex/index.js'
 
@@ -61,6 +62,25 @@ export function setIsolation(s: Store, w: string, input: IsolationPolicy) {
 
 const payload = z.array(z.strictObject({ path: z.string(), content: z.string() })).max(80)
 const encode = (s: unknown) => JSON.stringify(s).replaceAll('@', '\\u0040')
+
+async function isolatedText(o: CodexOptions, policy: IsolationPolicy, signal: AbortSignal) {
+  verifyTextOnly(o)
+  // The worker accepts at most 48 KiB per file. Split on code point boundaries
+  // and require a complete, ordered round-trip of this request alone.
+  const points = Array.from(o.prompt)
+  const chunks = new Map<string, string>()
+  const size = 12 * 1024
+  for (let i = 0; i < points.length; i += size)
+    chunks.set('request-' + chunks.size + '.txt', points.slice(i, i + size).join(''))
+  const raw = await containerSnapshot(policy, chunks, 500000, signal)
+  const checked = payload.parse(JSON.parse(raw))
+  if (
+    checked.length !== chunks.size ||
+    checked.some(({ path, content }, i) => path !== 'request-' + i + '.txt' || chunks.get(path) !== content)
+  )
+    throw new CliError('隔离容器未完整返回任务文字。')
+  return checked.map(({ content }) => content).join('')
+}
 
 async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortSignal): Promise<Context> {
   const original = await contextFor(o.cwd, o.prompt, o.write, () => signal.throwIfAborted(), o.assertOwned)
@@ -156,6 +176,17 @@ export function startIsolated(
       )
         throw new CliError('隔离策略或员工权限不允许该操作。')
       if (!o.prompt.trim() || o.prompt.length > 64000) throw new CliError('任务内容为空或过长。')
+      if (o.textOnly) {
+        const prompt = await isolatedText(o, policy, signal)
+        alive()
+        o.onActivity?.({ type: 'snapshot', count: 1, skipped: 0, isolated: true })
+        o.onMessage('容器已核验本轮文字材料，已关闭命令和外部工具。')
+        alive()
+        running = start({ ...o, prompt, onApproval: async () => false, onApprovalClosed: undefined })
+        const result = await running.result
+        if (result.status === 'completed') alive()
+        return result
+      }
       const ctx = await snapshot(o, policy, signal)
       alive()
       o.onActivity?.({ type: 'snapshot', count: ctx.files.size, skipped: ctx.omitted, isolated: true })

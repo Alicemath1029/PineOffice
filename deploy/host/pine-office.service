@@ -1,0 +1,34 @@
+[Unit]
+Description=PineOffice Web (single LayerFS writer)
+After=local-fs.target
+Before=caddy.service
+RequiresMountsFor=/opt/pine-office /var/lib/pine-office /srv/pine-office
+
+[Service]
+Type=exec
+User=pine-office
+Group=pine-office
+UMask=0077
+WorkingDirectory=/opt/pine-office
+Environment=HOME=/var/lib/pine-office
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PLAYWRIGHT_BROWSERS_PATH=0
+RuntimeDirectory=pine-office
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/node /opt/pine-office/deploy/host/host.mjs serve
+
+# Host FUSE needs the distro's setuid fusermount3 and the host mount namespace.
+IPAddressDeny=any
+IPAddressAllow=localhost
+TasksMax=512
+MemoryHigh=3G
+LimitCORE=0
+
+# Let Node drain first. Never force-kill a possibly dirty LayerFS daemon.
+KillMode=mixed
+SendSIGKILL=no
+TimeoutStopSec=180
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

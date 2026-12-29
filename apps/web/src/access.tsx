@@ -50,6 +50,14 @@ export function Accounts({ s, lobby, close }: { s: Snapshot; lobby: Lobby; close
           </>
         ) : (
           <>
+            {lobby.remote && (
+              <>
+                <strong>所有者 · {location.host}</strong>
+                <button className="secondary" disabled={busy} onClick={() => act(() => client.signOut())}>
+                  退出此设备
+                </button>
+              </>
+            )}
             <p className="hint">
               账号仅能访问「{s.workspace.name}
               」，包括项目代码、记录与交付物。协作者还可以管理草稿、添加笔记和留言。仅所有者能调用模型、审批、管理仓库或更改权限。

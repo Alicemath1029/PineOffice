@@ -14,7 +14,10 @@ import {
 } from '@phosphor-icons/react'
 import type { Snapshot } from '../../../packages/shared/index.js'
 import {
+  capabilities,
+  capabilityLabel,
   defaults,
+  generalMember,
   staffSettings,
   hairColors,
   outfitColors,
@@ -35,6 +38,38 @@ type Template = Pick<StaffSettings, 'abilities' | 'personality' | 'tone' | 'prom
   role: string
 }
 const templates: Template[] = [
+  {
+    role: generalMember,
+    abilities: [capabilityLabel.reasoning, capabilityLabel.synthesis],
+    skills: [],
+    personality: '先弄清问题，明确哪些信息还需要确认',
+    tone: '自然、直接',
+    prompt: '根据本轮分工处理需求。简单问题直接答复，材料不足时说明缺口。',
+  },
+  {
+    role: '调研分析师',
+    abilities: [capabilityLabel.research, capabilityLabel.analysis, capabilityLabel.checking],
+    skills: [],
+    personality: '注重证据，善于发现数据矛盾',
+    tone: '说明依据和不确定性',
+    prompt: '在提供的材料范围内归纳现象，核对数据和结论，标出仍需外部核实的部分。',
+  },
+  {
+    role: '活动策划',
+    abilities: [capabilityLabel.planning, capabilityLabel.creative, '预算估算'],
+    skills: [],
+    personality: '重视参与者体验与可执行性',
+    tone: '具体、有条理',
+    prompt: '结合参与者、时间和经费提出活动步骤、备选方案和执行清单。',
+  },
+  {
+    role: '内容编辑',
+    abilities: [capabilityLabel.writing, capabilityLabel.editing, capabilityLabel.synthesis],
+    skills: [],
+    personality: '关注读者与表达场合',
+    tone: '清楚、简练',
+    prompt: '保留原意和关键事实，根据受众调整措辞与篇章结构。',
+  },
   {
     role: '开发工程师',
     abilities: ['TypeScript', '接口设计', '缺陷修复'],
@@ -84,7 +119,7 @@ const templates: Template[] = [
     prompt: '用实际操作步骤解释功能，核对命令和界面文案，避免未经验证的承诺。',
   },
 ]
-const dutyLabel = { test: '测试', delivery: '交付' }
+const dutyLabel = { test: '研发测试', delivery: '研发交付' }
 const hairstyles = { bun: '丸子头', curl: '卷发', short: '短发', bob: '齐耳发' }
 const outfits = { shirt: '衬衫', hoodie: '连帽衫', jacket: '夹克' }
 const sections = [
@@ -188,7 +223,7 @@ function Duties({ s, team, writable, saved }: Shared) {
     <section className="crew-panel stack">
       <h2>协作分工</h2>
       <p className="sub">
-        选择接收后续测试或交付任务的成员。两个岗位可以由同一人兼任，现有排队和执行中的步骤保留原负责人。
+        这里仅配置研发任务的测试和交付负责人，可由同一人兼任。已派发的步骤保留原负责人。通用任务按本次需求和成员能力分工。
       </p>
       <label>
         测试负责人
@@ -231,6 +266,7 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
   const [section, show] = useState(0)
   const [name, rename] = useState(member?.name ?? '')
   const [role, setRole] = useState(member?.role ?? '')
+  const displayRole = role.trim() || generalMember
   const [settings, edit] = useState(() => (member ? settingsOf(member) : defaults(seat)))
   const [abilities, setAbilities] = useState(settings.abilities.join('，'))
   const [template, pick] = useState('')
@@ -245,21 +281,20 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
   const open = tasks.some((t) => t.status === 'changes_requested' || t.status === 'in_review')
   const blocked = retired || running || busy || stale || !writable
   const draftCount = tasks.filter((t) => t.status === 'draft').length
-  const parsed = staffSettings.safeParse({
-    ...settings,
-    abilities: [
-      ...new Set(
-        abilities
-          .split(/[,，、\n]/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-      ),
-    ],
-  })
+  const tags = [
+    ...new Set(
+      abilities
+        .split(/[,，、\n]/)
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  ]
+  const selected = capabilities.filter((key) => tags.includes(capabilityLabel[key]))
+  const parsed = staffSettings.safeParse({ ...settings, abilities: tags })
   const modified =
     !member ||
     member.name !== name.trim() ||
-    member.role !== role.trim() ||
+    member.role !== displayRole ||
     (parsed.success &&
       JSON.stringify(parsed.data) !== JSON.stringify(staffSettings.parse(settingsOf(member))))
   const appearance = settings.appearance
@@ -278,12 +313,12 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
     change(preset)
   }
   function save() {
-    if (blocked || !parsed.success || !modified || !name.trim() || !role.trim()) return
+    if (blocked || !parsed.success || !modified || !name.trim()) return
     void act(async () => {
       const changes = {
         workspaceVersion: initial.version,
         name: name.trim(),
-        role: role.trim(),
+        role: displayRole,
         settings: parsed.data,
       }
       if (member) {
@@ -299,7 +334,7 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
         <div>
           <small>{retired ? '离职档案' : member ? '工位 ' + seat : '招聘新成员'}</small>
           <h2>{name || '新员工'}</h2>
-          <p>{role || '请选择招聘模板或自行填写'}</p>
+          <p>{displayRole}</p>
           {member?.duties.map((d) => (
             <span key={d}>{dutyLabel[d]}负责人</span>
           ))}
@@ -411,7 +446,12 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
                 <div className="crew-pair">
                   <label>
                     岗位
-                    <input value={role} maxLength={18} onChange={(e) => setRole(e.target.value)} />
+                    <input
+                      value={role}
+                      maxLength={18}
+                      placeholder="可选，默认通用成员"
+                      onChange={(e) => setRole(e.target.value)}
+                    />
                   </label>
                   <label>
                     能力
@@ -422,6 +462,21 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
                     />
                   </label>
                 </div>
+                <Toggles
+                  label="通用任务专长"
+                  labels={capabilityLabel}
+                  selected={selected}
+                  set={(keys) => {
+                    const removed = selected.find((key) => !keys.includes(key))
+                    const added = keys.find((key) => !selected.includes(key))
+                    if (removed)
+                      setAbilities(tags.filter((tag) => tag !== capabilityLabel[removed]).join('，'))
+                    if (added) setAbilities([...tags, capabilityLabel[added]].join('，'))
+                  }}
+                />
+                <small>
+                  可直接填写其他能力。通用任务按专长、经验和当前负载分工，岗位名称和专长不会授予工具权限。
+                </small>
                 <div className="crew-pair">
                   <label>
                     人格
@@ -579,7 +634,7 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
               )}
               <button
                 className="primary"
-                disabled={blocked || !name.trim() || !role.trim() || !parsed.success || !modified}
+                disabled={blocked || !name.trim() || !parsed.success || !modified}
                 onClick={save}
               >
                 {member ? <CheckIcon /> : <UserPlusIcon />}

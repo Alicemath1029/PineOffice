@@ -203,11 +203,15 @@ const modes = {
   read: '只读分析',
   verify: '独立验证',
   report: '汇总证据',
+  general: '通用任务',
 }
 const modelMessages = new Set([
   '已重新连接此工单的 Codex 对话。',
   '本机预设模型暂不可用，已选用当前账号的默认模型。',
   '正在整理回复',
+  '容器已核验本轮文字材料，已关闭命令和外部工具。',
+  'Claude Code 仅使用已确认的文字材料，已关闭命令和外部工具。',
+  'Gemini CLI 仅使用已确认的文字材料，已关闭命令和外部工具。',
 ])
 export function publicNotice(message: string) {
   return (
@@ -230,11 +234,13 @@ function fromEvent(r: DbRun, e: EventRow) {
     case 'run.running':
       return detail(
         'phase',
-        r.mode === 'report'
-          ? '开始汇总本轮证据'
-          : r.mode === 'verify'
-            ? '开始' + mode
-            : '正在创建独立工作副本',
+        r.mode === 'general'
+          ? '正在准备独立的文字任务'
+          : r.mode === 'report'
+            ? '开始汇总本轮证据'
+            : r.mode === 'verify'
+              ? '开始' + mode
+              : '正在创建独立工作副本',
       )
     case 'model.started':
       return detail(

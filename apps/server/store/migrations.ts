@@ -1,3 +1,5 @@
+import { generalSql } from './general-schema.js'
+import { generalAcceptanceSql, generalUpgradeSql } from './general-upgrade.js'
 import { learningSql } from './learning-schema.js'
 import { goalSql } from './goal-schema.js'
 import { emergencySql } from './emergency-schema.js'
@@ -337,4 +339,5 @@ BEGIN SELECT RAISE(ABORT, 'root detached'); END;
   qualitySql + lifecycleSql,
   goalSql + emergencySql,
   learningSql,
+  generalUpgradeSql + generalSql + generalAcceptanceSql,
 ]

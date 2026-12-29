@@ -24,6 +24,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     private var origin: Origin?
     private var server: Process?
     private var lifetime: Pipe?
+    private var browserPending = false
     private var output: Pipe?
     private var buffer = Data()
     private var quitting = false
@@ -114,6 +115,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             edit.addItem(withTitle:title,action:NSSelectorFromString(selector),keyEquivalent:key)
         }
         let view = menu("窗口")
+        view.addItem(withTitle:"在浏览器中打开本地工作室",action:#selector(openBrowser),keyEquivalent:"").target = self
         view.addItem(withTitle:"刷新工作室",action:#selector(reload),keyEquivalent:"r").target = self
         view.addItem(withTitle:"最小化",action:#selector(NSWindow.performMiniaturize(_:)),keyEquivalent:"m")
         view.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
@@ -225,6 +227,14 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             }
         } catch { stopped(child) }
     }
+    @objc private func openBrowser() {
+        guard !quitting, !browserPending, origin != nil, server?.isRunning == true,
+              let input = lifetime?.fileHandleForWriting else { NSSound.beep(); return }
+        browserPending = true
+        do { try input.write(contentsOf: Data("open-browser\n".utf8)) }
+        catch { browserPending = false; NSSound.beep() }
+    }
+
     private func read(_ data:Data) {
         buffer.append(data)
         while let end = buffer.firstIndex(of:0x0a) {
@@ -233,6 +243,11 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             if origin == nil, let source = Origin(line) {
                 origin = source
                 load(source)
+            } else if browserPending, line.hasPrefix("PINE_BROWSER ") {
+                browserPending = false
+                guard !quitting, let source = Origin(String(line.dropFirst("PINE_BROWSER ".count))),
+                      origin?.allows(source.entry) == true, NSWorkspace.shared.open(source.entry)
+                    else { NSSound.beep(); continue }
             } else if line.hasPrefix("PINE_EVENT ") {
                 announce(String(line.dropFirst("PINE_EVENT ".count)))
             }
@@ -244,6 +259,7 @@ final class Office: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         output?.fileHandleForReading.readabilityHandler = nil
         server = nil
         lifetime = nil
+        browserPending = false
         output = nil
         origin = nil
         if testing {

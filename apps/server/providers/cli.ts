@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { freshFile, MiB } from '../checkout/io.js'
 import type { CodexOptions, CodexResult, CodexRun } from '../codex/index.js'
+import { verifyTextOnly } from '../codex/adapter.js'
 import { answer } from '../codex/policy.js'
 import {
   CliError,
@@ -70,7 +71,13 @@ export function providerAvailable(provider: Provider): boolean {
   )
 }
 
-async function setup(provider: Provider, model: string | undefined, key: string, dir: string) {
+async function setup(
+  provider: Provider,
+  model: string | undefined,
+  key: string,
+  dir: string,
+  textOnly = false,
+) {
   const home = join(dir, 'home'),
     cwd = join(dir, 'work')
   await mkdir(home, { mode: 0o700 })
@@ -136,7 +143,14 @@ async function setup(provider: Provider, model: string | undefined, key: string,
     )
     const policy = join(dir, 'deny.toml')
     await freshFile(policy, '[[rule]]\ndecision = "deny"\npriority = 999\n')
-    args.push('--prompt', '请仅返回要求的 JSON。', '--approval-mode', 'default', '--policy', policy)
+    args.push(
+      '--prompt',
+      textOnly ? '请直接返回所需的文字成果。' : '请仅返回要求的 JSON。',
+      '--approval-mode',
+      'default',
+      '--policy',
+      policy,
+    )
   }
   return { env, args, cwd }
 }
@@ -165,6 +179,12 @@ function geminiUsage(stats: Row) {
 }
 function parseOutput(o: CodexOptions, provider: Provider, data: Buffer, key: string, ctx: Context) {
   const invalid = () => new CliError(title[provider] + ' 未返回可验证的交付，请检查 CLI 版本、账号或模型。')
+  function delivery(value: unknown): Proposal {
+    if (!o.textOnly) return parseProposal(value, ctx)
+    if (typeof value !== 'string' || !value.trim() || value.length > 8000 || value.includes(key))
+      throw invalid()
+    return { summary: value, files: [] }
+  }
   let result: Row
   const text = data.toString('utf8')
   if (!Buffer.from(text).equals(data) || text.includes(key)) throw invalid()
@@ -199,14 +219,14 @@ function parseOutput(o: CodexOptions, provider: Provider, data: Buffer, key: str
       (Array.isArray(result.permission_denials) && result.permission_denials.length)
     )
       throw invalid()
-    return parseProposal(result.structured_output ?? result.result, ctx)
+    return delivery(result.structured_output ?? result.result)
   }
   const stats = row(result.stats)
   const usage = geminiUsage(stats)
   if (usage) o.onUsage?.(usage)
   const tools = row(stats.tools).totalCalls
   if (result.error || (tools !== undefined && tools !== 0)) throw invalid()
-  return parseProposal(result.response, ctx)
+  return delivery(result.response)
 }
 function stop(child?: ChildProcessWithoutNullStreams) {
   if (!child?.pid) return
@@ -367,25 +387,47 @@ class CliRun implements CodexRun {
         throw new CliError('成员缺少本次请求所需的读取或修改权限。')
       if (o.model && !/^[\w][\w.-]{0,119}$/.test(o.model)) throw new CliError('模型名称格式不正确。')
       if (!o.prompt.trim() || o.prompt.length > 64000) throw new CliError('任务内容为空或过长。')
-      const ctx = this.snapshot ?? (await contextFor(o.cwd, o.prompt, o.write, this.alive, o.assertOwned))
+      let ctx: Context
+      if (o.textOnly) {
+        verifyTextOnly(o)
+        if (this.snapshot) throw new CliError('通用任务不能提供项目快照。')
+        ctx = {
+          cwd: o.cwd,
+          files: new Map(),
+          omitted: 0,
+          write: false,
+          prompt:
+            '只使用本轮文字材料，禁止调用工具、访问文件或网络。直接返回文字成果。\n' +
+            JSON.stringify({ task: o.prompt }).replaceAll('@', '\\u0040'),
+        }
+      } else {
+        ctx = this.snapshot ?? (await contextFor(o.cwd, o.prompt, o.write, this.alive, o.assertOwned))
+      }
       this.alive()
       dir = await mkdtemp(join(tmpdir(), 'pine-provider-'))
-      const config = await setup(p, o.model, key, dir)
+      const config = await setup(p, o.model, key, dir, o.textOnly)
       this.alive()
       o.onMessage(
-        title[p] +
-          ' 仅使用 ' +
-          ctx.files.size +
-          ' 个文本文件的快照，跳过 ' +
-          ctx.omitted +
-          ' 项。已关闭命令和外部工具。',
+        o.textOnly
+          ? title[p] + ' 仅使用已确认的文字材料，已关闭命令和外部工具。'
+          : title[p] +
+              ' 仅使用 ' +
+              ctx.files.size +
+              ' 个文本文件的快照，跳过 ' +
+              ctx.omitted +
+              ' 项。已关闭命令和外部工具。',
       )
-      if (!this.snapshot)
+      if (!this.snapshot && !o.textOnly)
         o.onActivity?.({ type: 'snapshot', count: ctx.files.size, skipped: ctx.omitted, isolated: false })
       this.alive()
       const data = await this.run(binary, config, ctx, p)
       this.alive()
       const plan = parseOutput(o, p, data, key, ctx)
+      if (o.textOnly) {
+        const text = answer(plan.summary, ctx.cwd)
+        if (!text) throw new CliError('本次未收到文字成果。')
+        return { status: 'completed', text }
+      }
       // The isolated runner must stage and approve the exact proposal before writing.
       if (this.snapshot) return { status: 'completed', text: JSON.stringify(plan) }
       if (o.write && !plan.files.length)

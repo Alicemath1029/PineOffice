@@ -128,10 +128,12 @@ export class Control {
     prompt: string,
     staff: StaffProfile,
     assertOwned?: (cwd: string) => Promise<void>,
+    general?: { cwd: string; check: () => void },
   ): Promise<Response> {
     const s = this.s,
       w = r.workspaceId
     const generation = requireRunning(s)
+    ensure((r.mode === 'general') === !!general, '任务类型与执行环境不匹配。')
     const policy = getIsolation(s, w)
     const resuming = s.one('SELECT 1 FROM model_runs WHERE run_id=? AND resume=1', r.id)
     let resume: Parameters<typeof startCodex>[0]['resume']
@@ -174,6 +176,7 @@ export class Control {
       onDispatch: () => {
         requireRunning(s, generation)
         if (r.rootId) requireSettledWorkspace(s, r.rootId)
+        general?.check()
         meter.start()
       },
       onUsage: (usage) => {
@@ -188,7 +191,8 @@ export class Control {
           })
         }
       },
-      cwd: workDir(s, r),
+      cwd: general?.cwd ?? workDir(s, r),
+      textOnly: !!general,
       assertOwned,
       prompt,
       write: r.mode === 'write',
@@ -203,7 +207,7 @@ export class Control {
         if (turn) meter.start()
         s.transaction(() => {
           // Isolated Codex sessions are ephemeral and must never be resumed as local sessions.
-          if (policy.ai !== 'container')
+          if (!general && policy.ai !== 'container')
             s.run(
               'UPDATE runs SET provider_thread_id=?,provider_turn_id=coalesce(?,provider_turn_id) WHERE id=?',
               thread,
@@ -224,17 +228,22 @@ export class Control {
           s.transaction(() => s.event(w, 'model.message', message, r.taskId, r.id))
       },
       onApproval: (request) =>
-        request.kind === 'command' && !staff.tools.includes('shell')
+        general || (request.kind === 'command' && !staff.tools.includes('shell'))
           ? Promise.resolve(false)
           : this.request(r, request),
       onApprovalClosed: (id) => this.expire(r, id),
     }
-    const handle =
-      policy.ai === 'container' ? startIsolated(options, policy, this.start) : this.start(options)
-    this.handles.set(r.id, handle)
+    let handle: Handle | undefined
     try {
-      return await handle.result
+      handle = policy.ai === 'container' ? startIsolated(options, policy, this.start) : this.start(options)
+      this.handles.set(r.id, handle)
+      const response = await handle.result
+      if (general && requested && response.status === 'completed')
+        return { status: 'interrupted', text: '已达到用量阈值，本轮结果未交付。' }
+      return response
     } catch (error) {
+      if (general && s.one('SELECT 1 FROM model_runs WHERE run_id=? AND began_at IS NOT NULL', r.id))
+        return { status: 'unknown', text: '文字任务已派发但未收到回执，请核对本次运行。' }
       // A disconnected executor has not confirmed that the requested stop
       // took effect. Keep the run and its workspace under manual review.
       if (
@@ -250,7 +259,7 @@ export class Control {
       closed = true
       for (const [id, item] of this.pending) if (item.run === r.id) this.expire(r, id)
       this.handles.delete(r.id)
-      handle.dispose()
+      handle?.dispose()
     }
   }
   async steer(w: string, id: string, body: { commandId: string; text: string }) {
@@ -258,6 +267,7 @@ export class Control {
     const res = s.command(w, 'steer/' + id, body, () => {
       requireRunning(s)
       const r = s.job(w, id)
+      ensure(r.mode !== 'general', '通用任务执行中不能变更已确认的要求。')
       ensure(!managed(s, r.taskId), '目标执行期间不能追加指令。')
       ensure(
         r.status === 'running' && r.providerTurnId && this.handles.has(id),

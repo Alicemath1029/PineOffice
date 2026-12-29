@@ -23,7 +23,9 @@ import {
 } from '../../../packages/shared/growth.js'
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { priorityLabel } from '../../../packages/shared/board.js'
-import { client, fileUrl } from './client.js'
+import type { GeneralGrowth } from '../../../packages/shared/general.js'
+import { capabilityLabel } from '../../../packages/shared/staff.js'
+import { client, fileUrl, useStudio } from './client.js'
 import { Modal, Warning, Avatar } from './ui.js'
 import './growth.css'
 
@@ -156,9 +158,51 @@ function Member({ person: p }: { person: Contributor }) {
     </article>
   )
 }
+function GeneralSkills({ data }: { data: Yearbook }) {
+  const [records, setRecords] = useState<GeneralGrowth>()
+  const [error, warn] = useState('')
+  useEffect(() => {
+    let active = true
+    void client.get<GeneralGrowth>('/general/growth').then(
+      (rows) => {
+        if (active) {
+          setRecords(rows)
+          warn('')
+        }
+      },
+      (e) => {
+        if (active) warn(e.message)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [data])
+  return (
+    <section className="stack tight" aria-label="通用任务能力成长">
+      <h3>通用任务能力成长</h3>
+      <small>按验收通过的轮次记录每位成员用到的能力，单独统计，不计入研发等级。</small>
+      <Warning text={error} />
+      {!error && !records?.length && (
+        <p className="sub">{records ? '还没有通过验收的通用任务。' : '正在读取成长记录…'}</p>
+      )}
+      <div className="year-medals">
+        {records?.map((row) => (
+          <span key={row.employeeId + row.capability}>
+            {data.members.find((p) => p.id === row.employeeId)?.name ?? '历史成员'} ·{' '}
+            {capabilityLabel[row.capability]} {row.count} 次
+          </span>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function Members({ data }: { data: Yearbook }) {
+  const { lobby } = useStudio()
   return (
     <div className="stack">
+      {lobby?.generalEnabled && !lobby.account && <GeneralSkills data={data} />}
       <div className="year-banner">
         <div>
           <h2>已验收 {data.accepted} 项正式交付</h2>
