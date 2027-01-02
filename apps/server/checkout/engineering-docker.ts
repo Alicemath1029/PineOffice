@@ -1,14 +1,19 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 type Process = { code: number; out: string; err: string }
-export type Docker = (
+type Execute = (
   args: string[],
   opts?: { input?: string; signal?: AbortSignal; ms?: number },
 ) => Promise<Process>
+export type Docker = Execute & { stream: (args: string[]) => ReturnType<typeof stream> }
+
+function stream(args: string[], env: NodeJS.ProcessEnv) {
+  return spawn('docker', args, { env, cwd: env.HOME, stdio: ['pipe', 'pipe', 'ignore'] })
+}
 
 async function endpoint() {
   for (const path of ['/var/run/docker.sock', join(homedir(), '.docker/run/docker.sock')]) {
@@ -23,7 +28,7 @@ export async function withDocker<T>(action: (docker: Docker) => Promise<T>) {
   const socket = await endpoint()
   const home = await mkdtemp(join(tmpdir(), 'pine-engine-'))
   const env = { HOME: home, DOCKER_HOST: socket, PATH: '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin' }
-  const docker: Docker = (args, opts = {}) =>
+  const execute: Execute = (args, opts = {}) =>
     new Promise((resolve, reject) => {
       opts.signal?.throwIfAborted()
       const child = execFile(
@@ -48,7 +53,7 @@ export async function withDocker<T>(action: (docker: Docker) => Promise<T>) {
       child.stdin?.end(opts.input)
     })
   try {
-    return await action(docker)
+    return await action(Object.assign(execute, { stream: (args: string[]) => stream(args, env) }))
   } finally {
     await rm(home, { recursive: true, force: true })
   }

@@ -10,6 +10,7 @@ export async function fixture({
   webgl = true,
   touch = false,
   metrics = false,
+  basic = false,
 } = {}) {
   const bundle = await build({
     stdin: {
@@ -77,6 +78,14 @@ export async function fixture({
       button{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;max-width:25%;min-height:30px}
       input{position:absolute;top:1px;left:1px;width:110px}
     </style><div id="mount"></div><input aria-label="输入测试"></html>`)
+    if (basic)
+      await page.evaluate(() => {
+        const get = WebGL2RenderingContext.prototype.getExtension
+        WebGL2RenderingContext.prototype.getExtension = function (name) {
+          if (name === 'EXT_color_buffer_float') return null
+          return get.call(this, name)
+        }
+      })
     if (metrics)
       await page.evaluate(() => {
         // The depth and color passes may both clear. Count just one displayed

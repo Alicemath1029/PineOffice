@@ -3,7 +3,7 @@ import { requireRunning } from './emergency.js'
 import { checkpoint } from '../workspace/backend.js'
 import { receipt, verifySuite } from './quality.js'
 import { remember } from './context.js'
-import { projectCaseLabel } from '../../../packages/shared/project.js'
+import { projectCaseLabel, webCases } from '../../../packages/shared/project.js'
 import {
   openSync,
   constants,
@@ -236,8 +236,8 @@ export class Vault {
   failedChecks(w: string, t: DbTask, revisionId: string) {
     return this.inspectChecks(w, t, revisionId, true, true)
   }
-  // Historical suites may describe a superseded revision. They can inform
-  // an offline comparison only, never an acceptance or rework decision.
+  // Historical failures can inform comparisons, explain past repairs or
+  // stop a loop. They can never authorize a new repair or acceptance.
   historicalFailures(w: string, taskId: string, suiteId: string) {
     const suite = this.s.job(w, suiteId)
     ensure(
@@ -329,6 +329,7 @@ export class Vault {
       if (
         /(^|\.)(desktop|mobile)$/.test(name) &&
         (item.status === 'passed' ||
+          (webCases.includes(name) && JSON.parse(item.metricsJson)?.failure !== 'prerequisite') ||
           s.one(
             'SELECT 1 FROM artifacts WHERE revision_id=? AND run_id=? AND kind=?',
             rev.id,

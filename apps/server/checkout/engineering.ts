@@ -1,3 +1,4 @@
+import { verifyWeb, webSkipped } from './web-checks.js'
 import { gunzipSync } from 'node:zlib'
 import {
   engineeringConfig,
@@ -133,6 +134,32 @@ async function pinned(docker: Docker, config: EngineeringConfig, signal?: AbortS
   return p
 }
 
+// The PineOffice browser fixture must be able to open a new store. Exercise
+// SQLite separately so an invalid migration is distinguishable from a Docker
+// outage. Candidate modules run only in the same bounded, networkless sandbox.
+const schemaCheck = {
+  program: '/usr/local/bin/node',
+  args: [
+    '--import',
+    'tsx',
+    '--input-type=module',
+    '-e',
+    `
+  import { DatabaseSync } from 'node:sqlite'
+  import { migrations } from './apps/server/store/migrations.ts'
+  const db=new DatabaseSync(':memory:')
+  try{
+    db.exec('PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;BEGIN IMMEDIATE')
+    for(const sql of migrations)db.exec(sql)
+    if(db.prepare('PRAGMA foreign_key_check').get())throw Error('foreign key mismatch')
+    db.exec('COMMIT')
+  } catch(error){
+    console.error(/foreign key mismatch/i.test(error.message)?'SCHEMA_FOREIGN_KEY':'SCHEMA_MIGRATION')
+    process.exitCode=1
+  } finally {db.close()}`,
+  ],
+}
+
 function nodeTests(tests: string[], tsx = true) {
   return {
     program: '/usr/local/bin/node',
@@ -159,11 +186,14 @@ export async function verifyEngineering(
   isolation: IsolationPolicy,
   progress?: CheckProgress,
   signal?: AbortSignal,
+  output?: string,
 ): Promise<Result[]> {
   const policy = isolationPolicy.parse(isolation),
     c = engineeringConfig.parse(config)
-  const fail = (message: string, cause: Result['cause'] = 'environment') =>
-    c.checks.map((check): Result => ({ name: 'engineering.' + check, status: 'error', message, cause }))
+  const fail = (message: string, cause: Result['cause'] = 'environment') => [
+    ...c.checks.map((check): Result => ({ name: 'engineering.' + check, status: 'error', message, cause })),
+    ...(c.web ? webSkipped(message, 'error', cause) : []),
+  ]
   signal?.throwIfAborted()
   const files = await engineeringFiles(cwd, signal).catch(() => undefined)
   signal?.throwIfAborted()
@@ -247,8 +277,18 @@ export async function verifyEngineering(
                 : { code: 124, err: '', out: '' }
           }
         }
+        const addedExit = fixedExit === 0 && added.length && !invalid ? run.code : null
+        const schema = check === 'test' && c.web?.app === 'pineoffice' && !invalid && run.code === 0
+        if (schema) {
+          signal?.throwIfAborted()
+          stage = '工作室数据库迁移'
+          const remaining = policy.timeoutSec - (Date.now() - started) / 1000
+          run =
+            remaining > 0 ? await execute(fixed, schemaCheck, remaining) : { code: 124, err: '', out: '' }
+        }
         signal?.throwIfAborted()
         const metrics = {
+          ...(schema ? { schemaExit: run.code } : {}),
           ms: Date.now() - started,
           exit: invalid ? null : run.code,
           digest: c.digest,
@@ -258,7 +298,7 @@ export async function verifyEngineering(
                 fixedFiles: profile.tests.length,
                 fixedExit,
                 addedFiles: added.length,
-                addedExit: fixedExit === 0 && added.length && !invalid ? run.code : null,
+                addedExit,
               }
             : {}),
         }
@@ -268,11 +308,23 @@ export async function verifyEngineering(
             ' 个文件，' +
             (added.length ? '新增测试通过 ' + added.length + ' 个文件' : '无新增 Node 测试')
           : check + ' · 独立断网容器通过'
-        const result: Result = { name, metrics, status: 'passed', message }
+        const result: Result = {
+          name,
+          metrics,
+          status: 'passed',
+          message: message + (schema ? ' · 新库迁移与外键检查通过' : ''),
+        }
         if (invalid) {
           result.status = 'failed'
           result.message = '新增测试超过 80 个文件或路径含选项、通配符等特殊字符，请拆分或改名。'
-        } else if (run.code === 1) {
+        } else if (schema && run.code === 1 && /^(?:SCHEMA_FOREIGN_KEY|SCHEMA_MIGRATION)$/m.test(run.err)) {
+          result.status = 'failed'
+          result.message =
+            'apps/server/store/migrations.ts · ' +
+            (/^(?:SCHEMA_FOREIGN_KEY)$/m.test(run.err)
+              ? 'SQLite 外键不匹配，请核对引用列与被引用表的主键或唯一索引。'
+              : '创建新库时迁移失败，请核对迁移顺序和约束。')
+        } else if (run.code === 1 && !schema) {
           const entries = check === 'test' ? (split && fixedExit === 0 ? added : profile.tests) : []
           const note = engineeringDiagnostic(run.err, files, entries)
           result.status = 'failed'
@@ -290,6 +342,12 @@ export async function verifyEngineering(
         if (result.status === 'error') {
           return results.concat(fail('前序工程检查异常，后续未运行。', result.cause).slice(results.length))
         }
+      }
+      if (c.web) {
+        if (!output) return [...results, ...webSkipped('浏览器验收缺少独立证据目录。')]
+        if (results.some((r) => r.status !== 'passed'))
+          return [...results, ...webSkipped('工程检查未通过，浏览器未运行。', 'failed')]
+        return [...results, ...(await verifyWeb(docker, c, files, policy, output, progress, signal))]
       }
       return results
     })

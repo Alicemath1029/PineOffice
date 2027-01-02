@@ -56,6 +56,7 @@ export function props(group: T.Group) {
       rod(cream, v(0, 0, 0), v(0, 0.193, 0), 0.071, 0.084, 20)
       ring(cream, 0.076, 0.106, 0, 0.049, 0.012, 1, 1.08)
       rod(0x634235, v(0, 0.19, 0), v(0, 0.195, 0), 0.073, 0.074, 20)
+      ring(cream, 0, 0.194, 0, 0.079, 0.005, 1, 1, Math.PI / 2)
       for (let i = 0; i < 3; i++) oval(honey, (i - 1) * 0.024, 0.096, 0.08, 0.009, 0.008, 0.006)
     },
     false,
@@ -149,7 +150,7 @@ export function props(group: T.Group) {
     stars.scale.setScalar(still ? 1 : pulse)
     return { active: active || (count > 0 && !still), bounce: pulse }
   }
-  return { bugs, showDefects, trigger, update }
+  return { bugs, showDefects, trigger, update, cup }
 }
 
 export class Effects {

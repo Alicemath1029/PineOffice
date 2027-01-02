@@ -257,7 +257,8 @@ export function Usage({ s, close, open }: Props) {
 
 export function ExperienceLog({ s, close, open }: Props) {
   const { lobby } = useStudio()
-  const [person, pick] = useState(s.employees[0].id)
+  const members = [...s.employees, ...(s.alumni ?? [])]
+  const [person, pick] = useState(members[0]?.id ?? '')
   const [query, search] = useState('')
   const [items, update] = useState<Experience[]>([])
   const [failure, warn] = useState('')
@@ -266,6 +267,7 @@ export function ExperienceLog({ s, close, open }: Props) {
   useEffect(() => {
     let stale = false
     update([])
+    if (!person) return
     const timer = setTimeout(() => {
       void client.get<Experience[]>('/experience/' + person + '?text=' + encodeURIComponent(query)).then(
         (list) => {
@@ -290,8 +292,18 @@ export function ExperienceLog({ s, close, open }: Props) {
         <p className="sub">
           从已答复的分析和已验收的交付中提取。派单时勾选检索后，才会发送与任务相关的本人经验。
         </p>
-        <select aria-label="查看员工" value={person} onChange={(e) => pick(e.target.value)}>
-          {[...s.employees, ...(s.alumni ?? [])].map((p) => (
+        <select
+          disabled={!members.length}
+          aria-label="查看员工"
+          value={person}
+          onChange={(e) => pick(e.target.value)}
+        >
+          {!person && (
+            <option value="" disabled>
+              {members.length ? '选择成员' : '暂无项目成员'}
+            </option>
+          )}
+          {members.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} · {p.role}
             </option>
@@ -299,6 +311,7 @@ export function ExperienceLog({ s, close, open }: Props) {
         </select>
         <input
           type="search"
+          disabled={!person}
           aria-label="检索经验"
           placeholder="按主题搜索，如手机端或页面性能"
           maxLength={200}

@@ -1,0 +1,76 @@
+.room-create.stack,
+.request-team.stack {
+  gap: 13px;
+}
+.room-create .room-choices button {
+  grid-template-columns: minmax(0, 1fr);
+}
+.room-create .room-choices small {
+  display: inline;
+  color: var(--muted);
+}
+@media (min-width: 540px) {
+  .room-create .room-choices {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.request-brief .brief-actions {
+  flex-wrap: wrap;
+}
+.request-brief .brief-actions .link {
+  align-self: center;
+}
+.request-team,
+.request-brief {
+  overflow-wrap: anywhere;
+}
+.request-team .description {
+  max-height: 6.2em;
+  overflow: auto;
+}
+.request-team .hint strong {
+  color: var(--ink);
+}
+.request-team .hint p {
+  margin-top: 2px;
+}
+.request-steps {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  counter-reset: step;
+}
+.request-steps li {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  column-gap: 12px;
+  align-items: center;
+  padding-block: 5px;
+}
+.request-steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  grid-row: span 2;
+  background: var(--canvas);
+  color: var(--muted);
+  font-weight: 600;
+  border-radius: 50%;
+  text-align: center;
+  line-height: 30px;
+}
+.request-steps li:first-child::before {
+  background: var(--light);
+  color: var(--green);
+}
+.request-steps small {
+  color: var(--muted);
+}
+.request-member {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.request-member .icon {
+  margin-bottom: 4px;
+}

@@ -1,3 +1,4 @@
+import { comparison, selectedCheck } from './scene/review.js'
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { useState } from 'react'
 import {
@@ -15,7 +16,7 @@ import { fileUrl } from './client.js'
 import { Warning, prettyTime, latestChecks } from './ui.js'
 import type { SceneDefect } from './scene/bugs.js'
 
-function Proof({ s, item, label }: { s: Snapshot; item: Evidence; label: string }) {
+export function Proof({ s, item, label }: { s: Snapshot; item: Evidence; label: string }) {
   const [error, setError] = useState(false),
     [zoom, set] = useState(false)
   const url = fileUrl(s.workspace.id, item.id)
@@ -74,33 +75,20 @@ export function Delivery({
 }) {
   const revisions = s.revisions.filter((v) => v.taskId === t.id)
   const v = revisions.find((x) => x.id === (older || t.currentRevisionId)) ?? revisions[0]
-  const baseline = revisions.find(
-    (x) => !x.sourceRunId && x.baseCommit === v?.baseCommit && x.createdAt <= v.createdAt,
-  )
   const checks =
     evidence && evidence.revisionId === older
       ? s.checks.filter((c) => c.revisionId === older && c.runId === evidence.runId)
       : v
         ? latestChecks(s, v.id)
         : []
-  const [selected, select] = useState(evidence?.caseId ?? 'mobile')
-  const current = checks.find((c) => c.caseId === selected) ?? checks[0]
+  const [selected, select] = useState(evidence?.caseId)
+  const current = selectedCheck(checks, selected)
   if (!v) return null
   const run = s.runs.find((r) => r.id === v.sourceRunId)
   const proof = s.artifacts.filter((a) => a.revisionId === v.id)
   const patch = proof.find((a) => a.kind === 'patch' || a.kind === 'changes'),
     report = proof.find((a) => a.kind === 'report')
-  const shot = 'screenshot.' + current?.caseId
-  const before =
-    !!baseline &&
-    v !== baseline &&
-    s.artifacts.find(
-      (a) =>
-        a.kind === shot &&
-        a.revisionId === baseline.id &&
-        a.runId === latestChecks(s, baseline.id)[0]?.runId,
-    )
-  const after = proof.find((a) => a.kind === shot && a.runId === current?.runId)
+  const { before, after, baseline } = comparison(s, v, current)
   return (
     <section className="stack evidence">
       <div className="row">

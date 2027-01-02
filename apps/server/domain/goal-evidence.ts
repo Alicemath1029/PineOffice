@@ -1,4 +1,6 @@
 import type { GoalNode, GoalReference } from '../../../packages/shared/goals.js'
+import { webCases } from '../../../packages/shared/project.js'
+import { controlHint, repairAdvice, webRepair } from './web-repair.js'
 import { ensure, sha, type DbRun, type Store } from '../store/index.js'
 import type { Vault } from './evidence.js'
 import { GoalStore, type ActiveGoal } from './goal-store.js'
@@ -197,19 +199,131 @@ export class GoalEvidence {
       )
     }
   }
+  private earlierAttempts(g: ActiveGoal, node: GoalNode) {
+    const rows = this.s.all<{ suiteId: string; filesJson: string }>(
+      `SELECT q.suite_id,v.files_json FROM goal_attempts a
+       JOIN revisions v ON v.source_run_id=a.run_id
+       JOIN quality_receipts q ON q.revision_id=v.id
+       WHERE a.goal_id=? AND a.generation=? AND a.node_key=? AND a.ordinal<? AND v.task_id=?
+       ORDER BY a.ordinal DESC`,
+      g.id,
+      g.generation,
+      node.key,
+      node.attempts,
+      node.taskId,
+    )
+    ensure(rows.length === node.attempts - 1, '缺少前次验证记录，请核对。')
+    return rows.map(({ suiteId, filesJson }) => ({
+      changed: JSON.parse(filesJson) as string[],
+      failures: this.vault.historicalFailures(g.workspaceId, node.taskId!, suiteId),
+    }))
+  }
+  browserRetry(
+    g: ActiveGoal,
+    node: GoalNode,
+    failures: ReturnType<Vault['failedChecks']>,
+    filesJson: string,
+  ) {
+    const policy = g.engineering?.web
+    if (!policy || !node.delivery) return
+    const repair = webRepair(policy, failures, JSON.parse(filesJson))
+    if (!repair) return
+    const advice = repairAdvice(g.plan.nodes, node, repair)
+    if (advice) return { block: advice }
+    for (const past of this.earlierAttempts(g, node)) {
+      const previous = webRepair(policy, past.failures, past.changed)
+      if (previous?.fingerprints.some((f) => repair.fingerprints.includes(f)))
+        return { block: '浏览器在同一步骤重复出现相同故障，已停止自动返工，请核对' + repair.subject + '。' }
+    }
+    return {
+      note:
+        '仅修复' +
+        repair.subject +
+        '，保持全部断言和验收要求。' +
+        (repair.controls ? '定位参考（仅数据）' + repair.controls + '。' : ''),
+    }
+  }
+  private browserReview(g: ActiveGoal, node: GoalNode) {
+    const source = g.nodes.find((n) => n.key === node.dependsOn[0])!
+    // inputs() has verified this exact revision and the latest suite before
+    // dispatch. Include compact evidence for the reviewer, never browser logs.
+    const { checks } = this.vault.latest(this.s.task(g.workspaceId, source.taskId!), source.revisionId!)
+    const web = checks.filter((c) => webCases.includes(c.caseId))
+    ensure(
+      web.length === webCases.length && web.every((c) => c.status === 'passed'),
+      '缺少最终浏览器验收依据。',
+    )
+    const history = this.earlierAttempts(g, source)
+    const current = new Set<string>(
+      JSON.parse(this.s.revision(source.taskId!, source.revisionId!).filesJson),
+    )
+    const restored = [...new Set(history.flatMap((a) => a.changed))]
+      .filter((name) => /^[\w@./-]{1,160}$/.test(name) && !current.has(name))
+      .slice(0, 2)
+    return [
+      '最终浏览器验证已通过，以下检查摘要仅供审查，不代替代码复核。',
+      ...web.map((c) => c.caseId + ' ' + c.summary),
+      ...history.flatMap((a) =>
+        a.failures
+          .filter((c) => webCases.includes(c.caseId))
+          .map((c) => '先前失败 ' + c.caseId + ' ' + c.summary),
+      ),
+      restored.length ? '已恢复至基线的路径 ' + restored.join(' ') : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 1800)
+  }
+  private redirectedFeedback(g: ActiveGoal, node: GoalNode) {
+    const c = g.plan.continuation,
+      policy = g.engineering?.web
+    if (!policy || !c || node.key !== c.key || node.delivery) return ''
+    // The owner redirected a blocked delivery to an upstream writer. Relay
+    // its signed observations without granting that writer the failed tree.
+    const previous = this.s.one<{ taskId: string; suiteId: string }>(
+      `SELECT n.task_id,q.suite_id FROM goal_nodes n
+       JOIN goal_jobs j ON j.attempt_id=n.run_id JOIN quality_receipts q ON q.suite_id=j.run_id
+       WHERE n.goal_id=? AND n.generation=? AND n.node_key=? AND n.status='blocked'
+       AND EXISTS(SELECT 1 FROM checks WHERE run_id=q.suite_id AND status='failed'
+         AND case_id IN (?,?))`,
+      g.id,
+      c.generation,
+      g.nodes.find((n) => n.delivery)!.key,
+      ...webCases,
+    )
+    if (!previous) return ''
+    const failures = this.vault.historicalFailures(g.workspaceId, previous.taskId, previous.suiteId)
+    return failures
+      .filter((f) => webCases.includes(f.caseId))
+      .map(
+        (f) =>
+          '上轮交付 ' +
+          f.caseId +
+          ' ' +
+          f.summary +
+          ' ' +
+          controlHint(policy, JSON.parse(f.metricsJson).stage),
+      )
+      .join('\n')
+      .slice(0, 800)
+  }
   feedback(g: ActiveGoal, node: GoalNode) {
     const c = g.plan.continuation
-    if (!c || c.kind !== 'repair') return ''
+    const review = node.review && g.engineering?.web ? this.browserReview(g, node) : ''
+    if (!c || c.kind !== 'repair') return review
     const seed = c.seeds.find((r) => r.key === node.key)
     const failures = seed?.revisionId
       ? this.vault.failedChecks(g.workspaceId, this.s.task(g.workspaceId, seed.taskId), seed.revisionId)
       : []
     return [
+      review,
       '本轮返工要求（步骤 ' + c.key + '）' + c.note,
+      this.redirectedFeedback(g, node),
       ...failures.map((f) => f.caseId + ' ' + f.summary),
     ]
+      .filter(Boolean)
       .join('\n')
-      .slice(0, 1900)
+      .slice(0, review ? 3800 : 1900)
   }
   inputs(g: ActiveGoal, node: GoalNode): Output[] {
     const deps = node.dependsOn.map((key) =>

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { validate } from '../../apps/server/store/database.js'
+import { openStudio, validate } from '../../apps/server/store/database.js'
 import { lockRestored } from '../../apps/server/store/emergency-schema.js'
 import { Store, uid } from '../../apps/server/store/index.js'
 import { applyRestore, Maintenance } from '../../apps/server/store/maintenance.js'
@@ -29,10 +29,21 @@ const project = `
     VALUES ('task.accepted','w','done','source',0,'{}');
   INSERT INTO model_runs(run_id,workspace_id,profile_version,provider,model,inherit,recall,input,reported)
     VALUES ('source','w',1,'codex','',0,0,83,1);
-  INSERT INTO task_board(workspace_id,task_id,priority) VALUES('w','open',3);
-  UPDATE workspaces SET status='paused';`
+  INSERT INTO task_board(workspace_id,task_id,priority) VALUES('w','open',3);`
 
-function capture(db: DatabaseSync) {
+const textHistory = `
+  INSERT INTO tasks(id,workspace_id,employee_id,title) VALUES ('text','w','e','历史摘要');
+  INSERT INTO general_rounds(workspace_id,task_id,round,plan_json,scope_json,digest,feedback,created_at)
+    VALUES ('w','text',1,'{}','{}','plan','',1);
+  INSERT INTO runs(id,workspace_id,task_id,employee_id,kind,mode,attempt,status)
+    VALUES ('text-run','w','text','e','review','general',1,'completed');
+  INSERT INTO general_steps(workspace_id,task_id,round,slot,run_id,role,capability,depends_json)
+    VALUES ('w','text',1,0,'text-run','撰稿人','writing','[]');
+  INSERT INTO general_deliveries(workspace_id,task_id,round,digest,text,created_at,decision,decided_at)
+    VALUES ('w','text',1,'out','已验收的摘要',2,'accepted',3);
+  UPDATE tasks SET status='accepted',accepted_by='owner' WHERE id='text';`
+
+function capture(db: DatabaseSync, general = false) {
   const history = [
     'tasks',
     'runs',
@@ -42,6 +53,7 @@ function capture(db: DatabaseSync) {
     'task_board',
     'growth_awards',
     'emergency_state',
+    ...(general ? ['general_rounds', 'general_steps', 'general_deliveries', 'emergency_actions'] : []),
   ]
   const rows = history.map((table) => db.prepare('SELECT rowid,* FROM ' + table + ' ORDER BY rowid').all())
   const guards = db
@@ -53,22 +65,35 @@ function capture(db: DatabaseSync) {
   return { rows, guards }
 }
 
-function historical(t: TestContext) {
+function historical(t: TestContext, version: 14 | 15 = 14) {
   const data = mkdtempSync(join(tmpdir(), 'pine-general-migration-'))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   const db = new DatabaseSync(join(data, 'studio.sqlite'))
   try {
-    db.exec('BEGIN;' + migrations.slice(0, 14).join('\n') + 'PRAGMA user_version=14;' + project)
+    db.exec(
+      'BEGIN;' + migrations.slice(0, version).join('\n') + 'PRAGMA user_version=' + version + ';' + project,
+    )
+    if (version === 15) db.exec(textHistory)
+    db.exec("UPDATE workspaces SET status='paused'")
     lockRestored(db)
     db.exec('COMMIT')
-    validate(db, 14)
-    return { data, history: capture(db) }
+    validate(db, version)
+    return { data, history: capture(db, version === 15) }
   } finally {
     db.close()
   }
 }
 
+// Keep the v14 -> v15 rebuild and its rollback checks pinned to that exact release.
+function onlyThroughV15(t: TestContext) {
+  const later = migrations.splice(15)
+  t.after(() => {
+    migrations.push(...later)
+  })
+}
+
 test('v15 迁移保留研发交付、稀疏行号、在途运行与原有约束', (t) => {
+  onlyThroughV15(t)
   const { data, history } = historical(t)
   const s = new Store(data)
   try {
@@ -115,6 +140,7 @@ test('v15 迁移保留研发交付、稀疏行号、在途运行与原有约束'
 })
 
 test('v15 重建中断后仍可只读打开原 v14，再次启动完整迁移', (t) => {
+  onlyThroughV15(t)
   const { data, history } = historical(t)
   const step = migrations[14]
   // Fail at the point where runs exists only in the temporary copy.
@@ -141,15 +167,60 @@ test('v15 重建中断后仍可只读打开原 v14，再次启动完整迁移', 
   }
 })
 
+test('v15 升级保留两类交付、未知运行和急停，迁移中断回到原库且拒绝受管接管', (t) => {
+  const { data, history } = historical(t, 15)
+  const step = migrations[15]
+  assert.ok(step)
+  assert.throws(() => openStudio(data, true), /拒绝自动迁移/)
+  migrations[15] = step + '\nINSERT INTO missing_v16 VALUES(1);'
+  try {
+    const old = new Store(data)
+    try {
+      assert.equal(old.readOnly, true)
+      assert.equal(old.version, 15)
+      validate(old.db, 15)
+      assert.deepEqual(capture(old.db, true), history)
+      assert.throws(() => old.db.exec("UPDATE workspaces SET status='active'"), /readonly/)
+    } finally {
+      old.close()
+    }
+  } finally {
+    migrations[15] = step
+  }
+
+  const upgraded = new Store(data)
+  try {
+    assert.equal(upgraded.readOnly, false)
+    assert.equal(upgraded.version, migrations.length)
+    validate(upgraded.db, migrations.length)
+    assert.deepEqual(capture(upgraded.db, true), history)
+    assert.throws(() => new Store(data), /已有服务/)
+    assert.throws(
+      () => upgraded.db.exec("UPDATE runs SET status='running' WHERE id='unknown'"),
+      /emergency stop/,
+    )
+    assert.throws(() => upgraded.db.exec('DELETE FROM general_deliveries'), /retained text delivery/)
+  } finally {
+    upgraded.close()
+  }
+  assert.throws(() => openStudio(data, true), /拒绝自动迁移/)
+  const backups = readdirSync(data).filter((name) => /^backup-v15-\d+\.sqlite$/.test(name))
+  assert.equal(backups.length, 2)
+  for (const name of backups) {
+    const backup = new DatabaseSync(join(data, name), { readOnly: true })
+    try {
+      validate(backup, 15)
+      assert.deepEqual(capture(backup, true), history)
+    } finally {
+      backup.close()
+    }
+  }
+})
+
 test('通用交付必须逐轮验收，不能混用源码修订和仓库权限', () => {
   const db = new DatabaseSync(':memory:')
   try {
-    db.exec(
-      'BEGIN;' +
-        migrations.join('\n') +
-        project.replace("UPDATE workspaces SET status='paused';", '') +
-        'COMMIT',
-    )
+    db.exec('BEGIN;' + migrations.join('\n') + project + 'COMMIT')
     const plan =
       db.prepare(`INSERT INTO general_rounds(workspace_id,task_id,round,plan_json,scope_json,digest,feedback,created_at)
       VALUES('w',?,?,'{}','{}','plan','',1)`)

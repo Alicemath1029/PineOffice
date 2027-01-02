@@ -1,6 +1,6 @@
 # PineOffice 人工验收矩阵
 
-本流程用于第二至十一阶段的本机人工验收，入口为 [self-validation.mjs](../../scripts/self-validation.mjs)。它会生成验收证据和只读制品，并仅在隔离测试目录运行升级演练。它不写入项目发布记录，不操作日常工作室或生产进程。项目预览、模型工具和网页均不能调用此入口。
+本流程用于第二至十三阶段的本机人工验收，入口为 [self-validation.mjs](../../scripts/self-validation.mjs)。它会生成验收证据和只读制品，并仅在隔离测试目录运行升级演练。它不写入项目发布记录，不操作日常工作室或生产进程。项目预览、模型工具和网页均不能调用此入口。
 
 ## 信任边界
 
@@ -16,7 +16,7 @@
 
 使用 macOS Apple M4 性能基准机，准备项目支持的 Node、pnpm 11.25.0、npm、Git 兼容测试环境、Swift 编译器、OpenSSL、Playwright Chromium 缓存及 Docker 本机套接字。依赖和 pnpm 元数据缓存需提前由可信操作者准备好。固定 Node 容器镜像摘要见[策略](../../scripts/self-policy.mjs)。使用 LayerFS 2.0.1 及同目录守护进程，默认为控制端 `.tools/layerfs-v2.0.1/bin/layerfs`，也可指定绝对路径 `PINE_LAYERFS_BIN`。性能测量期间避免并行负载。
 
-先检查输入、命令、限制和环境，核对输出中的 `candidate`、`tests`、`policy`、`environment`、`checks` 和 `approval`。任何一项变化都需要再次审阅。
+先检查输入、命令、限制和环境，核对输出中的 `candidate`、`tests`、`policy`、`environment`、`live`、`checks` 和 `approval`。任何一项变化都需要再次审阅。
 
 ```sh
 node scripts/self-validation.mjs inspect --source /path/to/candidate
@@ -42,9 +42,9 @@ node scripts/self-validation.mjs verify --source /path/to/candidate \
 | 检查 | 必须通过的证据 | 单关上限 |
 | --- | --- | --- |
 | 依赖、类型、服务端、网页 | pnpm 离线冻结安装、禁用安装脚本，直接调用锁定的 TypeScript 和 Vite | 各 120 秒 |
-| Node 集成 | 至少 440 项通过，包含权限、并发、真实 LayerFS、Docker 断网执行、迁移回滚、目标重启、紧急停止、策略审批与回退、备份与进程中断 | 600 秒 |
-| 禁用 Git 适配器 | 预加载拒绝 Git 适配器的钩子，至少 165 项通过。复查版本化目标的并行交付、预算、撤销、返工、单一写入者、策略复验和快照保护。显式 Git 导入兼容性已在上一关运行 | 420 秒 |
-| Playwright | 至少 51 项 desktop、20 项 mobile 逐项通过，包含真实挂载交付、冲突预览与人工选择、研发目标授权与复核、策略试用与撤回、移动端紧急停止。检查项目数量下限和关键标题，跳过或重试均失败 | 900 秒 |
+| Node 集成 | 至少 460 项通过，包含权限、并发、真实 LayerFS、Docker 断网执行、浏览器验收与定向修复、筛选视图接口、迁移回滚、目标重启、紧急停止、策略审批与回退、备份与进程中断 | 600 秒 |
+| 禁用 Git 适配器 | 预加载拒绝 Git 适配器的钩子，至少 184 项通过。复查版本化目标的并行交付、预算、撤销、返工、单一写入者、策略复验、快照保护、浏览器运行器和存储迁移。显式 Git 导入兼容性已在上一关运行 | 420 秒 |
+| Playwright | 至少 52 项 desktop、21 项 mobile 逐项通过，包含真实挂载交付、冲突预览与人工选择、研发目标授权与复核、策略试用与撤回、移动端紧急停止、验收报告及跨设备筛选视图。检查项目数量下限和关键标题，跳过或重试均失败 | 900 秒 |
 | Three.js、资源与视觉 | 交互、键盘、触屏、降级与离线资源检查，六张头像逐字节比对 | 各 120 秒 |
 | 性能 | M4、1440 × 900、三名员工、步行视角，约 60 秒完整采样，帧间隔 P95 ≤ 40 ms | 150 秒 |
 | 启动与回退 | 两份独立数据、两个进程、页面及鉴权 API 就绪、切换测试请求、强制中断、回退、原数据重启 | 150 秒 |
@@ -87,3 +87,9 @@ Node 和浏览器用例以控制端文件摘要、总数下限、关键名称和
 - `pnpm run test:browser` 与仓库根目录的 Playwright 配置都把临时结果放在 `tests/browser/test-results/`。Playwright 启动时会清理其输出目录。临时用例请显式指定独立的 `--output`，不得把长期保留的报告目录用作测试运行器输出目录。可从 `browser.json` 的 `stdout` 读取原始报告，按 `global-search` 附件名取出截图字节，并用验收凭证中的摘要复查。
 
 本阶段实际检查和限制见[第十二阶段验收记录](phase-twelve-validation.md)。
+
+## 第十三阶段的真实浏览器验收与定向修复
+
+- 控制端将 [定位模板工具](../../scripts/web-probe.mjs)纳入策略摘要。验收计划的 `live` 固定 `PINE_LAYERFS_LIVE=1`、`PINE_WEB_RUNTIME_LIVE=1` 和 `PINE_REQUIRE_LOOPBACK=1`。两组 Node 检查都要求 [Web 运行器](../../tests/workspace/web-runtime.test.ts)实际启动无外部网络的 Docker 服务，用 Chromium 访问独立 HTTPS 入口，验证并发隔离、跨源拦截、中止和容器回收。
+- 两组检查都覆盖[冻结的浏览器策略](../../tests/checkout/web-checks.test.ts)、[目标自动返工](../../tests/workspace/web-repair.test.ts)和[旧库迁移](../../tests/domain/general-migration.test.ts)。返工回归使用替身模拟模型、LayerFS 与浏览器故障，另用真实容器核对越权文件提议被拒绝。迁移用例分别检查 v14 到 v15 的历史行为及 v15 升级过程中的交付保留、未知运行、急停和中断恢复。矩阵不发起真实模型调用。
+- 完整 Node 套件通过 [HTTP 用例](../../tests/http/filter-views.test.ts)核对同账号双会话、命令幂等、并发冲突、工作室和账号隔离、访客只读、重启及撤销。该测试入口使用 Git 兼容模式。浏览器在 desktop 项目核对[交付报告](../../tests/browser/goal-continuation.spec.ts)的截图归属和返工来源，在 mobile 项目用两个独立会话验证[我的筛选视图](../../tests/browser/filter-views.spec.ts)。控制端检查名称为「筛选视图」的单张 320 × 720 PNG 附件，尺寸和 SHA-256 摘要记录在浏览器关的 `evidence.screenshots.filterViews`。手机端使用 Chromium 窄屏触控视口，实体设备需另测。

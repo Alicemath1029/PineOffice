@@ -33,6 +33,7 @@ async function studio(
   replies: string[] | false,
   run: (d: Locator, calls: CodexOptions[], rootId: string) => Promise<void>,
   local = false,
+  dynamic = false,
 ) {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'pine-planning-')))
   const root = join(base, 'source')
@@ -71,7 +72,7 @@ async function studio(
       const origin = remote?.origin ?? (await app.api.listen({ host: '127.0.0.1', port: 0 }))
       const o = app.offices
       const space = o.store.transaction(() =>
-        o.create('规划室', local ? [o.lobby().available[0].id] : []),
+        o.create('规划室', local ? [o.lobby().available[0].id] : [], undefined, dynamic),
       ).id
       const rootId = o.snapshot(space).roots[0]?.id ?? ''
       if (local)
@@ -87,7 +88,7 @@ async function studio(
       })
       await button(page, '新建工单').click()
       const d = page.getByRole('dialog')
-      await button(d, '智能规划').click()
+      if (!dynamic) await button(d, '智能规划').click()
       await run(d, calls, rootId)
       expect(errors).toEqual([])
     } finally {
@@ -112,6 +113,58 @@ const suggestion: Proposal = {
   ],
   development: [],
 }
+
+test('按需组队 · 从零成员到文字交付，组队与调用授权分开', async ({ page }) => {
+  await studio(
+    page,
+    ['湖边漫步，午后乘船。'],
+    async (d, calls) => {
+      const request = '写一篇周末游记，上午湖边漫步，下午乘船'
+      await d.getByLabel('项目需求').fill(request)
+      await button(d, '预览分工').click()
+      await expect(d.getByLabel('岗位')).toHaveValue('内容编辑')
+      await button(d, '确认组队').click()
+      await expect(d.getByLabel('你想完成什么')).toHaveValue(request)
+      await button(d, '本地预览').click()
+      await expect(d).toContainText('本轮调用 1 次')
+      await expect(start(d)).toBeDisabled()
+      expect(calls).toHaveLength(0)
+      await approve(d).check()
+      await start(d).click()
+      await expect(delivery(d)).toContainText('午后乘船')
+      expect(calls).toHaveLength(1)
+      await button(d, '关闭').click()
+      await button(page, '新建工单').click()
+      await expect(button(d, '按需组队')).toBeVisible()
+    },
+    false,
+    true,
+  )
+})
+
+test('按需组队 · 已连接仓库时先建草稿，空名单不能直接授权研发目标', async ({ page }) => {
+  await studio(
+    page,
+    false,
+    async (d, calls) => {
+      await button(d, '关闭').click()
+      await button(page, '项目中心').click()
+      await button(d, '研发目标').click()
+      await expect(d).toContainText('请先邀请成员')
+      await expect(button(d, '新建目标')).toBeDisabled()
+      await button(d, '关闭').click()
+      await button(page, '新建工单').click()
+      await d.getByLabel('项目需求').fill('修复登录页面')
+      await button(d, '预览分工').click()
+      await expect(d.getByLabel('确认组队后')).toHaveValue('draft')
+      await button(d, '确认组队').click()
+      await expect(d).toHaveAccessibleName('派发工单')
+      expect(calls).toHaveLength(0)
+    },
+    true,
+    true,
+  )
+})
 
 test('智能规划 · 模型建议独立授权、交接与逐项验收', async ({ page }) => {
   await studio(

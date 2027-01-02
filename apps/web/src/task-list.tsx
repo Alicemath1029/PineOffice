@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+  useSyncExternalStore,
+} from 'react'
 import { ArrowRightIcon, ClockIcon, MagnifyingGlassIcon, ShieldCheckIcon } from '@phosphor-icons/react'
 import { runLabel, type Task, type Run, type Snapshot } from '../../../packages/shared/index.js'
 import { formatLabel } from '../../../packages/shared/general.js'
@@ -17,10 +24,10 @@ export const useCompact = () => useSyncExternalStore(subscribe, () => compact.ma
 
 // Use one same-document entry while browsing task details. No workspace,
 // task or account data is written into the URL or restored on a new login.
-export function useTaskBack(visible: boolean, close: () => void, nested: boolean) {
+export function useTaskBack(visible: boolean, close: () => void, nested: () => boolean) {
   const pop = useEffectEvent(() => {
     if (location.hash) return
-    if (nested) history.pushState({ pineDetail: true }, '')
+    if (nested()) history.pushState({ pineDetail: true }, '')
     close()
   })
   useEffect(() => {
@@ -55,7 +62,8 @@ export function TaskRow({
   open,
   run,
   selected,
-}: ListProps & { t: Task; run?: Run; selected?: boolean }) {
+  portrait,
+}: ListProps & { t: Task; run?: Run; selected?: boolean; portrait?: boolean }) {
   const { lobby } = useStudio()
   const planner = t.general?.planning === 'planner'
   const role = planner ? '智能规划' : t.general ? formatLabel[t.general.format] : undefined
@@ -88,7 +96,7 @@ export function TaskRow({
       <strong>{t.title}</strong>
       {t.details && <span className="task-excerpt">{t.details}</span>}
       <span className="row">
-        <Avatar p={employee} size={25} />
+        {portrait && <Avatar p={employee} size={25} />}
         <span className="task-assignee grow">
           {employee.name} · {run ? modeName(s, run) : (role ?? employee.role)}
         </span>
@@ -116,12 +124,7 @@ const filters = {
 }
 type Filter = keyof typeof filters
 
-export function Progress({ s, open }: ListProps) {
-  const [filter, setFilter] = useState<Filter>()
-  const [selected, select] = useState('')
-  const [query, search] = useState('')
-  const searchInput = useRef<HTMLInputElement>(null)
-  const needle = query.trim().toLocaleLowerCase()
+export function taskRuns(s: Snapshot) {
   const running = new Map<string, Run>()
   for (const run of s.runs) {
     if (!live(run)) continue
@@ -129,6 +132,29 @@ export function Progress({ s, open }: ListProps) {
     if (!current || current.status === 'queued' || run.status === 'waiting_approval')
       running.set(run.taskId, run)
   }
+  return running
+}
+
+export function taskBucket(t: Task, run?: Run): Filter | undefined {
+  if (run?.status === 'waiting_approval') return 'approval'
+  if (run || t.status === 'active') return 'active'
+  if (t.status === 'in_review') return 'review'
+}
+
+export type ProgressView = { filter?: Filter; selected: string; query: string }
+export function Progress({
+  s,
+  open,
+  view,
+  update,
+}: ListProps & { view: ProgressView; update: Dispatch<SetStateAction<ProgressView>> }) {
+  const { filter, selected, query } = view
+  const select = (id: string) => update((v) => ({ ...v, selected: id }))
+  const search = (query: string) => update((v) => ({ ...v, query, selected: '' }))
+  const setFilter = (filter?: Filter) => update((v) => ({ ...v, filter, selected: '' }))
+  const searchInput = useRef<HTMLInputElement>(null)
+  const needle = query.trim().toLocaleLowerCase()
+  const running = taskRuns(s)
   const matches = (t: Task) =>
     !needle ||
     t.title.toLocaleLowerCase().includes(needle) ||
@@ -139,10 +165,8 @@ export function Progress({ s, open }: ListProps) {
   const recent: Task[] = []
   for (const t of s.tasks) {
     if (!matches(t)) continue
-    const run = running.get(t.id)
-    if (run?.status === 'waiting_approval') groups.approval.push(t)
-    else if (run || t.status === 'active') groups.active.push(t)
-    else if (t.status === 'in_review') groups.review.push(t)
+    const bucket = taskBucket(t, running.get(t.id))
+    if (bucket) groups[bucket].push(t)
     else if (needle || recent.length < 3) recent.push(t)
   }
   const items = filter
@@ -177,7 +201,6 @@ export function Progress({ s, open }: ListProps) {
           aria-label="搜索工单"
           placeholder="搜索标题或说明"
           onChange={(e) => {
-            select('')
             search(e.target.value)
           }}
         />
@@ -186,7 +209,6 @@ export function Progress({ s, open }: ListProps) {
             className="link"
             type="button"
             onClick={() => {
-              select('')
               search('')
               searchInput.current?.focus()
             }}
@@ -201,7 +223,6 @@ export function Progress({ s, open }: ListProps) {
             key={key}
             aria-pressed={filter === key}
             onClick={() => {
-              select('')
               setFilter(filter === key ? undefined : key)
             }}
           >

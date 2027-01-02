@@ -1,6 +1,7 @@
 import { registerPlanning } from './planning.js'
 import { registerGeneral } from './general.js'
 import { statePage } from '../domain/state.js'
+import { Lodge } from '../domain/lodge.js'
 import { ManagedControl } from './managed.js'
 import { registerLearning } from './learning.js'
 import { registerGoals } from './goals.js'
@@ -23,6 +24,7 @@ import { Timekeeper } from '../domain/timekeeper.js'
 import { addSchedule, cancelSchedule } from '../../../packages/shared/schedule.js'
 import { roomSchema } from '../../../packages/shared/room.js'
 import { registerStaff } from './staff.js'
+import { assembleTeam, clearDesks, saveRequest } from '../../../packages/shared/space.js'
 import type { WorkspaceBackend } from '../workspace/backend.js'
 import type { Call } from '../workspace/layer-cli.js'
 import { LayerBackend } from '../workspace/layer-backend.js'
@@ -45,6 +47,22 @@ import type { startCodex } from '../codex/index.js'
 
 const secret = () => randomBytes(32).toString('base64url')
 const space = '/api/workspaces/:workspaceId'
+const itemId = z.string().regex(/^(preview|code|checks|report|answer)_[a-zA-Z0-9_-]{1,90}$/)
+const galleryQuery = z.union([
+  z.strictObject({
+    offset: z
+      .string()
+      .regex(/^\d{1,9}$/)
+      .transform(Number)
+      .optional(),
+  }),
+  z.strictObject({ itemId }),
+])
+const displayPin = z.strictObject({
+  ...contract.command,
+  itemId: itemId.nullable(),
+  expectedVersion: z.int().nonnegative(),
+})
 const params = (q: FastifyRequest) =>
   z.object({ workspaceId: contract.identifier, id: contract.identifier.optional() }).parse(q.params)
 const sessionAge = 12 * 60 * 60 * 1000
@@ -363,7 +381,7 @@ export async function createApp(config: Config) {
     if (managed) return managed.lobby(q.query)
     const { account } = session(q),
       lobby = {
-        ...offices.lobby(),
+        ...offices.lobby(undefined, account?.workspaceId),
         ...(db.version >= 15 ? { generalEnabled: true, planningEnabled: true } : {}),
       }
     if (!account)
@@ -384,13 +402,23 @@ export async function createApp(config: Config) {
       readOnly: lobby.readOnly || account.role === 'viewer',
     }
   })
+  const lodge = new Lodge(offices)
+  api.get(space + '/lodge', async (q) =>
+    lodge.read(params(q).workspaceId, q.query, session(q).account?.workspaceId),
+  )
+  api.get(space + '/showcase', async (q) =>
+    offices.showcase.page(params(q).workspaceId, galleryQuery.parse(q.query)),
+  )
+  api.post(space + '/showcase', async (q) =>
+    offices.showcase.pin(params(q).workspaceId, displayPin.parse(q.body)),
+  )
   api.get(space + '/state', async (q) => {
     const w = params(q).workspaceId
     const state = Object.keys(q.query as object).length
       ? statePage(offices, w, q.query)
       : offices.snapshot(w)
     // Members follow run statuses. Only the owner reviews approval details.
-    return session(q).account ? { ...state, approvals: [] } : state
+    return session(q).account ? { ...state, initialRequest: undefined, approvals: [] } : state
   })
   api.get(space + '/roots/:id', async (q) => {
     const { workspaceId: w, id } = params(q)
@@ -401,9 +429,29 @@ export async function createApp(config: Config) {
   api.post('/api/workspaces', async (q, res) => {
     const body = contract.createOffice.parse(q.body)
     managed?.beforeCommit(res)
-    if (managed) ensure(!body.roots.length, '受管演练只允许创建空办公室。', 403)
-    return db.command(undefined, 'create', body, () => offices.create(body.name, body.roots)).data
+    if (managed)
+      ensure(!body.roots.length && !body.theme && !body.dynamic, '受管演练只允许创建空办公室。', 403)
+    return db.command(undefined, 'create', body, () =>
+      offices.create(body.name, body.roots, body.theme, body.dynamic),
+    ).data
   })
+  // Saving, assembling and hiding vacant desks do not schedule work.
+  function spaceCommand<T extends { commandId: string }>(
+    path: string,
+    schema: z.ZodType<T>,
+    fn: (w: string, b: T) => { id: string },
+  ) {
+    api.post(space + path, async (q) => {
+      const { workspaceId: w } = params(q)
+      const b = schema.parse(q.body)
+      return db.command(w, path, b, () => fn(w, b)).data
+    })
+  }
+  spaceCommand('/initial-request', saveRequest, (w, b) =>
+    offices.saveRequest(w, b.expectedVersion, b.request),
+  )
+  spaceCommand('/assemble', assembleTeam, (w, b) => offices.assemble(w, b))
+  spaceCommand('/space/clear', clearDesks, (w, b) => offices.clearDesks(w, b.expectedVersion))
   function command<T extends { commandId: string }>(
     method: 'PATCH' | 'POST',
     path: string,

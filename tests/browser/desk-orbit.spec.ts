@@ -21,6 +21,58 @@ async function enter(page: Page) {
 
 test.use({ contextOptions: { reducedMotion: 'reduce' } })
 
+async function timberMargins(page: Page, rows: number[], from: number, to: number) {
+  // Sample the visible timber, not just the outer geometry. A pale end
+  // face can blend into the backdrop even when the camera is square.
+  const png = await page.locator('canvas.pine-world').screenshot()
+  return page.evaluate(
+    async ({ encoded, rows, from, to }) => {
+      const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+      const frame = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+      const { width, height } = frame
+      const g = new OffscreenCanvas(width, height).getContext('2d')!
+      g.drawImage(frame, 0, 0)
+      frame.close()
+      return rows.map((y) => {
+        const row = g.getImageData(0, y, width, 1).data
+        const isWood = (x: number) => row[x * 4] - row[x * 4 + 2] > 22 && row[x * 4 + 1] < 130
+        const margin = (right: boolean) => {
+          for (let i = from; i < to; i++) if (isWood(right ? width - 1 - i : i)) return i
+          throw new Error('未找到木饰边，采样行 ' + y)
+        }
+        return [margin(false), margin(true)]
+      })
+    },
+    { encoded: png.toString('base64'), rows, from, to },
+  )
+}
+
+test('室内取景的左右窗框保持竖直', async ({ page, studio }) => {
+  await page.setViewportSize({ width: 1290, height: 552 })
+  await page.clock.setFixedTime(new Date('2026-12-28T12:00:00+08:00'))
+  await studio.open(page)
+  await expect(button(page, '走近阿青')).toBeVisible()
+  // Isolate the two mullions either side of the central desk, below
+  // the blinds and above the first monitor. Check each edge independently.
+  const edges = await timberMargins(page, [82, 124, 166, 208], 385, 455)
+  for (const side of [0, 1]) {
+    const samples = edges.map((row) => row[side])
+    expect(Math.max(...samples) - Math.min(...samples), JSON.stringify(edges)).toBeLessThanOrEqual(1)
+  }
+})
+
+test('整屋取景的两侧木梁和墙脚上下对齐', async ({ page, studio }) => {
+  await page.setViewportSize({ width: 1290, height: 552 })
+  await page.clock.setFixedTime(new Date('2026-12-28T12:00:00+08:00'))
+  await studio.open(page)
+  await button(page, '整屋取景').click()
+  await expect(button(page, '工位取景')).toBeVisible()
+  await expect(button(page, '恢复初始视角')).toHaveAttribute('data-changed', 'true')
+  const edges = await timberMargins(page, [90, 195, 285, 420, 463], 0, 430)
+  const margins = edges.flat()
+  expect(Math.max(...margins) - Math.min(...margins), JSON.stringify(edges)).toBeLessThanOrEqual(1)
+})
+
 test('三维场景加载完成前不接受旋转和缩放，首次点击生效', async ({ page, studio }) => {
   let resume!: () => void
   const loading = new Promise<void>((resolve) => {
@@ -41,16 +93,18 @@ test('三维场景加载完成前不接受旋转和缩放，首次点击生效',
     resume()
     await opening
   }
+  await button(page, '旋转工具').click()
   await right.click()
-  await expect(button(page, '恢复正面视角')).toHaveAttribute('data-changed', 'true')
+  await expect(button(page, '恢复初始视角')).toHaveAttribute('data-changed', 'true')
   await zoom.click()
   await expect(button(page, '还原视角')).toHaveText('120%')
 })
 
 test('工位可环绕一圈、俯仰和复位，拖动不误触，返回后保留总览角度和缩放', async ({ page, studio }) => {
   await studio.open(page)
+  await button(page, '旋转工具').click()
   await button(page, '向右旋转').click()
-  await expect(button(page, '恢复正面视角')).toHaveAttribute('data-changed', 'true')
+  await expect(button(page, '恢复初始视角')).toHaveAttribute('data-changed', 'true')
   await button(page, '放大场景').click()
   await expect(button(page, '还原视角')).toHaveText('120%')
   const baseline = await labels(page)
@@ -78,6 +132,7 @@ test('工位可环绕一圈、俯仰和复位，拖动不误触，返回后保�
   await reset.click()
   await expect(button(page, '还原视角')).toHaveText('100%')
   await expect(reset).toHaveAttribute('data-changed', 'false')
+  await button(page, '旋转工具').click()
   const right = button(page, '向右旋转工位')
   for (let i = 0; i < 12; i++) {
     await right.click()
@@ -98,12 +153,42 @@ test('工位可环绕一圈、俯仰和复位，拖动不误触，返回后保�
   await expect.poll(() => labels(page)).toEqual(baseline)
 })
 
+test('工位滚轮缩小先恢复默认比例，再返回原全景与姓名牌焦点', async ({ page, studio }) => {
+  await studio.open(page)
+  await button(page, '旋转工具').click()
+  await button(page, '向右旋转').click()
+  await button(page, '放大场景').click()
+  const scale = button(page, '还原视角')
+  await expect(scale).toHaveText('120%')
+  const baseline = await labels(page)
+  for (const magnify of [false, true]) {
+    const box = await enter(page)
+    await expect(scale).toHaveText('100%')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    if (magnify) {
+      await page.mouse.wheel(0, -150)
+      await expect(scale).not.toHaveText('100%')
+      await page.mouse.wheel(0, 150)
+      await expect(scale).toHaveText('100%')
+      await expect(button(page, '返回办公室')).toBeVisible()
+    }
+    await page.mouse.wheel(0, 100)
+    await expect(button(page, '走近阿青')).toBeFocused()
+    await expect(scale).toHaveText('120%')
+    await expect.poll(() => labels(page)).toEqual(baseline)
+  }
+})
+
 test('窗景随本地时间明暗变化，切回应用保留工位镜头', async ({ page, studio }) => {
   const noon = new Date('2026-12-28T12:00:00+08:00')
   await page.clock.setFixedTime(noon)
   await studio.open(page)
   await enter(page)
+  await button(page, '旋转工具').click()
   await button(page, '向右旋转工位').click()
+  await page.keyboard.press('Escape')
+  await expect(button(page, '向右旋转工位')).toBeHidden()
+  await expect(button(page, '返回办公室')).toBeVisible()
   await button(page, '放大场景').click()
   await expect(button(page, '还原视角')).toHaveText('115%')
   const canvas = page.locator('canvas.pine-world')

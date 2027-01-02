@@ -30,6 +30,38 @@ export function EngineeringSummary({
       {showChecks && (
         <strong>{config.checks.map((name) => projectCaseLabel('engineering.' + name)).join(' → ')}</strong>
       )}
+      {config.web && (
+        <details className="sub">
+          <summary>
+            桌面与手机浏览器 · {config.web.steps.length} 步 ·{' '}
+            {config.web.app === 'pineoffice' ? '隔离工作室' : '隔离应用'}
+          </summary>
+          <ol>
+            {config.web.steps.map((step, i) => (
+              <li key={i}>
+                {step.action === 'reload'
+                  ? '重新加载'
+                  : {
+                      visible: '可见',
+                      hidden: '隐藏',
+                      fill: '填写',
+                      click: '点击',
+                      select: '选择',
+                      value: '核对值',
+                    }[step.action] +
+                    ' · ' +
+                    step.name +
+                    ('value' in step ? ' · ' + step.value : '')}
+              </li>
+            ))}
+          </ol>
+          {config.web.probe && (
+            <p>
+              定位验证 · {config.web.probe.path} · {config.web.probe.template.slice(0, 12)}
+            </p>
+          )}
+        </details>
+      )}
       {config.includeNewTests && <p className="sub">固定测试通过后，独立运行新增的 Node.js 测试。</p>}
       <details className="sub">
         <summary>

@@ -13,6 +13,7 @@ import {
   type changeDuties,
 } from '../../../packages/shared/staff.js'
 import { activeSql, ensure } from '../store/index.js'
+import { dynamicSpace } from '../store/space.js'
 import type { Offices } from './offices.js'
 
 export { staffSql } from '../store/staff-schema.js'
@@ -40,7 +41,10 @@ export function profiles(offices: Offices, w: string): StaffProfile[] {
       ? s.one<Assignment>('SELECT test_id,delivery_id FROM staff_duties WHERE workspace_id=?', w)
       : undefined
   const testId = assigned?.testId ?? (active.find((p) => p.seatKey === '02') ?? active[0])?.id
-  const deliveryId = assigned?.deliveryId ?? (active.find((p) => p.seatKey === '03') ?? active[0])?.id
+  const deliveryId =
+    assigned?.deliveryId ??
+    active.find((p) => p.seatKey === '03')?.id ??
+    (dynamicSpace(s, w) ? testId : active[0]?.id)
   return rows.map(({ settingsJson, ...employee }) => {
     const duties: Duty[] = []
     if (employee.id === testId) duties.push('test')
@@ -60,6 +64,15 @@ export function dutyFor(offices: Offices, w: string, duty: Duty): StaffProfile {
   const p = profiles(offices, w).find((p) => p.retiredAt === null && p.duties.includes(duty))
   ensure(p, '请先指定测试和交付负责人。')
   return p
+}
+// A one-person team can prepare a draft, plan and read. A real code change
+// needs another person for verification and delivery, even on an ad hoc task.
+export function requireIndependentChecks(offices: Offices, w: string, writers: string[]) {
+  if (!writers.length || !dynamicSpace(offices.store, w)) return
+  ensure(
+    !profiles(offices, w).some((p) => p.retiredAt === null && writers.includes(p.id) && p.duties.length),
+    '代码写入人不能负责自己的测试或交付。请先补充成员或调整测试和交付分工。',
+  )
 }
 
 /** Mutations are called inside Store.command so duty and draft transfers commit together. */
@@ -111,6 +124,19 @@ export class StaffDirectory {
     )
   }
   private assign(w: string, assignment: Assignment) {
+    if (dynamicSpace(this.s, w)) {
+      ensure(
+        !this.s.one(
+          `SELECT 1 FROM tasks t JOIN runs r ON r.task_id=t.id AND r.workspace_id=t.workspace_id
+         WHERE t.workspace_id=? AND t.status='active' AND r.mode='write'
+         AND r.employee_id IN (?,?) LIMIT 1`,
+          w,
+          assignment.testId,
+          assignment.deliveryId,
+        ),
+        '请先处理在途代码写入，写入人不能负责自己的测试或交付。',
+      )
+    }
     this.s.run(
       `INSERT INTO staff_duties(workspace_id,test_id,delivery_id) VALUES(?,?,?)
       ON CONFLICT(workspace_id) DO UPDATE SET test_id=excluded.test_id,delivery_id=excluded.delivery_id`,

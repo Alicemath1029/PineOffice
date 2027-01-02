@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { MagnifyingGlassIcon } from '@phosphor-icons/react'
+import { CaretRightIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import {
   statusLabel,
   type Employee,
@@ -7,9 +7,10 @@ import {
   type TaskStatus,
 } from '../../../packages/shared/index.js'
 import { client } from './client.js'
+import { FilterViews } from './filter-views.js'
 import { Empty, Modal, Warning } from './ui.js'
 
-type SearchFilters = {
+export type SearchFilters = {
   q: string
   employeeId: string
   status: TaskStatus | ''
@@ -60,12 +61,24 @@ function requestPath(filters: SearchFilters, before?: number) {
   return '/board?' + params.toString()
 }
 
-export function GlobalSearch({ s, open }: { s: Snapshot; open: (id: string) => void }) {
+export function GlobalSearch({
+  s,
+  open,
+  visible,
+  focus,
+  close,
+}: {
+  s: Snapshot
+  open: (id: string) => void
+  visible: boolean
+  focus: boolean
+  close: () => void
+}) {
   const workspaceId = s.workspace.id
   const workspaceRef = useRef(workspaceId)
   workspaceRef.current = workspaceId
   const requestId = useRef(0)
-  const [visible, setVisible] = useState(false)
+  const keyword = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState(freshFilters)
   const [active, setActive] = useState<SearchFilters>()
   const [items, setItems] = useState<SearchItem[]>([])
@@ -87,7 +100,6 @@ export function GlobalSearch({ s, open }: { s: Snapshot; open: (id: string) => v
 
   useEffect(() => {
     invalidate()
-    setVisible(false)
     setDraft(freshFilters())
     setActive(undefined)
     setItems([])
@@ -97,6 +109,9 @@ export function GlobalSearch({ s, open }: { s: Snapshot; open: (id: string) => v
     setError('')
   }, [workspaceId, invalidate])
   useEffect(() => () => invalidate(), [invalidate])
+  useEffect(() => {
+    if (visible && focus) keyword.current?.focus()
+  }, [visible, focus])
 
   const load = async (filters: SearchFilters, cursor: number | undefined, append: boolean) => {
     invalidate()
@@ -147,158 +162,153 @@ export function GlobalSearch({ s, open }: { s: Snapshot; open: (id: string) => v
   }
   const closeSearch = () => {
     invalidate()
-    setVisible(false)
+    close()
     setLoading(false)
   }
   const selectResult = (id: string) => {
     closeSearch()
     open(id)
   }
+  const applyView = (filters: SearchFilters) => {
+    const next = normalize(filters)
+    setDraft(next)
+    setActive(next)
+    void load(next, undefined, false)
+  }
 
+  if (!visible) return null
   return (
-    <>
-      <button
-        type="button"
-        className="icon global-search"
-        aria-label="全局搜索"
-        title="全局搜索"
-        onClick={() => setVisible(true)}
-      >
-        <MagnifyingGlassIcon />
-      </button>
-      {visible && (
-        <Modal title="全局搜索" wide close={closeSearch}>
-          <div className="pad stack" style={{ minWidth: 0 }}>
-            <form className="stack" onSubmit={submit}>
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: '0.75rem',
-                  minWidth: 0,
-                }}
-              >
-                <label style={{ flex: '1 1 12rem', minWidth: 0 }}>
-                  关键词
-                  <input
-                    value={draft.q}
-                    maxLength={200}
-                    onChange={(event) => setDraft((current) => ({ ...current, q: event.target.value }))}
-                    style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
-                  />
-                </label>
-                <label style={{ flex: '1 1 12rem', minWidth: 0 }}>
-                  负责人
-                  <select
-                    value={draft.employeeId}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, employeeId: event.target.value }))
-                    }
-                    style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
-                  >
-                    <option value="">全部负责人</option>
-                    {employees.map((employee) => (
-                      <option key={employee.id} value={employee.id}>
-                        {employee.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ flex: '1 1 12rem', minWidth: 0 }}>
-                  状态
-                  <select
-                    value={draft.status}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        status: event.target.value as TaskStatus | '',
-                      }))
-                    }
-                    style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
-                  >
-                    <option value="">全部状态</option>
-                    {statuses.map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label style={{ flex: '1 1 12rem', minWidth: 0 }}>
-                  开始日期
-                  <input
-                    type="date"
-                    value={draft.from}
-                    onChange={(event) => setDraft((current) => ({ ...current, from: event.target.value }))}
-                    style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
-                  />
-                </label>
-                <label style={{ flex: '1 1 12rem', minWidth: 0 }}>
-                  结束日期
-                  <input
-                    type="date"
-                    value={draft.to}
-                    onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))}
-                    style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}
-                  />
-                </label>
-              </div>
-              <div className="row" style={{ flexWrap: 'wrap' }}>
-                <button className="primary" type="submit" disabled={loading}>
-                  查询
-                </button>
-                <button className="link" type="button" onClick={reset}>
-                  重置
-                </button>
-              </div>
-            </form>
-            {loading && (
-              <div className="pad" role="status">
-                正在搜索…
-              </div>
-            )}
-            {error && <Warning text={error} />}
-            <div className="stack" style={{ minWidth: 0 }}>
-              {items.map((item) => {
-                const owner =
-                  employees.find((employee) => employee.id === item.employeeId)?.name ?? '未分配'
-                return (
-                  <button
-                    type="button"
-                    className="choice"
-                    key={item.id}
-                    title={item.title}
-                    onClick={() => selectResult(item.id)}
-                    style={{
-                      display: 'block',
-                      width: '100%',
-                      minWidth: 0,
-                      maxWidth: '100%',
-                      textAlign: 'left',
-                      overflowWrap: 'anywhere',
-                    }}
-                  >
-                    <strong style={{ display: 'block', overflowWrap: 'anywhere' }}>{item.title}</strong>
-                    {item.details && (
-                      <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{item.details}</span>
-                    )}
-                    <small style={{ display: 'block', overflowWrap: 'anywhere' }}>
-                      {owner} · {statusLabel[item.status]} ·{' '}
-                      {new Date(item.updatedAt).toLocaleString('zh-CN')}
-                    </small>
-                  </button>
-                )
-              })}
-            </div>
-            {!loading && searched && !error && !items.length && <Empty>没有匹配的工单</Empty>}
-            {searched && before !== null && (
-              <button type="button" className="link" disabled={loading} onClick={loadMore}>
-                加载更多
-              </button>
-            )}
+    <Modal title="全局搜索" wide close={closeSearch}>
+      <div className="task-search">
+        <form className="task-search__filters" onSubmit={submit}>
+          <label className="task-search__keyword">
+            关键词
+            <input
+              ref={keyword}
+              placeholder="搜索工单标题或说明"
+              value={draft.q}
+              maxLength={200}
+              onChange={(event) => setDraft((current) => ({ ...current, q: event.target.value }))}
+            />
+          </label>
+          <label>
+            负责人
+            <select
+              value={draft.employeeId}
+              onChange={(event) => setDraft((current) => ({ ...current, employeeId: event.target.value }))}
+            >
+              <option value="">全部负责人</option>
+              {employees.map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            状态
+            <select
+              value={draft.status}
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  status: event.target.value as TaskStatus | '',
+                }))
+              }
+            >
+              <option value="">全部状态</option>
+              {statuses.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            开始日期
+            <input
+              type="date"
+              value={draft.from}
+              onChange={(event) => setDraft((current) => ({ ...current, from: event.target.value }))}
+            />
+          </label>
+          <label>
+            结束日期
+            <input
+              type="date"
+              value={draft.to}
+              onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))}
+            />
+          </label>
+          <div className="task-search__actions">
+            <button className="primary" type="submit" disabled={loading}>
+              <MagnifyingGlassIcon aria-hidden="true" />
+              查询
+            </button>
+            <button className="secondary" type="button" onClick={reset}>
+              重置
+            </button>
           </div>
-        </Modal>
-      )}
-    </>
+        </form>
+        <FilterViews workspaceId={workspaceId} filters={draft} onApply={applyView} />
+        {loading && <div role="status">正在搜索…</div>}
+        {error && <Warning text={error} />}
+        {items.length > 0 && (
+          <div className="task-search__results">
+            <div className="task-search__heading">
+              <strong>搜索结果</strong>
+              <small role="status">已显示 {items.length} 条</small>
+            </div>
+            {items.map((item) => {
+              const owner = employees.find((employee) => employee.id === item.employeeId)?.name ?? '未分配'
+              return (
+                <button
+                  type="button"
+                  className="task-search__result"
+                  key={item.id}
+                  title={item.title}
+                  onClick={() => selectResult(item.id)}
+                >
+                  <span className="task-search__summary">
+                    <strong>{item.title}</strong>
+                    {item.details && <span className="task-search__details">{item.details}</span>}
+                    <small>
+                      {owner} · {statusLabel[item.status]} ·{' '}
+                      <time dateTime={new Date(item.updatedAt).toISOString()}>
+                        {new Date(item.updatedAt).toLocaleString('zh-CN')}
+                      </time>
+                    </small>
+                  </span>
+                  <CaretRightIcon aria-hidden="true" />
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {!loading && searched && !error && !items.length && <Empty>没有匹配的工单</Empty>}
+        {searched && before !== null && (
+          <button type="button" className="secondary" disabled={loading} onClick={loadMore}>
+            加载更多
+          </button>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function SearchButton({ show }: { show: () => void }) {
+  return (
+    <button
+      type="button"
+      className="icon global-search"
+      aria-label="全局搜索"
+      aria-keyshortcuts="/"
+      title="全局搜索 (/)"
+      onClick={show}
+    >
+      <MagnifyingGlassIcon />
+      <span>全局搜索</span>
+      <kbd aria-hidden="true">/</kbd>
+    </button>
   )
 }

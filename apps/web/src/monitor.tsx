@@ -1,4 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { SheetHandle } from './scene/SheetHandle.js'
+import { useScreenMotion, type ScreenSource } from './scene/reading.js'
+import { revisionForRun, verificationFor } from './scene/review.js'
+import { Review, type ReviewTarget } from './review.js'
 import {
   ActivityIcon,
   WarningCircleIcon,
@@ -17,6 +29,7 @@ import {
 } from '@phosphor-icons/react'
 import {
   runLabel,
+  statusLabel,
   type ScreenFrame,
   type Snapshot,
   type Run,
@@ -26,12 +39,20 @@ import {
 import { projectCaseLabel } from '../../../packages/shared/project.js'
 import { providerLabel } from '../../../packages/shared/staff.js'
 import type { ScenePerson } from './scene/types.js'
+import {
+  computerRecord,
+  gestureTracker,
+  pinComputer,
+  stationRecords,
+  type ComputerTarget,
+} from './scene/records.js'
 import { client, fileUrl, useStudio, useDetail } from './client.js'
 import { Avatar, Modal, live, prettyTime } from './ui.js'
 import './monitor.css'
+export { preferredRun } from './scene/records.js'
 
-type Display = ScreenFrame & { error?: boolean }
-type Target = { employeeId: string; runId?: string }
+type Display = ScreenFrame & Pick<ScenePerson, 'action' | 'actionAt'> & { error?: boolean }
+const emptyFrames: Record<string, Display> = {}
 const modes = {
   sample: '本地演练',
   read: '只读分析',
@@ -57,9 +78,6 @@ const categories = {
   check: { label: '检查', Icon: CheckCircleIcon },
   result: { label: '结果', Icon: CheckCircleIcon },
 }
-export function preferredRun(runs: Run[]) {
-  return runs.find((r) => live(r) && r.status !== 'queued') ?? runs.find(live) ?? runs[0]
-}
 const active = (r: Run) => live(r) && r.status !== 'unknown'
 const stamp = (at: number) =>
   new Date(at).toLocaleTimeString('zh-CN', {
@@ -71,49 +89,65 @@ const stamp = (at: number) =>
 
 // Poll only the visible, active computers. Changing tabs, changing workspace or
 // completing a run invalidates the old requests, including the last in-flight one.
-function useFrames(workspace: string, runs: Run[]) {
-  const [frames, set] = useState<Record<string, Display>>({})
-  const key = JSON.stringify(runs.map((r) => [r.id, active(r)]))
+function useFrames(workspace: string, runs: Run[], paused = false) {
+  const { network, lobby, office, space } = useStudio()
+  const account = lobby?.account
+  const key = JSON.stringify({
+    workspace,
+    generation: office?.sync.generation,
+    account: account?.id,
+    role: account?.role,
+    jobs:
+      network === 'online' && space === workspace
+        ? runs.map((r) => [r.id, r.status, active(r), r.taskId, r.employeeId])
+        : [],
+  })
+  const [cache, set] = useState({ key: '', frames: emptyFrames })
   useEffect(() => {
-    const list = JSON.parse(key) as [string, boolean][]
+    if (paused) return
+    const list = JSON.parse(key).jobs as [string, Run['status'], boolean][]
+    if (!list.length) {
+      set({ key, frames: emptyFrames })
+      return
+    }
     let timer: number | undefined,
       epoch = 0
     const refresh = () => {
       clearTimeout(timer)
       const current = ++epoch
-      if (document.hidden || !list.length) return
+      if (document.hidden) {
+        set({ key, frames: emptyFrames })
+        return
+      }
+      set((previous) => (previous.key === key ? previous : { key, frames: emptyFrames }))
+      const gesture = gestureTracker()
       const poll = async (first: boolean) => {
         await Promise.all(
-          list.map(async ([id, running]) => {
-            if (!first && !running) return
-            let frame: Display | undefined
+          list.map(async ([id, status, watch]) => {
+            if (!first && !watch) return
+            let frame: ScreenFrame | undefined
             try {
-              frame = await client.get<ScreenFrame>('/runs/' + id + '/monitor')
+              frame = await client.get<ScreenFrame>('/runs/' + encodeURIComponent(id) + '/monitor')
             } catch {
               frame = undefined
             }
             if (current !== epoch) return
+            const cue = gesture(id, status, frame, Date.now())
+            const next: Display = frame
+              ? { code: frame.code, terminal: frame.terminal, steps: frame.steps, ...cue }
+              : { terminal: '', code: '', error: true }
             set((previous) => {
-              const previousFrame = previous[id]
-              const next = frame ?? {
-                ...previousFrame,
-                terminal: previousFrame?.terminal ?? '',
-                code: previousFrame?.code ?? '',
-                error: true,
-              }
-              if (JSON.stringify(next) === JSON.stringify(previousFrame)) return previous
-              return { ...previous, [id]: next }
+              if (current !== epoch || previous.key !== key) return previous
+              if (JSON.stringify(next) === JSON.stringify(previous.frames[id])) return previous
+              return { key, frames: { ...previous.frames, [id]: next } }
             })
           }),
         )
-        if (current === epoch && list.some(([, running]) => running))
+        if (current === epoch && list.some(([, , watch]) => watch))
           timer = window.setTimeout(() => void poll(false), 1200)
       }
       void poll(true)
     }
-    set((previous) =>
-      Object.fromEntries(Object.entries(previous).filter(([id]) => list.some(([job]) => job === id))),
-    )
     document.addEventListener('visibilitychange', refresh)
     refresh()
     return () => {
@@ -121,8 +155,8 @@ function useFrames(workspace: string, runs: Run[]) {
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [workspace, key])
-  return frames
+  }, [key, paused])
+  return cache.key === key ? cache.frames : emptyFrames
 }
 
 // Resolve a station from the executor, never just from the shared task. A
@@ -132,34 +166,53 @@ export function useDeskDisplays(
   people: ScenePerson[],
   visible: boolean,
   focus: string | null,
+  area: number,
 ) {
   const jobs = useMemo(
-    () => people.map((p) => preferredRun(s.runs.filter((r) => r.employeeId === p.id))),
-    [people, s.runs],
+    () =>
+      people.map((p) => {
+        if (
+          s.space &&
+          !s.space.slots.some((slot) => slot.present && slot.area === area && slot.employeeId === p.id)
+        )
+          return
+        return s.runs.find((r) => r.id === p.runId && r.employeeId === p.id && r.taskId === p.taskId)
+      }),
+    [people, s.runs, s.space, area],
   )
   const frames = useFrames(
     s.workspace.id,
-    visible ? jobs.filter((r): r is Run => !!r && (active(r) || r.employeeId === focus)) : [],
+    visible
+      ? jobs.filter((r, i): r is Run => !!r && !people[i].stopped && (active(r) || r.employeeId === focus))
+      : [],
   )
   return useMemo(
     () =>
-      people.map((person, i) => {
+      people.map((person, i): ScenePerson => {
         const job = jobs[i]
-        if (!job) return person
+        if (!job || !visible || person.stopped) return person
         const frame = frames[job.id]
-        const title = s.tasks.find((t) => t.id === job.taskId)?.title ?? person.task
+        if (frame?.error) return { ...person, status: 'error', stopped: true, label: '同步中断' }
         const screenshot =
-          job.mode === 'verify'
-            ? s.artifacts.find((a) => a.runId === job.id && a.kind === 'screenshot.desktop')
+          person.id === focus &&
+          job.mode === 'verify' &&
+          job.status === 'completed' &&
+          job.revisionId &&
+          frame
+            ? s.artifacts.find(
+                (a) =>
+                  a.runId === job.id && a.revisionId === job.revisionId && a.kind === 'screenshot.desktop',
+              )
             : undefined
         const last = frame?.steps?.slice(-4).map((v) => v.text) ?? []
-        const patch = frame?.code
+        const code = person.id === focus && job.mode !== 'general' ? frame?.code : undefined
+        const patch = code
           ?.split('\n')
           .filter(
             (line) => /^[+-]/.test(line) && !/^(?:\+\+\+|---)/.test(line) && /[\p{L}\p{N}]/u.test(line),
           )
           .slice(-3)
-        const revision = s.revisions.find((v) => v.sourceRunId === job.id)
+        const revision = s.revisions.find((v) => v.sourceRunId === job.id && v.taskId === job.taskId)
         const summary = revision
           ? ['已更改 ' + (revision.fileCount ?? revision.files.length) + ' 个文件']
           : job.mode === 'report' && job.status === 'completed'
@@ -170,7 +223,7 @@ export function useDeskDisplays(
                 ? ['已完成本轮分工']
                 : []
         const checks = s.checks
-          .filter((c) => c.runId === job.id)
+          .filter((c) => c.runId === job.id && c.revisionId === job.revisionId)
           .slice(-4)
           .map(
             (c) =>
@@ -185,15 +238,18 @@ export function useDeskDisplays(
             : checks.length
               ? checks
               : summary
+        const task = s.tasks.find((t) => t.id === job.taskId)
+        const prior = task?.status === 'accepted' ? '上次 · 工单已验收 · ' : '上次 · '
         return {
           ...person,
-          task: title,
-          operation: modeName(s, job) + ' · ' + runLabel[job.status],
+          action: frame?.action,
+          actionAt: frame?.actionAt,
+          operation: (person.historical ? prior : '') + modeName(s, job) + ' · ' + runLabel[job.status],
           lines: lines.length ? lines : undefined,
-          image: screenshot && !active(job) ? fileUrl(s.workspace.id, screenshot.id) : undefined,
+          image: screenshot ? fileUrl(s.workspace.id, screenshot.id) : undefined,
         }
       }),
-    [people, s, jobs, frames],
+    [people, s, jobs, frames, focus, visible],
   )
 }
 
@@ -304,18 +360,31 @@ function DesktopPane({
   person,
   run,
   frame,
+  fromScene,
+  onPreview,
 }: {
+  fromScene: boolean
+  onPreview: (exit: (() => void) | null) => void
   s: Snapshot
   person: Employee
   run: Run
   frame?: Display
 }) {
-  const [tab, select] = useState<(typeof tabs)[number]['id']>('process')
+  const [choice, select] = useState<(typeof tabs)[number]['id']>()
   const [photo, show] = useState('')
   const [full, enlarge] = useState(false)
   const { network } = useStudio()
-  const shots = s.artifacts.filter((a) => a.runId === run.id && a.kind.startsWith('screenshot.'))
+  const shots = s.artifacts.filter(
+    (a) => a.runId === run.id && a.revisionId === run.revisionId && a.kind.startsWith('screenshot.'),
+  )
   const image = shots.find((a) => a.id === photo) ?? shots[0]
+  const highlight = fromScene && run.status === 'completed' && run.mode !== 'general'
+  const tab = choice ?? (highlight && image ? 'page' : highlight && frame?.code ? 'code' : 'process')
+  const revision = revisionForRun(s, run)
+  useLayoutEffect(() => {
+    onPreview(full && tab === 'page' && image ? () => enlarge(false) : null)
+    return () => onPreview(null)
+  }, [full, tab, image?.id, onPreview])
   const steps = frame?.steps ?? []
   const lines =
     frame?.terminal?.trim() ||
@@ -333,9 +402,14 @@ function DesktopPane({
         <span>{person.name}的电脑</span>
         <i />
         <span>{run.role || (run.provider ? providerLabel[run.provider] : modeName(s, run))}</span>
+        {revision && (
+          <span className="read-revision" title={revision.id}>
+            {revision.sourceRunId ? '修订 ' + revision.id.slice(0, 7) : '原始基线'}
+          </span>
+        )}
         <span className="agent-sync" role="status">
           <b />
-          {error ? '同步中断' : running ? '实时同步' : '历史记录'}
+          {error ? '同步中断' : running ? '实时同步' : run.status === 'unknown' ? '待核对' : '历史记录'}
         </span>
       </div>
       <div className="agent-subject">
@@ -402,7 +476,7 @@ function DesktopPane({
           ) : (
             <div className="agent-nothing">
               <TerminalWindowIcon />
-              本轮暂无可展示的终端命令
+              {error ? '暂时无法读取终端记录' : !frame ? '正在读取终端记录…' : '本轮暂无可展示的终端命令'}
             </div>
           )
         ) : frame?.code ? (
@@ -427,7 +501,7 @@ function DesktopPane({
         ) : (
           <div className="agent-nothing">
             <CodeIcon />
-            本轮暂无代码变更
+            {error ? '暂时无法读取变更记录' : !frame ? '正在读取变更记录…' : '本轮暂无代码变更'}
           </div>
         )}
       </div>
@@ -470,28 +544,78 @@ function historyLabel(r: Run, s: Snapshot) {
     title.slice(0, 26)
   )
 }
+export type ReaderBack = { nested: boolean; back: () => void }
 export function Monitor({
   s,
   initial,
   close,
   open,
   create,
+  source,
+  still,
+  emergency,
+  reader,
+  parked,
+  exitDesk,
 }: {
   s: Snapshot
-  initial: Target
+  source?: ScreenSource
+  still: boolean
+  emergency?: ReactNode
+  reader: RefObject<ReaderBack | null>
+  parked: boolean
+  exitDesk?: () => void
+  initial: ComputerTarget
   close: () => void
-  open: (id: string) => void
+  open: (id: string, revision?: string) => void
   create?: (id: string) => void
 }) {
-  const [target, setTarget] = useState<Target>(initial)
-  const person = [...s.employees, ...(s.alumni ?? [])].find((p) => p.id === target.employeeId)
-  const runs = s.runs.filter((r) => r.employeeId === target.employeeId)
-  const latest = preferredRun(runs)
-  const run = target.runId ? runs.find((r) => r.id === target.runId) : latest
-  const ready = useDetail(run?.taskId)
-  const frames = useFrames(s.workspace.id, run ? [run] : [])
-  const idleTask = person && s.tasks.find((t) => t.employeeId === person.id && t.status === 'draft')
-  const id = run?.taskId ?? idleTask?.id
+  const records = useMemo(() => stationRecords(s), [s])
+  const [target, setTarget] = useState<ComputerTarget>(() => pinComputer(records, initial))
+  const { person, runs, latest, run, idleTask } = computerRecord(s, records, target)
+  const [review, inspect] = useState<ReviewTarget>()
+  const [zoom, showImage] = useState<string>()
+  const full = useRef<(() => void) | null>(null)
+  const onPreview = useMemo(
+    () => (exit: (() => void) | null) => {
+      full.current = exit
+    },
+    [],
+  )
+  const { surface, dismiss, leaving } = useScreenMotion(source, target.employeeId, still, close)
+  const proofButton = useRef<HTMLButtonElement>(null)
+  const revision = run && revisionForRun(s, run)
+  const back = () => {
+    if (zoom) showImage(undefined)
+    else if (review) {
+      inspect(undefined)
+      requestAnimationFrame(() => proofButton.current?.focus({ preventScroll: true }))
+    } else if (full.current) full.current()
+    else dismiss()
+  }
+  // A second explicit Back during the closing animation belongs to the desk.
+  // A repeated click on the close button must never advance two levels.
+  const navigateBack = () => {
+    if (leaving.current && exitDesk) {
+      close()
+      exitDesk()
+    } else back()
+  }
+  useLayoutEffect(() => {
+    reader.current = {
+      get nested() {
+        return !!(review || full.current)
+      },
+      back: navigateBack,
+    }
+    return () => {
+      reader.current = null
+    }
+  })
+  const ready = useDetail(parked ? undefined : run?.taskId)
+  const frames = useFrames(s.workspace.id, run ? [run] : [], parked || !!review)
+  const missing = target.runId ? '这次执行已不可用' : '工单已不可用'
+  const fixed = !!(target.taskId || target.runId)
   const switcher = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const row = switcher.current
@@ -504,74 +628,143 @@ export function Monitor({
   }, [target.employeeId])
   const roster = person && !s.employees.includes(person) ? [...s.employees, person] : s.employees
   return (
-    <Modal title="工位屏幕" close={close} wide>
-      <div className="agent-desktop" data-employee-id={target.employeeId} data-run-id={run?.id ?? ''}>
+    <Modal
+      title={review ? '工单复验' : '工位屏幕'}
+      close={back}
+      cancel={navigateBack}
+      wide
+      className={'reader' + (source ? ' from-screen' : '')}
+      hidden={parked}
+      tools={emergency}
+      handle={<SheetHandle label="收起面板" onCollapse={back} />}
+    >
+      <div
+        ref={surface}
+        hidden={!!review}
+        className="agent-desktop"
+        data-employee-id={target.employeeId}
+        data-run-id={run?.id ?? ''}
+      >
         <div ref={switcher} className="computer-list" role="group" aria-label="切换员工电脑">
           {roster.map((p) => {
-            const current = preferredRun(s.runs.filter((r) => r.employeeId === p.id))
+            const current = records.find((record) => record.person.id === p.id)
             return (
               <button
                 key={p.id}
                 aria-label={'查看' + p.name + '的电脑'}
                 aria-pressed={p.id === target.employeeId}
-                onClick={() => setTarget({ employeeId: p.id })}
+                onClick={() => setTarget(pinComputer(records, { employeeId: p.id }))}
               >
                 <Avatar p={p} size={34} />
                 <span>
                   <strong>{p.name}</strong>
-                  <small>{current && live(current) ? runLabel[current.status] : p.role}</small>
+                  <small>{current?.label ?? p.role}</small>
                 </span>
-                {current && active(current) && <i />}
+                {current?.run && !current.stopped && active(current.run) && <i />}
               </button>
             )
           })}
         </div>
         {!ready ? (
-          <div role="status">正在读取执行详情…</div>
+          <div className="reader-loading" role="status">
+            {person?.name} · 正在读取执行详情…
+          </div>
         ) : person && run ? (
-          <DesktopPane key={run.id} s={s} person={person} run={run} frame={frames[run.id]} />
+          <DesktopPane
+            key={run.id}
+            s={s}
+            person={person}
+            run={run}
+            frame={frames[run.id]}
+            fromScene={!!source && target.employeeId === source.employeeId}
+            onPreview={onPreview}
+          />
         ) : (
           <div className="agent-empty">
             {person && <Avatar p={person} size={88} />}
             <h2>{person ? person.name + '的电脑' : '工位已变更'}</h2>
-            <p>{person ? (target.runId ? '这次执行已不可用' : '等待任务') : '请选择其他员工'}</p>
+            <p>{!person ? '请选择其他员工' : fixed && !idleTask ? missing : '等待任务'}</p>
             {idleTask && !target.runId && (
               <button onClick={() => open(idleTask.id)}>
                 {idleTask.title}
                 <ArrowRightIcon />
               </button>
             )}
-            {!idleTask && person && create && !target.runId && s.employees.includes(person) && (
-              <button className="primary" onClick={() => create(person.id)}>
-                <PlusIcon />
-                安排任务
-              </button>
-            )}
+            {!idleTask &&
+              person &&
+              create &&
+              !target.taskId &&
+              !target.runId &&
+              s.employees.includes(person) && (
+                <button className="primary" onClick={() => create(person.id)}>
+                  <PlusIcon />
+                  安排任务
+                </button>
+              )}
           </div>
         )}
-        {person && run && (
+        {person && runs.length > 0 && (
           <div className="agent-bottom">
             <select
-              value={target.runId ?? ''}
+              value={fixed ? (run?.id ?? 'pinned') : ''}
               aria-label="选择执行记录"
               onChange={(e) => setTarget({ employeeId: person.id, runId: e.target.value || undefined })}
             >
               <option value="">跟随当前 · {latest ? modeName(s, latest) : person.name}</option>
+              {fixed && !run && (
+                <option disabled value="pinned">
+                  {idleTask ? statusLabel[idleTask.status] + ' · ' + idleTask.title : missing}
+                </option>
+              )}
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
                   {historyLabel(r, s)}
                 </option>
               ))}
             </select>
-            {id && s.tasks.some((t) => t.id === id) && (
-              <button className="link" onClick={() => open(id)}>
+            {run && (
+              <button
+                className="link"
+                onClick={() => {
+                  setTarget({ employeeId: person.id, taskId: run.taskId, runId: run.id })
+                  open(run.taskId, revision?.id)
+                }}
+              >
                 查看工单
                 <ArrowSquareOutIcon />
+              </button>
+            )}
+            {ready && run && revision && (
+              <button
+                ref={proofButton}
+                className="review-return"
+                onClick={() => {
+                  // Lock both identities even when the computer was following live activity.
+                  setTarget({ employeeId: person.id, taskId: run.taskId, runId: run.id })
+                  inspect({
+                    taskId: run.taskId,
+                    revisionId: revision.id,
+                    verifyId: verificationFor(s, revision, run)?.id,
+                  })
+                }}
+              >
+                {revision.sourceRunId ? '查看复验' : '查看基线'}
+                <ArrowRightIcon />
               </button>
             )}
           </div>
         )}
       </div>
+      {review && (
+        <Review
+          s={s}
+          target={review}
+          openCurrent={() => open(review.taskId)}
+          back={back}
+          zoom={zoom}
+          showImage={showImage}
+        />
+      )}
     </Modal>
   )
 }

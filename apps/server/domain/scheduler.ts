@@ -4,6 +4,8 @@ import { ExportRecovery } from './export-recovery.js'
 import { LearningEngine } from './learning.js'
 import { Goals } from './goals.js'
 import { managed, goalBinding } from './goal-budget.js'
+import { isDelivery } from './goal-plan.js'
+import type { GoalPlan } from '../../../packages/shared/goals.js'
 import { emergencySignal, requireRunning, requireSettledWorkspace, isStopped } from './emergency.js'
 import { freezePolicy, checkPolicy, recordSuite } from './quality.js'
 import { Integration } from './integration.js'
@@ -11,8 +13,8 @@ import { getIsolation } from './isolation.js'
 import { checkStep } from './monitor.js'
 import { bindModel } from './meter.js'
 import { contextFor, remember } from './context.js'
-import { dutyFor, staffFor } from './staff.js'
-import { projectSchema, projectCaseLabel } from '../../../packages/shared/project.js'
+import { dutyFor, requireIndependentChecks, staffFor } from './staff.js'
+import { projectSchema, projectCaseLabel, type ProjectConfig } from '../../../packages/shared/project.js'
 import { projectConfig } from '../checkout/project.js'
 import type { z } from 'zod'
 import type { dispatch, resolveUnknown, Run, TaskStatus } from '../../../packages/shared/index.js'
@@ -40,6 +42,15 @@ const message = (error: unknown) =>
     ? redact(error.message)
     : '执行出错。请检查可用空间、仓库访问权限与本机依赖。'
 const cancel = '已停止。已有记录和工作副本均保留。'
+
+// Baselines and intermediate checkpoints can lack the UI or its tests. Keep
+// the whole approved configuration pinned, but run the browser on deliveries.
+function projectChecks(config: ProjectConfig, delivery: boolean): ProjectConfig {
+  if (delivery || !config.engineering?.web) return config
+  const { web, ...engineering } = config.engineering
+  return { ...config, engineering }
+}
+
 export class Scheduler {
   readonly exports = new ExportRecovery(this)
   readonly s: Store
@@ -153,7 +164,7 @@ export class Scheduler {
     )
     return id
   }
-  dispatch(w: string, id: string, input: Input, fromGoal = false) {
+  dispatch(w: string, id: string, input: Input, fromGoal?: 'intermediate' | 'delivery') {
     requireRunning(this.s)
     ensure(!generalTask(this.s, id), '请在通用工单中重新预览分工。')
     ensure(fromGoal || !managed(this.s, id), '目标正在执行，不能手动派发。')
@@ -187,6 +198,7 @@ export class Scheduler {
         '请启用所选执行器并确认一次模型调用及其用量。',
       )
     ensure(!writing || input.confirmWrite, '请先确认写入范围。')
+    if (input.mode === 'write') requireIndependentChecks(this.offices, w, [input.employeeId])
     const inputs = input.inputRevisionIds ?? []
     if (inputs.length)
       ensure(
@@ -255,7 +267,9 @@ export class Scheduler {
         ? [...sampleEvaluator.requirements(undefined)]
         : [
             this.offices.backend.versions ? 'snapshot' : 'rebuild',
-            ...(enabled ? projectEvaluator.requirements(enabled) : []),
+            ...(enabled
+              ? projectEvaluator.requirements(projectChecks(enabled, fromGoal !== 'intermediate'))
+              : []),
           ]
       : []
     s.run(
@@ -759,7 +773,7 @@ export class Scheduler {
       progress: checks.observe,
     }
     const results = config
-      ? await evaluate(projectEvaluator, context, config)
+      ? await evaluate(projectEvaluator, context, projectChecks(config, false))
       : await evaluate(sampleEvaluator, context, undefined)
     this.guard(r)
     checks.finish(results)
@@ -836,11 +850,19 @@ export class Scheduler {
           },
         ]
     if (config) {
+      const binding = config.engineering?.web && goalBinding(s, source.id)
+      let delivery = true
+      if (binding) {
+        const plan: GoalPlan = JSON.parse(binding.planJson)
+        const step = plan.nodes.find((n) => n.key === binding.nodeKey)
+        ensure(step?.mode === 'write', '候选与已授权的交付步骤不匹配。')
+        delivery = isDelivery(plan, step)
+      }
       results.push(
         ...(await evaluate(
           projectEvaluator,
           context,
-          config,
+          projectChecks(config, delivery),
           requirements.filter((name) => name !== integrity),
         )),
       )

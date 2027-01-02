@@ -1,4 +1,7 @@
 import type { GoalPlan } from '../../../packages/shared/goals.js'
+import type { GoalScope } from './goal-plan.js'
+import { Vault } from './evidence.js'
+import { webRepair } from './web-repair.js'
 import { managed, checkGoalCall, goalBinding } from './goal-budget.js'
 import { isStopped, requireRunning, requireSettledWorkspace } from './emergency.js'
 import { startIsolated, getIsolation } from './isolation.js'
@@ -171,11 +174,12 @@ export class Control {
     let messages = 0
     const binding = goalBinding(s, r.id)
     let engineering: Parameters<typeof startCodex>[0]['engineering']
-    if (binding && JSON.parse(binding.scopeJson).project.engineering) {
+    const project = binding && (JSON.parse(binding.scopeJson) as GoalScope).project.engineering
+    if (binding && project) {
       const plan: GoalPlan = JSON.parse(binding.planJson)
       const step = plan.nodes.find((n) => n.key === binding.nodeKey)
-      const versions = s.all<{ filesJson: string }>(
-        `SELECT v.files_json FROM revisions v JOIN run_inputs i ON i.revision_id=v.id WHERE i.run_id=? ORDER BY i.rowid`,
+      const versions = s.all<{ filesJson: string; revisionId: string; purpose: string }>(
+        `SELECT v.files_json,i.revision_id,i.purpose FROM revisions v JOIN run_inputs i ON i.revision_id=v.id WHERE i.run_id=? ORDER BY i.rowid`,
         r.id,
       )
       const changed = [...new Set(versions.flatMap((v) => JSON.parse(v.filesJson) as string[]))]
@@ -183,12 +187,28 @@ export class Control {
         versions.length > 1 &&
         r.mode === 'write' &&
         !!s.one('SELECT 1 FROM integration_versions WHERE run_id=?', r.id)
+      // Re-derive any tighter scope from the signed input before the model
+      // call, even if this queued repair survived a process restart.
+      const seed = versions.find((v) => v.purpose === 'rework')
+      const repair =
+        project.web && seed && r.mode === 'write'
+          ? webRepair(
+              project.web,
+              new Vault(s).failedChecks(w, s.task(w, r.taskId), seed.revisionId),
+              changed,
+            )
+          : undefined
+      ensure(!repair || !step?.writeScope || step.writeScope === repair.scope, '返工超出已授权范围。')
       engineering = {
         changed,
         integrated,
         review: !!step?.review,
-        reviewNote: step?.review ? plan.continuation?.note : undefined,
-        writeScope: step?.writeScope,
+        reviewNote: step?.review
+          ? [plan.continuation?.note, project.web && r.instruction].filter(Boolean).join('\n') || undefined
+          : undefined,
+        writeScope: step?.writeScope ?? repair?.scope,
+        writePaths: step?.writePaths,
+        repairPaths: repair?.paths,
       }
     }
     const options: Parameters<typeof startCodex>[0] = {

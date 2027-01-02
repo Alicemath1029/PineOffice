@@ -20,7 +20,7 @@ export function SchedulePanel({
   const [editing, edit] = useState(false)
   const [title, setTitle] = useState('')
   const [details, describe] = useState('')
-  const [member, pick] = useState(s.employees[0].id)
+  const [member, pick] = useState(s.employees[0]?.id ?? '')
   const [rootId, choose] = useState(s.roots.find((r) => r.available)?.id ?? '')
   const [mode, method] = useState<Method>(s.roots.find((r) => r.id === rootId)?.sample ? 'sample' : 'read')
   const [at, when] = useState(() => {
@@ -115,6 +115,11 @@ export function SchedulePanel({
             <label>
               负责人
               <select value={member} onChange={(e) => pick(e.target.value)}>
+                {!profile && (
+                  <option value={member} disabled>
+                    选择负责人
+                  </option>
+                )}
                 {s.employees.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.role}
@@ -206,7 +211,10 @@ export function SchedulePanel({
               <button type="button" className="link" onClick={() => edit(false)}>
                 取消
               </button>
-              <button className="primary" disabled={busy || !inspect || !available || !confirmed}>
+              <button
+                className="primary"
+                disabled={busy || !inspect || !profile || !available || !confirmed}
+              >
                 保存计划
               </button>
             </div>
@@ -215,12 +223,18 @@ export function SchedulePanel({
           <>
             <button
               className="primary"
-              disabled={s.workspace.status !== 'active' || !s.roots.some((r) => r.available)}
+              disabled={
+                !s.employees.length || s.workspace.status !== 'active' || !s.roots.some((r) => r.available)
+              }
               onClick={() => edit(true)}
             >
               新建计划
             </button>
-            {!s.roots.some((r) => r.available) && <p>先连接要使用的仓库。</p>}
+            {!s.employees.length ? (
+              <p>先邀请一位成员，再安排定时任务。</p>
+            ) : (
+              !s.roots.some((r) => r.available) && <p>先连接要使用的仓库。</p>
+            )}
             {!jobs.length && <Empty>尚未安排定时任务</Empty>}
             {jobs.map((j) => (
               <div className="box stack tight" key={j.id}>

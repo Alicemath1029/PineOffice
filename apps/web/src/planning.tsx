@@ -264,17 +264,19 @@ export function PlanningComposer({
   work,
   source,
   active = true,
+  initialBrief,
   open,
   openGoal,
 }: Context & {
   work: ReturnType<typeof useAction>
   source?: Source
   active?: boolean
+  initialBrief?: Pick<PlanningBrief, 'request' | 'route' | 'size'>
 }) {
   const { network } = useStudio()
   const { act, busy, error, clear } = work
   const origin = source?.round.plan.planning
-  const [brief, edit] = useState(origin?.brief ?? empty)
+  const [brief, edit] = useState(() => origin?.brief ?? { ...empty, ...initialBrief })
   const [criteria, write] = useState(brief.requirements.join('\n'))
   const [supplement, explain] = useState('')
   const [review, preview] = useState<Reference>()

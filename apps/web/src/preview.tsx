@@ -269,7 +269,7 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
                     </p>
                     <code>
                       node --import tsx scripts/prepare-engineering.mjs ./trusted-snapshot --checks
-                      typecheck,build,test
+                      typecheck,build,test [--web web-checks.json]
                     </code>
                     <p>
                       如需先运行指定的基线测试，再运行新增 Node.js 测试，请追加
@@ -285,7 +285,7 @@ function Editor({ s, id }: { s: Snapshot; id: string }) {
                   工程配置 JSON
                   <textarea
                     rows={5}
-                    maxLength={2048}
+                    maxLength={16384}
                     spellCheck={false}
                     value={bundle}
                     placeholder="粘贴包含 image、digest 和 checks 的配置"

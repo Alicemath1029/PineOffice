@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -343,8 +343,19 @@ function Retry({ s, t, input }: { s: Snapshot; t: Task; input: GeneralInput }) {
   )
 }
 
-type GeneralProps = TaskProps & PlanningLinks & { returnLabel?: string; monitor: () => void }
-export function GeneralTask({ s, t, lobby, close, returnLabel, monitor, open, openGoal }: GeneralProps) {
+type GeneralProps = TaskProps &
+  PlanningLinks & { tools?: ReactNode; returnLabel?: string; monitor: () => void }
+export function GeneralTask({
+  s,
+  t,
+  lobby,
+  close,
+  returnLabel,
+  monitor,
+  open,
+  openGoal,
+  tools,
+}: GeneralProps) {
   const { network } = useStudio()
   const [view, select] = useState<number>()
   const [data, set] = useState<GeneralDetail>()
@@ -383,7 +394,7 @@ export function GeneralTask({ s, t, lobby, close, returnLabel, monitor, open, op
   const delivery = round?.delivery
   const latest = round?.round === current.round
   return (
-    <Modal title={planner ? '智能规划' : '通用任务'} returnLabel={returnLabel} close={close}>
+    <Modal title={planner ? '智能规划' : '通用任务'} returnLabel={returnLabel} tools={tools} close={close}>
       <div className="pad stack general">
         <div className="row general-heading" ref={title}>
           <Badge s={s} task={t} />

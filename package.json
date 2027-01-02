@@ -18,7 +18,7 @@
     "test": "node --import tsx --test bridge.test.mjs docs/contracts/schema.test.mjs tests/*/*.test.ts",
     "test:browser": "playwright test -c tests/browser/playwright.config.ts",
     "verify": "pnpm run check:format && pnpm run build && pnpm test && pnpm run test:browser && pnpm run test:scene",
-    "test:scene": "node tests/scene/browser.mjs && node tests/scene/portraits.mjs",
+    "test:scene": "node tests/scene/browser.mjs && node tests/scene/portraits.mjs && node tests/scene/rig.mjs",
     "test:performance": "node tests/scene/perf.mjs",
     "test:protocol": "node --import tsx tests/codex/compatibility.ts",
     "desktop:mac": "pnpm run build && node scripts/package-mac.mjs && node scripts/desktop-mac.mjs",

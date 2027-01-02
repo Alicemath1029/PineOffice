@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { setup, scope, id, denied } from './client.js'
 import { defaults, type StaffList, type StaffProfile } from '../../packages/shared/staff.js'
+import { teamLimit } from '../../packages/shared/space.js'
 import { dutyFor, staffFor } from '../../apps/server/domain/staff.js'
 
 async function project(t: TestContext) {
@@ -164,7 +165,7 @@ test('离职移交草稿和分工，保留历史关联，拒绝跨项目接任�
   assert.equal((await c.snapshot(w)).alumni?.[0].name, dev.name)
 })
 
-test('最多六名在职成员，允许一人兼任两职，解雇最后一人被拒绝', async (t) => {
+test('旧项目第七人启用协作区，兼任两职及最后一人保护保持不变', async (t) => {
   const { c, w, initial, hire, write, submit, retire, get } = await project(t)
   const [dev, qa, delivery] = initial.profiles
   await submit(qa.id + '/retire', retire(qa, dev))
@@ -177,7 +178,21 @@ test('最多六名在职成员，允许一人兼任两职，解雇最后一人�
   const state = await c.snapshot(w)
   assert.equal(new Set(state.employees.map((p) => p.seatKey)).size, 6)
   assert.equal(state.alumni?.length, 2)
-  await denied(write('hire', hire('第七名')), 409)
+  assert.equal(state.space, undefined)
+  await submit('hire', hire('第七名'))
+  const expanded = await c.snapshot(w)
+  assert.equal(expanded.space?.dynamic, false)
+  assert.deepEqual(
+    expanded.space?.slots.map((d) => d.area),
+    [0, 0, 0, 0, 0, 0, 1],
+  )
+  assert.equal(expanded.employees[6].seatKey, '07')
+  assert.deepEqual(expanded.employees.slice(0, 6), state.employees)
+  for (let i = 7; i < teamLimit; i++) await submit('hire', hire('新同事' + i))
+  await denied(write('hire', hire('超出上限')), 409)
+  const full = await c.snapshot(w)
+  assert.equal(new Set(full.employees.map((p) => p.seatKey)).size, teamLimit)
+  assert.equal(new Set(full.space!.slots.map((d) => d.area + '-' + d.index)).size, teamLimit)
 })
 
 test('待验收、退回修改、执行和未知结果期间禁止解雇，归档后不允许修改档案', async (t) => {

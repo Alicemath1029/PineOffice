@@ -9,16 +9,30 @@ const settle = () =>
   )
 const center = () => page.locator('[data-seat-id="seat1"]').evaluate((el) => [el.style.left, el.style.top])
 try {
-  // The three desks now form a single row. Probe the same screen and
-  // employee heights across the row, including the two outer seats.
+  // Fixed pixels in the level, shifted work view are independent of the picker.
+  // Cover both defects, a display and the people on both angled desks.
+  const aimed = page.locator('[data-pointing]')
+  for (const [x, y, kind] of [
+    [582, 320, 'bug'],
+    [479, 368, 'screen'],
+    [529, 385, 'person'],
+  ]) {
+    await page.mouse.move(x, y)
+    await settle()
+    assert.equal(await aimed.getAttribute('data-seat-id'), 'seat1')
+    assert.equal(await aimed.getAttribute('data-pointing'), kind)
+  }
+  await page.mouse.move(4, 690)
+  await settle()
+  assert.equal(await aimed.count(), 0)
   for (const [x, y] of [
-    [582, 356],
-    [440, 355],
-    [500, 348],
-    [510, 424],
-    [200, 424],
-    [820, 348],
-    [837, 424],
+    [582, 320],
+    [461, 320],
+    [479, 368],
+    [529, 385],
+    [147, 429],
+    [742, 399],
+    [849, 410],
   ])
     await page.mouse.click(x, y)
   assert.deepEqual(await page.evaluate(() => window.picks), [
@@ -57,7 +71,7 @@ try {
   assert.deepEqual(await center(), moved)
   await page.keyboard.press('Escape')
   assert.equal(await page.evaluate(() => window.sceneState.view), 'overview')
-  await page.mouse.move(205, 424)
+  await page.mouse.move(147, 429)
   await settle()
   assert.equal(await page.locator('canvas').evaluate((c) => c.style.cursor), 'pointer')
   const first = await center()
@@ -72,13 +86,37 @@ try {
     first[1],
   )
   await page.mouse.move(0, 0)
+  // Reproduce a trackpad burst synchronously, before the first animated
+  // zoom frame. The outgoing scroll must not carry into the overview.
+  const wheelViews = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas')
+    const wheel = (deltaY, extra = {}) => {
+      canvas.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true, ...extra }))
+      return window.sceneState.view
+    }
+    window.render({ view: 'desk', selectedId: 'seat1', paused: true })
+    const paused = wheel(80)
+    window.render({ paused: false })
+    return [
+      paused,
+      wheel(30, { ctrlKey: true }),
+      wheel(1, { deltaX: 50 }),
+      wheel(-90),
+      wheel(200),
+      wheel(80),
+      wheel(40),
+    ]
+  })
+  assert.deepEqual(wheelViews, ['desk', 'desk', 'desk', 'desk', 'desk', 'overview', 'overview'])
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-seat-id') === 'seat1')
+  assert.deepEqual(await center(), first)
   await page.evaluate(() => {
     window.render({ reducedMotion: true })
     window.frames3D.length = 0
   })
   await settle()
   const prior = await page.evaluate(() => window.frames3D.length)
-  await page.waitForTimeout(144)
+  await page.waitForTimeout(420)
   assert.equal(
     await page.evaluate(() => window.frames3D.length),
     prior,
@@ -105,7 +143,7 @@ try {
 }
 
 for (const webgl of [true, false]) {
-  const sample = await fixture({ width: 360, height: 360, webgl, touch: true })
+  const sample = await fixture({ width: 360, height: 360, webgl, touch: true, basic: true })
   try {
     const p = sample.page
     if (webgl) {

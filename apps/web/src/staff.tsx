@@ -13,6 +13,7 @@ import {
   ArchiveIcon,
 } from '@phosphor-icons/react'
 import type { Snapshot } from '../../../packages/shared/index.js'
+import { teamLimit } from '../../../packages/shared/space.js'
 import {
   capabilities,
   capabilityLabel,
@@ -31,6 +32,7 @@ import {
   type Appearance,
 } from '../../../packages/shared/staff.js'
 import { client, useStudio, useAction } from './client.js'
+import { slotName } from './space.js'
 import { Modal, Warning, live } from './ui.js'
 import './staff.css'
 
@@ -130,7 +132,9 @@ const sections = [
 const path = (id: string, action: string) => '/staff/' + id + '/' + action
 const active = (profile: StaffProfile) => profile.retiredAt === null
 const nextSeat = (team: StaffProfile[]) =>
-  ['01', '02', '03', '04', '05', '06'].find((key) => !team.some((p) => p.seatKey === key)) ?? '01'
+  Array.from({ length: teamLimit }, (_, i) => String(i + 1).padStart(2, '0')).find(
+    (key) => !team.some((p) => p.seatKey === key),
+  ) ?? '01'
 function settingsOf(p: StaffProfile): StaffSettings {
   const { abilities, skills, personality, tone, prompt, provider, model, tools, mcp, appearance } = p
   return { abilities, skills, personality, tone, prompt, provider, model, tools, mcp, appearance }
@@ -263,6 +267,9 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
   const [initial] = useState(() => ({ profile, version: s.workspace.version }))
   const member = initial.profile
   const seat = member?.seatKey ?? nextSeat(team)
+  const location = s.space
+    ? slotName(s.space.slots.find((slot) => slot.employeeId === member?.id))
+    : '工位 ' + seat
   const [section, show] = useState(0)
   const [name, rename] = useState(member?.name ?? '')
   const [role, setRole] = useState(member?.role ?? '')
@@ -332,7 +339,7 @@ function ProfileEditor({ s, team, writable, saved, profile, reload }: EditorProp
       <div className="crew-heading">
         <Portrait appearance={appearance} seat={seat} />
         <div>
-          <small>{retired ? '离职档案' : member ? '工位 ' + seat : '招聘新成员'}</small>
+          <small>{retired ? '离职档案' : member ? location : '招聘新成员'}</small>
           <h2>{name || '新员工'}</h2>
           <p>{displayRole}</p>
           {member?.duties.map((d) => (
@@ -675,6 +682,7 @@ export function Staff({ s, close, initialId }: { s: Snapshot; close: () => void;
     }
   }, [w, s.workspace.version, revision, network])
   const team = people?.profiles.filter(active) ?? []
+  const limit = lobby?.dynamicEnabled ? teamLimit : 6
   const alumni = people?.profiles.filter((p) => !active(p)) ?? []
   const profile = view.mode === 'member' ? people?.profiles.find((p) => p.id === view.id) : undefined
   const writable =
@@ -735,19 +743,25 @@ export function Staff({ s, close, initialId }: { s: Snapshot; close: () => void;
           <nav className="crew-list" aria-label="办公室成员">
             <div className="crew-caption">
               <strong>{s.workspace.name}</strong>
-              <small>{team.length} / 6 在职</small>
+              <small>
+                {team.length} / {limit} 在职
+              </small>
             </div>
             <div className="crew-nav">{team.map(row)}</div>
             <div className="crew-actions">
               <button
                 className="secondary"
-                disabled={!writable || team.length >= 6}
+                disabled={!writable || team.length >= limit}
                 onClick={() => select({ mode: 'hire' })}
               >
                 <UserPlusIcon />
                 招聘员工
               </button>
-              <button className="secondary" onClick={() => select({ mode: 'duties' })}>
+              <button
+                className="secondary"
+                disabled={!team.length}
+                onClick={() => select({ mode: 'duties' })}
+              >
                 <UsersThreeIcon />
                 协作分工
               </button>
@@ -786,6 +800,8 @@ export function Staff({ s, close, initialId }: { s: Snapshot; close: () => void;
                 saved={saved}
                 reload={reload}
               />
+            ) : !team.length ? (
+              <p className="pad">项目还没有成员。可以在这里招聘，或从新任务开始按需组队。</p>
             ) : (
               <p className="pad">成员不存在，请重新选择。</p>
             )}

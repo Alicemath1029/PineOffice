@@ -1,6 +1,20 @@
 import { managedTasksSql } from './goal-budget.js'
-import { roomSchema, defaultRoom, canArrange, type Room } from '../../../packages/shared/room.js'
+import { Showcase } from './showcase.js'
+import {
+  roomSchema,
+  defaultRoom,
+  themedRoom,
+  canArrange,
+  type Room,
+} from '../../../packages/shared/room.js'
 import { profiles } from './staff.js'
+import {
+  primarySeats,
+  deskRetentionMs,
+  teamLimit,
+  type TeamAssembly,
+} from '../../../packages/shared/space.js'
+import { dynamicSpace, projectSpace } from '../store/space.js'
 import { directory, freshFile } from '../checkout/io.js'
 import { basename, join, resolve, sep } from 'node:path'
 import { realpathSync, lstatSync } from 'node:fs'
@@ -69,6 +83,7 @@ export class Offices {
   }
   private readonly heldRoots = new Map<string, string>()
   readonly memory: Memory
+  readonly showcase: Showcase
   constructor(
     readonly store: Store,
     readonly backend: WorkspaceBackend,
@@ -77,6 +92,7 @@ export class Offices {
     readonly providers: ('codex' | 'claude' | 'gemini')[] = codex ? ['codex'] : [],
   ) {
     this.memory = new Memory(store)
+    this.showcase = new Showcase(store)
   }
   async init(grants: Grant[]) {
     const s = this.store,
@@ -498,45 +514,56 @@ export class Offices {
     ensure(root.identity === info.identity, '仓库身份已更改。')
     return { root, info }
   }
-  lobby(page?: { limit: number; offset: number }): Lobby {
+  lobby(page?: { limit: number; offset: number }, workspaceId?: string): Lobby {
     const s = this.store
     const workspaces = s.all<Office & { open: number; pending: number }>(
       `SELECT w.*,
+    ${!page && s.version >= 7 ? "coalesce((SELECT json_extract(room, '$.theme') FROM decor WHERE workspace_id=w.id),'lake') theme," : ''}
     (SELECT COUNT(*) FROM tasks WHERE workspace_id=w.id AND status NOT IN ('answered','accepted','cancelled')) open,
     (SELECT COUNT(*) FROM approvals a JOIN runs r ON r.id=a.run_id WHERE r.workspace_id=w.id AND a.status='pending') pending
-    FROM workspaces w ORDER BY ${page ? 'w.rowid' : 'w.created_at,w.rowid'} LIMIT ? OFFSET ?`,
+    FROM workspaces w ${workspaceId ? 'WHERE w.id=?' : ''} ORDER BY ${page ? 'w.rowid' : 'w.created_at,w.rowid'} LIMIT ? OFFSET ?`,
+      ...(workspaceId ? [workspaceId] : []),
       page?.limit ?? -1,
       page?.offset ?? 0,
     )
     return {
       storage: this.backend.kind,
+      ...(s.version >= 18 && !s.readOnly ? { dynamicEnabled: true } : {}),
       readOnly: this.store.readOnly,
       picker: !!this.picker,
-      workspaces,
-      available: [...this.granted.values()]
-        .filter((r) => !s.one('SELECT 1 FROM workspace_roots WHERE id=?', r.id))
-        .map((r) => this.directory(r)),
+      workspaces: page ? workspaces : this.showcase.lobby(workspaces),
+      available: workspaceId
+        ? []
+        : [...this.granted.values()]
+            .filter((r) => !s.one('SELECT 1 FROM workspace_roots WHERE id=?', r.id))
+            .map((r) => this.directory(r)),
       providers: this.providers,
       codex: this.codex,
     }
   }
-  create(name: string, roots: string[]) {
+  create(name: string, roots: string[], theme?: Room['theme'], dynamic = false) {
     const s = this.store,
       id = uid()
     ensure(!s.one('SELECT 1 FROM workspaces WHERE name=?', name), '这个办公室名称已存在。')
     s.run('INSERT INTO workspaces (id,name) VALUES (?,?)', id, name)
-    starterTeam.forEach(({ name, role }, index) =>
-      s.run(
-        'INSERT INTO employees VALUES (?,?,?,?,?)',
-        uid(),
-        id,
-        String(index + 1).padStart(2, '0'),
-        name,
-        role,
-      ),
-    )
+    if (dynamic) {
+      ensure(s.version >= 18, '请先完成数据库升级。', 503)
+      s.run('INSERT INTO project_spaces(workspace_id) VALUES (?)', id)
+    } else
+      starterTeam.forEach(({ name, role }, index) =>
+        s.run(
+          'INSERT INTO employees VALUES (?,?,?,?,?)',
+          uid(),
+          id,
+          String(index + 1).padStart(2, '0'),
+          name,
+          role,
+        ),
+      )
+    if (theme && theme !== 'lake')
+      s.run('INSERT INTO decor VALUES (?,?)', id, JSON.stringify(themedRoom(theme)))
     for (const root of roots) this.mount(id, root)
-    s.event(id, 'workspace.created', '已创建办公室并组建团队')
+    s.event(id, 'workspace.created', dynamic ? '已创建办公室，等待第一项需求。' : '已创建办公室并组建团队')
     return { id }
   }
   manage(w: string, version: number, status: Office['status']) {
@@ -606,19 +633,84 @@ export class Offices {
     const s = this.store,
       id = uid(),
       team = this.team(w)
-    ensure(team.length < 6, '这间办公室已坐满 6 人。')
+    const limit = s.version >= 18 ? teamLimit : 6
+    ensure(team.length < limit, '项目在职成员已达到 ' + limit + ' 人上限。')
     ensure(!team.some((p) => p.name === name), '办公室已有同名员工。')
     s.run(
       'INSERT INTO employees VALUES (?,?,?,?,?)',
       id,
       w,
-      ['01', '02', '03', '04', '05', '06'].find((key) => !team.some((p) => p.seatKey === key))!,
+      Array.from({ length: limit }, (_, i) => String(i + 1).padStart(2, '0')).find(
+        (key) => !team.some((p) => p.seatKey === key),
+      )!,
       name,
       role,
     )
     s.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
     s.event(w, 'employee.created', name + ' 加入了办公室')
     return { id }
+  }
+  private editableSpace(w: string, version: number) {
+    this.editable(w, version)
+    ensure(dynamicSpace(this.store, w), '仅按需组队项目支持这项操作。')
+  }
+  private spaceChanged(w: string, type: string, message: string) {
+    this.store.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
+    this.store.event(w, type, message)
+    return { id: w }
+  }
+  saveRequest(w: string, expectedVersion: number, request: string) {
+    this.editableSpace(w, expectedVersion)
+    this.store.run(
+      'UPDATE project_spaces SET initial_request=?,planning_owner=NULL WHERE workspace_id=?',
+      request,
+      w,
+    )
+    return this.spaceChanged(w, 'space.request', '已保存未派发需求。')
+  }
+  clearDesks(w: string, expectedVersion: number) {
+    this.editableSpace(w, expectedVersion)
+    return this.spaceChanged(w, 'space.cleared', '已收起暂留的空桌。')
+  }
+  assemble(w: string, body: TeamAssembly) {
+    const s = this.store
+    this.editableSpace(w, body.expectedVersion)
+    ensure(
+      s.one('SELECT 1 FROM project_spaces WHERE workspace_id=? AND initial_request=?', w, body.request),
+      '需求已更改，请先保存并重新预览。',
+    )
+    let owner = body.employeeId
+    if (owner)
+      ensure(
+        this.team(w).some((p) => p.id === owner),
+        '请选择本办公室的在职成员。',
+      )
+    for (const [i, member] of body.members.entries()) {
+      const { id } = this.hire(w, member.name, member.role, body.expectedVersion + i)
+      owner ??= id
+    }
+    ensure(owner, '请指定需求负责人。')
+    const draft = body.planning
+      ? undefined
+      : this.newTask(w, {
+          employeeId: owner,
+          title: body.request.replace(/\s+/g, ' ').slice(0, 140),
+          details: body.request,
+        })
+    s.run(
+      'UPDATE project_spaces SET initial_request=?,planning_owner=?,welcome_until=?,draft_id=? WHERE workspace_id=?',
+      body.planning ? body.request : null,
+      body.planning ? owner : null,
+      Date.now() + deskRetentionMs,
+      draft?.id ?? null,
+      w,
+    )
+    this.spaceChanged(
+      w,
+      'space.assembled',
+      body.planning ? '已确认成员，等待规划。' : '已确认成员并建立草稿，等待派发。',
+    )
+    return draft ?? { id: w }
   }
   newTask(w: string, body: { title: string; details?: string; employeeId: string }) {
     const s = this.store,
@@ -648,7 +740,9 @@ export class Offices {
   decorate(w: string, room: Room) {
     this.editable(w)
     ensure(this.room(w).version === room.version, '办公室布置已变更，请刷新后重试。')
-    ensure(canArrange(room, this.team(w).length), '家具位置冲突或挡住通道，请调整后重试。')
+    const team = this.team(w)
+    const seats = primarySeats(projectSpace(this.store, w, team), team.length)
+    ensure(canArrange(room, seats), '家具位置冲突或挡住通道，请调整后重试。')
     this.store.run(
       'INSERT INTO decor VALUES (?,?) ON CONFLICT(workspace_id) DO UPDATE SET room=excluded.room',
       w,
@@ -711,8 +805,18 @@ export class Offices {
             .map((row) => row.rootId)
         : [],
     )
+    const employees = this.team(w)
+    const space = projectSpace(s, w, employees)
+    const initialRequest = space?.dynamic
+      ? s.need<{ initialRequest: string | null }>(
+          'SELECT initial_request FROM project_spaces WHERE workspace_id=?',
+          w,
+        ).initialRequest
+      : null
     return {
       workspace,
+      ...(space ? { space } : {}),
+      ...(initialRequest ? { initialRequest } : {}),
       meeting:
         s.version >= 7
           ? JSON.parse(
@@ -724,7 +828,7 @@ export class Offices {
           : [],
       room: this.room(w),
       notes: this.memory.list(w),
-      employees: this.team(w),
+      employees,
       staff: staff.filter((p) => p.retiredAt === null),
       alumni: staff
         .filter((p) => p.retiredAt !== null)

@@ -1,11 +1,12 @@
 import type { GoalPlan, GoalStep } from '../../../packages/shared/goals.js'
 import { projectRequirements } from '../../../packages/shared/project.js'
+import { permittedEngineeringPath } from '../checkout/engineering-snapshot.js'
 import { projectConfig } from '../checkout/project.js'
 import { ensure, sha } from '../store/index.js'
 import type { Offices } from './offices.js'
 import { getIsolation } from './isolation.js'
 import { currentBudget } from './meter.js'
-import { dutyFor, staffFor } from './staff.js'
+import { dutyFor, requireIndependentChecks, staffFor } from './staff.js'
 import { requireRunning } from './emergency.js'
 
 // The owner edits and approves the graph. No text returned by an executor
@@ -29,6 +30,11 @@ export function validateGraph(plan: GoalPlan) {
     }
     ensure(step.mode !== 'read' || writes <= 1, '只读步骤最多接收一个写入版本。')
     ensure(step.mode === 'sample' || step.sampleFix === undefined, '只有演练步骤可以指定修复方式。')
+    if (step.writePaths)
+      ensure(
+        step.mode === 'write' && step.writePaths.every((p) => permittedEngineeringPath(p, step.writeScope)),
+        '写入清单包含不受支持的路径或不符合步骤范围。',
+      )
     ensure(!step.writeScope || step.mode === 'write', '只有写入步骤可以限定文件范围。')
     open.delete(step.key)
     seen.add(step.key)
@@ -64,8 +70,13 @@ export function scopeFor(o: Offices, w: string, plan: GoalPlan, base: string) {
   const isolation = getIsolation(s, w)
   const budget = currentBudget(s, w)
   const sample = !!root.sample
+  requireIndependentChecks(
+    o,
+    w,
+    plan.nodes.filter((n) => n.mode === 'write').map((n) => n.employeeId),
+  )
   ensure(
-    !plan.nodes.some((n) => n.writeScope) || (!sample && cfg.engineering),
+    !plan.nodes.some((n) => n.writeScope || n.writePaths) || (!sample && cfg.engineering),
     '分区写入仅适用于工程验收。',
   )
   if (plan.repository)

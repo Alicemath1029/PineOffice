@@ -25,6 +25,18 @@ export const defaultLimits = (): GoalLimits => ({
   tokens: 60000,
   dollars: 0,
 })
+export const stepPaths = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .max(150)
+      .regex(/^[\p{L}\p{N}_@-][\p{L}\p{N}_@. -]*(?:\/[\p{L}\p{N}_@-][\p{L}\p{N}_@. -]*)*$/u)
+      .refine((s) => s.split('/').every((x) => !x.endsWith('.') && x === x.trim())),
+  )
+  .min(1)
+  .max(8)
+  .refine((xs) => new Set(xs).size === xs.length)
 const step = z.strictObject({
   key,
   title: text(140).min(1),
@@ -34,6 +46,7 @@ const step = z.strictObject({
   sampleFix: z.boolean().optional(),
   review: z.literal(true).optional(),
   writeScope: z.enum(['source', 'tests']).optional(),
+  writePaths: stepPaths.optional(),
 })
 const reference = z.strictObject({
   key,

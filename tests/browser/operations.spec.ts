@@ -116,6 +116,7 @@ test('项目交付 · 只读与可写仓库隔离，跨办公室审批后重建�
       await switcher.click()
       await button(d, '新建办公室').click()
       await d.getByLabel('项目名称').fill(project)
+      await button(d, '已有团队').click()
       await d.getByRole('checkbox', { name: /docs.*只读/ }).check()
       await d.getByRole('checkbox', { name: /daily.*可写副本/ }).check()
       await button(d, '创建并进入').click()
@@ -123,7 +124,7 @@ test('项目交付 · 只读与可写仓库隔离，跨办公室审批后重建�
       const workspace = offices.lobby().workspaces.find((w) => w.name === project)!
       await button(page, '新建工单').click()
       await d.getByLabel('任务标题').fill(title)
-      await button(d, '保存工单').click()
+      await button(d, '保存草稿').click()
 
       const root = d.getByRole('combobox', { name: '项目仓库' })
       const consent = d.getByRole('checkbox', { name: /允许一次 Codex 任务/ })

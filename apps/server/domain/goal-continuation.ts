@@ -47,6 +47,9 @@ export function continuationPlan(
     const nodes = [
       {
         key: delivery.key,
+        ...(delivery.writePaths
+          ? { writePaths: delivery.writePaths, writeScope: delivery.writeScope }
+          : {}),
         mode: 'write',
         employeeId: delivery.employeeId,
         title: '基于上一轮交付实现新增需求并补充回归测试',

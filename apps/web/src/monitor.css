@@ -1,7 +1,7 @@
 .agent-desktop {
-  --screen: #102f2c;
-  --glow: #97e6b9;
-  --tint: #a1beb3;
+  --screen: #13242b;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100%;
   padding: 16px 22px 18px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -23,17 +23,17 @@
   gap: 10px;
   text-align: left;
   padding: 7px 11px;
-  background: #f4f5ef;
+  background: transparent;
   border-radius: 13px;
   border: 1px solid transparent;
 }
 .computer-list button[aria-pressed='true'] {
-  background: #e4f2e6;
-  color: #134e3c;
-  border-color: #77a38b;
+  background: #a2e7c21c;
+  color: var(--glow);
+  border-color: #a2e7c244;
 }
 .computer-list button:hover {
-  background: #e7f1e6;
+  background: #ffffff12;
 }
 .computer-list button:focus-visible {
   outline-offset: -3px;
@@ -52,7 +52,7 @@
 .computer-list small {
   font-size: 11px;
   font-weight: 450;
-  color: #637869;
+  color: #adbfba;
 }
 .computer-list strong {
   font-size: 14px;
@@ -69,6 +69,7 @@
   box-shadow: 0 0 0 2px #fff;
 }
 .agent-empty {
+  color: #20362f;
   min-height: clamp(270px, 49vh, 450px);
   border-radius: 16px;
   display: flex;
@@ -126,7 +127,7 @@
 .agent-caption {
   padding: 12px 22px;
   color: #cbe3d5;
-  background: #214c42;
+  background: #223840;
   font-weight: 500;
   font-size: 13px;
 }
@@ -216,8 +217,8 @@
   background: var(--glow);
 }
 .agent-work {
-  height: clamp(220px, 41vh, 435px);
-  background: linear-gradient(170deg, #102e2a, #0e2726);
+  height: clamp(210px, calc(77dvh - 370px), 480px);
+  background: #0c1b22;
 }
 .agent-nothing {
   height: 100%;
@@ -357,17 +358,23 @@
 .agent-shell pre {
   color: #b1e5c9;
 }
+.agent-window .agent-source {
+  white-space: pre;
+  font-size: 14px;
+}
 .agent-source span {
+  min-width: 100%;
+  width: max-content;
   display: block;
   padding-inline: 7px;
 }
 .agent-source [data-op='add'] {
   background: #33956330;
-  color: #a5efbe;
+  color: var(--glow);
 }
 .agent-source [data-op='remove'] {
   background: #cd695426;
-  color: #f6bfa6;
+  color: #ffb9a6;
 }
 .agent-source [data-op='hunk'] {
   color: #a7c3da;
@@ -442,7 +449,10 @@
 }
 .agent-bottom select {
   width: auto;
-  max-width: min(62%, 590px);
+  flex: 1;
+  background: #20333b;
+  color: #dce9e5;
+  border-color: #ffffff24;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -535,7 +545,7 @@
     line-height: 1.65;
   }
   .agent-work {
-    height: clamp(210px, 43dvh, 450px);
+    height: clamp(180px, calc(92dvh - 429px), 500px);
   }
   .agent-window pre {
     padding: 12px;

@@ -1,4 +1,5 @@
 import { approval, inputRevisions } from './integrations.js'
+import { roomTheme, type RoomTheme } from './room.js'
 import type { Note } from './memory.js'
 export * from './memory.js'
 import { z } from 'zod'
@@ -19,6 +20,8 @@ export type Method = z.infer<typeof method>
 export const command = { commandId: z.uuid() }
 const guarded = { ...command, expectedVersion: version }
 export const createOffice = z.strictObject({
+  theme: roomTheme.optional(),
+  dynamic: z.boolean().optional(),
   ...command,
   name: text(32),
   roots: z.array(identifier).max(12).default([]),
@@ -120,6 +123,7 @@ export interface Directory {
   isPrimary: boolean
 }
 export interface Lobby {
+  dynamicEnabled?: boolean
   generalEnabled?: boolean
   planningEnabled?: boolean
   learningEnabled?: boolean
@@ -128,7 +132,12 @@ export interface Lobby {
   remote?: boolean
   readOnly?: boolean
   picker?: boolean
-  workspaces: (Office & { open: number; pending: number })[]
+  workspaces: (Office & {
+    theme?: RoomTheme
+    open: number
+    pending: number
+    showcase?: import('./showcase.js').ShowcaseSummary
+  })[]
   available: Directory[]
   providers?: import('./staff.js').StaffSettings['provider'][]
   codex: boolean
@@ -236,6 +245,8 @@ export interface Approval {
   expiresAt: number
 }
 export interface Snapshot {
+  space?: import('./space.js').ProjectSpace
+  initialRequest?: string
   notes: Note[]
   workspace: Office
   cursor: number

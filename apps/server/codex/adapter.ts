@@ -23,6 +23,8 @@ export interface CodexOptions extends ApprovalHooks {
     review: boolean
     reviewNote?: string
     writeScope?: 'source' | 'tests'
+    writePaths?: string[]
+    repairPaths?: string[]
   }
   provider?: 'claude' | 'gemini' | 'codex'
   resume?: { threadId: string; input: number; output: number; cached: number }

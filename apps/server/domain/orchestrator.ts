@@ -146,7 +146,7 @@ export class Orchestrator {
         resume: false,
         recall: false,
       },
-      true,
+      node.delivery ? 'delivery' : 'intermediate',
     )
     const ordinal = node.attempts + 1
     ensure(
@@ -220,6 +220,8 @@ export class Orchestrator {
       ensure(v.sourceRunId === run.id && v.baseCommit === g.base, '交付来源或基线发生变化。')
       const failedChecks = this.queue.vault.failedChecks(w, t, v.id)
       if (failedChecks.length) {
+        const browser = this.evidence.browserRetry(g, node, failedChecks, v.filesJson)
+        if (browser?.block) return { block: browser.block }
         const retries =
           node.mode === 'sample'
             ? g.plan.limits.reworks
@@ -229,7 +231,9 @@ export class Orchestrator {
           return { block: '自动返工需要设置目标或项目费用上限，请人工复核。' }
         return {
           retry: redact(
-            '验收未通过 · ' + failedChecks.map((c) => c.caseId + ' ' + c.summary).join('。'),
+            '验收未通过 · ' +
+              (browser?.note ?? '') +
+              failedChecks.map((c) => c.caseId + ' ' + c.summary).join('。'),
           ).slice(0, 800),
         }
       }

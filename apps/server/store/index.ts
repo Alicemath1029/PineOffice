@@ -1,3 +1,4 @@
+import { syncSpaces } from './space.js'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, realpathSync, statSync, lstatSync } from 'node:fs'
@@ -127,6 +128,7 @@ export class Store {
     try {
       value = fn()
       ensure(!(value instanceof Promise), '事务中出现异步操作')
+      syncSpaces(this, this.pending)
       this.db.exec('COMMIT')
     } catch (e) {
       this.pending = null

@@ -137,7 +137,7 @@ function packageMac() {
       return (
         path === 'index.html' ||
         path === 'mark.svg' ||
-        /^assets\/\w+\.es-[\w-]{8}\.js$/.test(path) ||
+        /^assets\/(?:\w+\.es-[\w-]{8}\.js|[\w-]+\.webp)$/.test(path) ||
         /^(?:assets|portraits)\/[a-zA-Z0-9_-]+\.(?:js|css|svg|png|woff2)$/.test(path)
       )
     })

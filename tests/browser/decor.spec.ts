@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { layout, gridPoint } from '../../packages/shared/floorplan.js'
 import { createApp } from '../../apps/server/http/app.js'
 
 for (const mobile of [false, true]) {
@@ -45,7 +46,8 @@ for (const mobile of [false, true]) {
         }
         await click(0, -1.24)
         await expect(d.getByRole('alert')).toContainText('冲突')
-        await click(-1.41, -2.4)
+        const placement = gridPoint(layout(3), { x: 6, z: 1 })
+        await click(placement.x, placement.z)
         await expect(d).toContainText('已摆放 1 / 8')
         await btn('查看 3D 效果').click()
         if (mobile) await expect(d).toContainText('此设备使用平面图')

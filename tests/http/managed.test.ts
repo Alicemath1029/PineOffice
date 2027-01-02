@@ -238,7 +238,15 @@ test('受管实例 · 仅允许隔离空办公室，排空期间拒绝新增写�
   ]) {
     await denied(c.write(scope(first) + path, body), 403)
   }
-  for (const path of ['/events', '/goals', '/emergency', '/maintenance', '/schedules', '/accounts']) {
+  for (const path of [
+    '/events',
+    '/goals',
+    '/emergency',
+    '/maintenance',
+    '/schedules',
+    '/accounts',
+    '/lodge?ids=' + first,
+  ]) {
     await denied(c.get(scope(first) + path), 403)
   }
   const results = await Promise.all([c.json(c.write(lobbyPath, body)), c.json(c.write(lobbyPath, body))])

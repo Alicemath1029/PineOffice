@@ -14,6 +14,7 @@ import type {
   ProposedStep,
 } from '../../../packages/shared/planning.js'
 import { ensure, Problem, sha, type Store } from '../store/index.js'
+import { dynamicSpace } from '../store/space.js'
 import { requireRunning } from './emergency.js'
 import { checkTask } from './general.js'
 import { delivery, readRound, type Scope } from './general-record.js'
@@ -231,6 +232,12 @@ export class Planning {
           const team = general
             .candidates(w)
             .filter(({ profile: p }) => offices.providers.includes(p.provider))
+          if (dynamicSpace(s, w)) {
+            // Exclude verification and delivery staff from the writer pool.
+            // These are fresh candidates for this preview, not saved profiles.
+            for (const { profile } of team)
+              if (profile.duties.length) profile.tools = profile.tools.filter((t) => t !== 'write')
+          }
           const goal = goalFromProposal({ ...brief, context }, proposal, team, handoff, {
             repository: repository && { ...repository, rootId: brief.rootId },
             index: snapshot?.index,
@@ -347,6 +354,18 @@ export class Planning {
     if (base && snapshot) ensure(snapshot.base === base, '仓库基线变化，请重新预览。')
     const command = s.command<PlanningResult>(w, name, body, () => {
       const { view, scope } = base === undefined ? first : checked()
+      // Consume only a matching, confirmed request in the same transaction
+      // as its first submission. Preserve concurrent edits and unrelated briefs.
+      if (
+        s.version >= 18 &&
+        !q.sourceId &&
+        s.run(
+          'UPDATE project_spaces SET initial_request=NULL,planning_owner=NULL,welcome_until=0 WHERE workspace_id=? AND initial_request=? AND planning_owner IS NOT NULL',
+          w,
+          q.brief.request,
+        ).changes
+      )
+        s.run('UPDATE workspaces SET version=version+1 WHERE id=?', w)
       if (view.action === 'goal') {
         ensure(!this.remote && view.goal && base, '只能在本机确认研发草稿。')
         const { id } = goals.newDraft(w, view.goal, base)

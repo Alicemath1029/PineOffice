@@ -23,6 +23,7 @@ import {
   type NextRound,
 } from './goal-continuation.js'
 import { GoalComparison, GoalMetrics } from './goal-metrics.js'
+import { GoalReport } from './goal-report.js'
 import { EngineeringSummary, RepositoryDetails, writeScopeLabel } from './engineering.js'
 import './goals.css'
 
@@ -127,6 +128,7 @@ function Steps({ s, g, open, current }: Details & { current?: GoalStatus }) {
                 {n.mode === 'write' && (
                   <small>
                     {g.engineering && '写入范围 · ' + writeScopeLabel(n.writeScope) + ' · '}
+                    {n.writePaths && '限定路径 · ' + n.writePaths.join('、') + ' · '}
                     {n.delivery ? '交付版本 · 需人工验收' : '中间版本 · 供后续步骤使用'}
                   </small>
                 )}
@@ -226,7 +228,7 @@ function Plan({ g, s }: Pick<Details, 's' | 'g'>) {
                 </strong>
               </div>
               <div>
-                <small>费用（美元）</small>
+                <small>已记录费用（美元）</small>
                 <strong>
                   {usage.dollars.toFixed(4)} / {limits.dollars || '未另设上限'}
                 </strong>
@@ -237,6 +239,7 @@ function Plan({ g, s }: Pick<Details, 's' | 'g'>) {
         {!sample && (
           <small>
             模型调用 {usage.calls} 次 · 用量待核对 {usage.unknown} 次
+            {usage.calls > 0 && !limits.dollars && '。合计不含未回报的费用。'}
           </small>
         )}
         {g.expiresAt && <small>授权截止 {when(g.expiresAt)}</small>}
@@ -473,6 +476,7 @@ function GoalDetail({
           />
         )}
       </div>
+      <GoalReport key={g.generation} s={s} g={g} />
       <div className="goal-grid">
         <Plan s={s} g={g} />
         <Steps g={g} s={s} open={open} current={current ? goal.status : undefined} />
@@ -510,7 +514,8 @@ export function Goals({
   const [tick, reload] = useState(0)
   const refresh = () => reload((n) => n + 1)
   const { network } = useStudio()
-  const enabled = s.workspace.status === 'active' && !halted && network === 'online'
+  const enabled =
+    s.employees.length > 0 && s.workspace.status === 'active' && !halted && network === 'online'
   const example = s.roots.some((r) => r.sample && r.available)
   useEffect(() => {
     let active = true
@@ -593,7 +598,13 @@ export function Goals({
               </div>
               {!enabled && (
                 <Warning
-                  text={halted ? '全局锁定或状态未确认，暂不能新建目标。' : '请先恢复办公室派单。'}
+                  text={
+                    halted
+                      ? '全局锁定或状态未确认，暂不能新建目标。'
+                      : !s.employees.length
+                        ? '请先邀请成员，再创建研发目标。'
+                        : '请先恢复办公室派单。'
+                  }
                 />
               )}
               {!goals && !problem && <p className="sub">正在加载目标…</p>}

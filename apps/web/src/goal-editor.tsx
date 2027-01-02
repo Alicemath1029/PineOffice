@@ -3,6 +3,7 @@ import { ArrowLeftIcon, PlusIcon, TrashIcon, XIcon } from '@phosphor-icons/react
 import { sampleTitle, sampleDetails, type Snapshot } from '../../../packages/shared/index.js'
 import {
   defaultLimits,
+  stepPaths,
   type Goal,
   type GoalLimits,
   type GoalPlan,
@@ -20,7 +21,7 @@ function newStep(s: Snapshot, sample: boolean, nodes: GoalStep[] = []): GoalStep
   return {
     key: 'n' + n,
     title: '',
-    employeeId: s.employees[nodes.length % s.employees.length].id,
+    employeeId: s.employees[nodes.length % s.employees.length]?.id ?? '',
     mode: sample ? 'sample' : 'read',
     sampleFix: sample ? true : undefined,
     dependsOn: [],
@@ -148,7 +149,11 @@ export function GoalEditor({
     (profile?.id === writableId
       ? profile.engineering
       : original?.plan.rootId === writableId && !!original.engineering)
-  const issue = reviewProblem(nodes)
+  const issue =
+    reviewProblem(nodes) ||
+    (nodes.some((n) => n.writePaths && !stepPaths.safeParse(n.writePaths).success)
+      ? '每步最多 8 个相对文件路径，每行一个，不能含空行、重复路径、隐藏目录或通配符。'
+      : '')
   const unavailable =
     !root?.available ||
     (needWrite && root.accessMode !== 'write') ||
@@ -228,11 +233,12 @@ export function GoalEditor({
                   repository: undefined,
                   nodes: nodes.map((n) =>
                     next === sample
-                      ? { ...n, writeScope: undefined }
+                      ? { ...n, writeScope: undefined, writePaths: undefined }
                       : {
                           ...n,
                           mode: next ? 'sample' : 'read',
                           writeScope: undefined,
+                          writePaths: undefined,
                           review: undefined,
                           sampleFix: next ? true : undefined,
                         },
@@ -364,6 +370,7 @@ export function GoalEditor({
                             mode: e.target.value === 'write' ? 'write' : 'read',
                             review: e.target.value === 'review' ? true : undefined,
                             writeScope: undefined,
+                            writePaths: undefined,
                           })
                         }
                       >
@@ -396,6 +403,22 @@ export function GoalEditor({
                       <option value="source">{writeScopeLabel('source')}</option>
                       <option value="tests">{writeScopeLabel('tests')}</option>
                     </select>
+                  </label>
+                )}
+                {step.mode === 'write' && (engineering || step.writePaths) && (
+                  <label>
+                    限定写入路径（可选）
+                    <textarea
+                      rows={2}
+                      spellCheck={false}
+                      placeholder="每行一个相对文件路径，留空沿用上方范围"
+                      value={step.writePaths?.join('\n') ?? ''}
+                      onChange={(e) =>
+                        change(step.key, {
+                          writePaths: e.target.value ? e.target.value.split('\n') : undefined,
+                        })
+                      }
+                    />
                   </label>
                 )}
                 {sample && (

@@ -12,10 +12,15 @@ import {
   ArrowLeftIcon,
 } from '@phosphor-icons/react'
 import type { Snapshot, Lobby, Office, Directory, ImportReview } from '../../../packages/shared/index.js'
+import { roomNumber } from './buildings.js'
+import { lodgeImage } from './lodge/assets.js'
+import { roomThemes, type RoomTheme } from '../../../packages/shared/room.js'
 import { generalMember } from '../../../packages/shared/staff.js'
+import { teamLimit } from '../../../packages/shared/space.js'
 import { client, useAction } from './client.js'
 import { Avatar, Empty, Modal, Warning } from './ui.js'
-type Props = { s: Snapshot; lobby: Lobby; close: () => void; initial: 'list' | 'manage' | 'hire' }
+import './request.css'
+type Props = { s: Snapshot; lobby: Lobby; close: () => void; initial: 'list' | 'manage' | 'hire' | 'new' }
 export function OfficesDialog(props: Props) {
   if (props.lobby.account) return null
   return <OfficeSettings {...props} />
@@ -27,6 +32,13 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
   const [name, setName] = useState(''),
     [role, setRole] = useState(''),
     [roots, setRoots] = useState<string[]>([])
+  const [theme, setTheme] = useState<RoomTheme>(
+    () => (Object.keys(roomThemes) as RoomTheme[])[lobby.workspaces.length % 4],
+  )
+  const [dynamic, setDynamic] = useState(true)
+  const limit = lobby.dynamicEnabled ? teamLimit : 6
+  const nextRoom = roomNumber(lobby.workspaces.length)
+  const hasThemes = !!lobby.workspaces[0]?.theme
   const [write, setWrite] = useState(false)
   const [remove, setRemove] = useState('')
   const [review, askReview] = useState<ImportReview>()
@@ -43,6 +55,7 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
     setRoots([])
     setName('')
     setRole('')
+    setDynamic(true)
     setPage(p)
   }
   const manage = (status: Office['status']) =>
@@ -142,7 +155,7 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
       title={
         {
           list: '切换办公室',
-          new: '新建办公室',
+          new: initial === 'new' ? '新建项目' : '新建办公室',
           manage: '办公室设置',
           hire: '添加员工',
           archive: '归档办公室',
@@ -173,7 +186,7 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                 >
                   <span className="floor">
                     <ElevatorIcon size={19} />
-                    {index + 1}F
+                    {roomNumber(index).building} · {roomNumber(index).floor}F
                   </span>
                   <span className="grow">
                     <strong>{item.name}</strong>
@@ -199,12 +212,17 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
         )}
         {page === 'new' && (
           <form
-            className="stack"
+            className="stack room-create"
             onSubmit={(e) => {
               e.preventDefault()
               void act(async () => {
-                const id = await client.command('create', { name: name.trim(), roots })
-                await client.select(id)
+                const id = await client.command('create', {
+                  name: name.trim(),
+                  dynamic: lobby.dynamicEnabled && dynamic ? true : undefined,
+                  roots,
+                  theme: hasThemes ? theme : undefined,
+                })
+                await client.select(id, 'room')
                 close()
               })
             }}
@@ -219,10 +237,49 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                 required
               />
             </label>
-            <div>
-              <h3>项目仓库</h3>
-              <p className="sub">每间办公室都有独立的团队、对话、工单和交付历史。</p>
-            </div>
+            {lobby.dynamicEnabled && (
+              <fieldset className="stack tight" disabled={busy}>
+                <legend>项目成员</legend>
+                <div className="segmented">
+                  <button type="button" aria-pressed={dynamic} onClick={() => setDynamic(true)}>
+                    按需组队
+                  </button>
+                  <button type="button" aria-pressed={!dynamic} onClick={() => setDynamic(false)}>
+                    已有团队
+                  </button>
+                </div>
+                <p className="sub">
+                  {dynamic
+                    ? '先开一间空办公室。写下第一条需求，预览分工后再邀请成员。'
+                    : '沿用三人研发团队的初始配置。成员档案和工单独立保存在新项目中。'}
+                </p>
+              </fieldset>
+            )}
+            {hasThemes && (
+              <fieldset className="room-choices" disabled={busy}>
+                <legend>
+                  房间风格{' '}
+                  <small>
+                    {nextRoom.building} 栋 · {nextRoom.floor}F
+                  </small>
+                </legend>
+                {(Object.keys(roomThemes) as RoomTheme[]).map((key) => (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={theme === key}
+                    onClick={() => setTheme(key)}
+                  >
+                    <img alt="" src={lodgeImage(key, true)} />
+                    <span>
+                      {roomThemes[key]}
+                      {theme === key && <CheckIcon weight="bold" />}
+                    </span>
+                  </button>
+                ))}
+              </fieldset>
+            )}
+            <h3>项目仓库 · 可稍后连接</h3>
             {lobby.available.map((d) => (
               <label className="check" key={d.id}>
                 <input
@@ -235,7 +292,13 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                 {directory(d)}
               </label>
             ))}
-            {picker || (!lobby.available.length && <AttachHint />)}
+            {picker ||
+              (!lobby.available.length && !lobby.remote && (
+                <details className="sub">
+                  <summary>如何连接本机仓库</summary>
+                  <AttachHint />
+                </details>
+              ))}
             <button className="primary" disabled={busy || !name.trim()}>
               创建并进入
             </button>
@@ -404,7 +467,9 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
               {!lobby.picker && <AttachHint />}
             </div>
             <div className="stack tight">
-              <h3>办公室成员 · {s.employees.length} / 6</h3>
+              <h3>
+                办公室成员 · {s.employees.length} / {limit}
+              </h3>
               <div className="avatar-row">
                 {s.employees.map((p) => (
                   <span key={p.id}>
@@ -413,7 +478,7 @@ function OfficeSettings({ s, lobby, close, initial }: Props) {
                   </span>
                 ))}
               </div>
-              {!archived && s.employees.length < 6 && (
+              {!archived && s.employees.length < limit && (
                 <button className="secondary" onClick={() => change('hire')}>
                   <UserPlusIcon />
                   添加员工

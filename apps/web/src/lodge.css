@@ -1,0 +1,832 @@
+.lodge {
+  --cream: #fffcf3;
+  --fir: #153e32;
+  --spruce: #185344;
+  --gold: #ffda97;
+  --floating: 0 3px 7px #132f2b19, 0 10px 28px -6px #12271842;
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  overflow: auto;
+  background: #588178;
+  color: #1c342d;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+}
+.lodge-body {
+  position: relative;
+  height: 100%;
+  min-height: 356px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.lodge-body > canvas,
+.lodge-sections {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.lodge-body button {
+  white-space: nowrap;
+}
+.lodge-head,
+.lodge-actions,
+.lodge-footer,
+.lodge-footer nav,
+.lodge-status,
+.lodge-status em,
+.lodge-plaque {
+  display: flex;
+  align-items: center;
+}
+.lodge-head,
+.lodge-footer {
+  position: absolute;
+  left: max(2.3%, env(safe-area-inset-left));
+  right: max(2.3%, env(safe-area-inset-right));
+  z-index: 2;
+  gap: 10px;
+  pointer-events: none;
+}
+.lodge-head > *,
+.lodge-footer > * {
+  pointer-events: auto;
+}
+.lodge-head {
+  top: max(18px, env(safe-area-inset-top));
+  justify-content: space-between;
+}
+.lodge-actions {
+  gap: 10px;
+}
+.lodge-head button,
+.lodge-footer nav,
+.lodge-back {
+  min-height: 44px;
+  padding: 0 15px;
+  color: inherit;
+  font-weight: 610;
+  background: var(--cream);
+  border: 1px solid #4252371f;
+  border-radius: 16px;
+  box-shadow: var(--floating);
+}
+.lodge-actions [role='status'] {
+  background: var(--cream);
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px;
+  color: #a33e18;
+}
+.lodge-actions .icon {
+  width: 44px;
+  padding: 0;
+}
+.lodge-actions .emergency-toggle {
+  color: #ac3926;
+}
+.lodge-head .lodge-brand {
+  padding-left: 7px;
+  gap: 9px;
+}
+.lodge-brand img {
+  width: 31px;
+  height: 31px;
+}
+.lodge-brand b {
+  font-weight: 680;
+  font-size: 17px;
+  letter-spacing: -0.65px;
+}
+.lodge-brand span {
+  font-size: 13px;
+  padding-left: 10px;
+  border-left: 1px solid #d5ded2;
+}
+.lodge-brand svg {
+  width: 15px;
+}
+.lodge-actions .lodge-new {
+  background: var(--spruce);
+  color: var(--cream);
+}
+.lodge-head button:hover,
+.lodge-back:hover {
+  box-shadow:
+    0 0 0 2px var(--gold),
+    var(--floating);
+}
+.lodge-floor {
+  position: absolute;
+  pointer-events: auto;
+}
+.lodge-enter,
+.lodge-facade {
+  container: lodge-facade / size;
+  position: absolute;
+  inset: 0;
+}
+.lodge-body .lodge-enter {
+  height: 100%;
+  width: 100%;
+  gap: 0;
+}
+.lodge-body .lodge-enter:active {
+  transform: none;
+}
+.lodge-enter:active .lodge-plaque {
+  transform: scale(0.98);
+}
+.lodge-window {
+  border: 2px solid transparent;
+  align-self: start;
+  border-radius: 4px;
+  transition: border-color 0.18s;
+}
+.lodge-wire {
+  flex: 1;
+  position: relative;
+  height: 2px;
+  background: #fff9e5;
+  box-shadow: 0 1px 3px #11261f63;
+}
+.lodge-wire:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translate(-30%, -50%);
+  background: var(--cream);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #23392a47;
+}
+.lodge-plaque {
+  background: var(--cream);
+  border: 1px solid #f7ffecd9;
+  border-radius: 16px;
+  box-shadow: var(--floating);
+  min-height: 66px;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  position: relative;
+  transition:
+    background-color 0.18s,
+    color 0.18s,
+    transform 0.18s;
+}
+.lodge-plaque > b {
+  font-size: 19px;
+  line-height: 1;
+  letter-spacing: -0.65px;
+  min-width: 25px;
+  text-align: center;
+}
+.lodge-plaque > span {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.lodge-plaque strong,
+.lodge-find strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lodge-plaque > svg {
+  width: 16px;
+}
+.lodge-status,
+.lodge-status em {
+  font-style: normal;
+  gap: 4px;
+}
+.lodge-status {
+  font-size: 12px;
+  font-weight: 510;
+  color: #56695f;
+}
+.lodge-status span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #96a69e;
+}
+.lodge-status em svg {
+  width: 14px;
+}
+.lodge-status[data-signal='review'] span {
+  background: #ea9b36;
+}
+.lodge-status[data-signal='busy'] span {
+  background: #52ba91;
+}
+.lodge-floor[data-lit] .lodge-window {
+  border-color: #ffdf96;
+  box-shadow:
+    inset 0 0 16px #f6a6253b,
+    0 0 10px #f9d57882;
+}
+.lodge-floor[data-lit] .lodge-wire,
+.lodge-floor[data-lit] .lodge-wire:before {
+  background: var(--gold);
+}
+.lodge-floor[data-lit] .lodge-plaque {
+  background: var(--fir);
+  color: var(--cream);
+  border-color: #ffe0a0;
+}
+.lodge-floor[data-lit] :is(.lodge-status, .lodge-plaque > b, .lodge-plaque > svg) {
+  color: var(--gold);
+}
+.lodge-facade {
+  container: lodge-facade / size;
+  pointer-events: none;
+  overflow: hidden;
+}
+.lodge-monitor {
+  pointer-events: auto;
+  position: absolute;
+  left: 5.2%;
+  top: 8%;
+  width: 13%;
+  height: min(41%, 10cqw);
+  display: grid;
+  place-items: center;
+  grid-template: 1fr/1fr;
+  padding: 3px 3px 4px;
+  border-radius: 4px;
+  background: #242927;
+  color: var(--gold);
+  box-shadow:
+    0 1px #9a7756,
+    3px 3px 8px #170f086b;
+}
+.lodge-monitor span {
+  display: none;
+}
+.lodge-monitor img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  object-position: center top;
+  border-radius: 1.5px;
+}
+.lodge-monitor:before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  height: 50%;
+  left: 16%;
+  right: 16%;
+  border-inline: 2px solid #39372d;
+}
+.lodge-monitor:after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  bottom: 1px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: #bffa9a;
+}
+.lodge-monitor:hover {
+  box-shadow: 0 0 0 2px var(--gold);
+}
+.lodge-footer {
+  bottom: max(17px, env(safe-area-inset-bottom));
+  justify-content: center;
+}
+.lodge-back {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+.lodge-footer nav {
+  padding: 3px;
+  gap: 4px;
+}
+.lodge-footer nav button {
+  padding: 0 14px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.lodge-footer small {
+  font-size: 11px;
+  color: inherit;
+  opacity: 0.9;
+}
+.lodge-footer nav button[aria-pressed='true'] {
+  background: var(--spruce);
+  color: #fff9e8;
+}
+.lodge-footer nav button[aria-pressed='false']:hover {
+  background: #e0e9d9;
+}
+.lodge-find .choice {
+  gap: 12px;
+}
+.lodge-find .choice img {
+  object-fit: cover;
+  width: 72px;
+  height: 45px;
+  border-radius: 9px;
+}
+.lodge-find .choice > span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.lodge-find .choice[aria-current] {
+  background: #e8f2e8;
+}
+.lodge[data-moving] .lodge-sections,
+.lodge[data-moving] .lodge-head,
+.lodge[data-moving] .lodge-footer {
+  display: none;
+}
+@media (max-width: 930px) {
+  .lodge-plaque {
+    padding: 7px;
+    gap: 5px;
+    min-height: 57px;
+  }
+  .lodge-plaque strong {
+    font-size: 13px;
+  }
+  .lodge-status {
+    font-size: 11px;
+  }
+  .lodge-plaque > b {
+    font-size: 16px;
+  }
+  .lodge-plaque > svg {
+    width: 13px;
+  }
+  .lodge-brand span {
+    font-size: 12px;
+  }
+  .lodge-footer nav button {
+    padding: 0 10px;
+  }
+  .lodge-footer nav:has(:nth-child(4)) small {
+    display: none;
+  }
+}
+@media (max-width: 663px) {
+  .lodge-body {
+    min-height: 520px;
+  }
+  .lodge-head,
+  .lodge-actions {
+    gap: 6px;
+  }
+  .lodge-head {
+    top: max(12px, env(safe-area-inset-top));
+  }
+  .lodge-head .lodge-brand {
+    gap: 6px;
+    padding: 0 8px 0 5px;
+  }
+  .lodge-brand b {
+    font-size: 14px;
+  }
+  .lodge-brand img {
+    width: 26px;
+    height: 26px;
+  }
+  .lodge-brand span {
+    padding-left: 6px;
+  }
+  .lodge-actions button {
+    min-width: 42px;
+    padding: 0;
+  }
+  .lodge-actions button:not(.emergency-toggle) span,
+  .lodge-wire,
+  .lodge-status em {
+    display: none;
+  }
+  .lodge-actions .emergency-toggle {
+    width: 42px;
+  }
+  .lodge-plaque {
+    position: absolute;
+    left: -3px;
+    bottom: 1px;
+    width: calc(100% + 6px);
+    height: 33px;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    padding: 0 10px;
+    background: #103a32;
+    color: var(--cream);
+    box-shadow: none;
+    gap: 9px;
+  }
+  .lodge-plaque > span {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .lodge-plaque > b {
+    font-size: 14px;
+    min-width: 0;
+    letter-spacing: 0;
+    color: var(--gold);
+  }
+  .lodge-floor[data-lit] .lodge-plaque {
+    background: var(--spruce);
+  }
+  .lodge-status {
+    color: #faf6e8;
+  }
+  .lodge-window {
+    border-width: 1.5px;
+  }
+  .lodge-monitor {
+    padding: 2px 2px 3px;
+    left: 6%;
+    width: 13%;
+  }
+  .lodge-footer {
+    gap: 6px;
+    bottom: max(11px, env(safe-area-inset-bottom));
+  }
+  .lodge-back {
+    position: static;
+    font-size: 12px;
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .lodge-footer nav {
+    gap: 1px;
+  }
+  .lodge-footer nav button {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .lodge-footer nav:has(:nth-child(3)) small {
+    display: none;
+  }
+  .lodge-footer nav:has(:nth-child(4)) button {
+    padding: 0 7px;
+  }
+}
+@media (max-width: 360px) {
+  .lodge-actions {
+    gap: 4px;
+  }
+  .lodge-actions button {
+    min-width: 40px;
+  }
+  .lodge-head .lodge-brand {
+    gap: 4px;
+  }
+  .lodge-brand b {
+    font-size: 13px;
+  }
+  .lodge-plaque {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .lodge-plaque strong {
+    font-size: 12px;
+  }
+  .lodge-footer small {
+    display: none;
+  }
+  .lodge-footer nav:has(:nth-child(4)) button {
+    padding: 0 5px;
+  }
+}
+@media (max-height: 519px) {
+  .lodge-head {
+    top: max(6px, env(safe-area-inset-top));
+  }
+  .lodge-footer {
+    bottom: max(5px, env(safe-area-inset-bottom));
+  }
+  .lodge-plaque {
+    min-height: 0;
+    padding-block: 3px;
+  }
+}
+@keyframes lodge-enter-wing {
+  from {
+    opacity: 0.1;
+    transform: translateY(8px);
+  }
+}
+.lodge:not([data-reduced]) .lodge-sections {
+  animation: lodge-enter-wing 0.25s ease-out;
+}
+
+.lodge-beacon {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a2aca2;
+}
+.lodge[data-feed='live'] .lodge-beacon {
+  background: #3a9765;
+  box-shadow: 0 0 0 3px #419c6c23;
+}
+.lodge[data-feed='offline'] .lodge-beacon {
+  background: #bd6a43;
+}
+.lodge-arrival {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 16;
+  pointer-events: none;
+}
+.lodge-floor[data-staff] .lodge-plaque {
+  padding-right: 58px;
+}
+.lodge-crew {
+  position: absolute;
+  right: 8px;
+  transform: translateY(-50%);
+  color: #285143;
+  border: 1px solid #23433318;
+  background: #e4edde;
+  height: 37px;
+  padding-inline: 7px;
+  gap: 4px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 630;
+}
+.lodge-crew svg {
+  width: 17px;
+  height: 17px;
+}
+.lodge-floor[data-lit] .lodge-crew {
+  background: #ffffff16;
+  color: var(--cream);
+  border-color: #ffffff33;
+}
+.lodge-floor .lodge-crew:hover,
+.lodge-floor .lodge-crew:focus-visible {
+  color: #153c33;
+  background: var(--gold);
+  border-color: transparent;
+}
+.lodge-body .lodge-crew:active {
+  transform: translateY(-50%);
+}
+.lodge .lodge-monitor {
+  width: 12%;
+  left: 4.4%;
+  top: 7%;
+  height: min(37%, 8cqw);
+  min-height: min(31px, 49%);
+}
+.lodge-monitor svg {
+  height: 72%;
+  width: 70%;
+}
+.lodge-flags,
+.lodge-rows,
+.lodge-loading {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.lodge-flags {
+  background: linear-gradient(180deg, #35211218, transparent 28%);
+}
+.lodge-tag {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: #fffaf3;
+  background: #153c35f0;
+  letter-spacing: 0.1px;
+  border: 0.75px solid #fff6cf91;
+  padding: 5px 7px;
+  border-radius: 8px;
+  box-shadow: 0 1px 5px #25160547;
+}
+.lodge-tag:not([data-located]) {
+  display: none;
+}
+.lodge-tag::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 3px);
+  top: 100%;
+  border: 3px solid transparent;
+  border-top-color: #143a33;
+}
+.lodge-tag strong {
+  font-weight: 590;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  min-width: 0;
+}
+.lodge-tag span {
+  flex: 0 1 auto;
+  font-weight: 580;
+  color: #b5f5d4;
+  white-space: nowrap;
+}
+.lodge-tag:is([data-state='queued'], [data-state='waiting'], [data-state='review']) span {
+  color: var(--gold);
+}
+.lodge-tag[data-state='error'] span {
+  color: #ffb7a5;
+}
+.lodge-tag[data-state='meeting'] span {
+  color: #dcdcff;
+}
+.lodge-tag[data-small] span {
+  font-size: 9px;
+  letter-spacing: -0.3px;
+}
+.lodge-tag[data-rest] {
+  opacity: 0;
+  background: #253b36e0;
+}
+.lodge-tag[data-rest] span {
+  display: none;
+}
+@media (hover: hover) {
+  .lodge-floor:hover .lodge-tag[data-rest] {
+    opacity: 1;
+  }
+}
+.lodge-tag[data-tight] {
+  padding-inline: 3px;
+  gap: 2px;
+  font-size: 10px;
+}
+.lodge-tag[data-short]:not([data-rest]) strong,
+.lodge-tag[data-small][data-rest] {
+  display: none;
+}
+.lodge-rows,
+.lodge-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.3cqw;
+  background: linear-gradient(125deg, #244b46, #2b3b3d);
+  font-size: 12px;
+  color: #f0f4e8;
+}
+.lodge-rows:has(+ .lodge-monitor) {
+  padding-left: 16%;
+}
+.lodge-rows > div {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  min-width: 0;
+  font-size: clamp(10px, 3cqw, 13px);
+}
+.lodge-rows > div > :is(strong, span) {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lodge-rows > div > span {
+  color: #ffdfae;
+}
+.lodge-face {
+  display: inline-block;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background: #e7efdb;
+  overflow: hidden;
+  border-radius: 50%;
+}
+.lodge-face :is(img, svg) {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lodge-rows .lodge-face {
+  width: clamp(24px, 10cqw, 52px);
+  height: auto;
+  aspect-ratio: 1;
+}
+.lodge-member {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.lodge-member:first-child {
+  padding-top: 0;
+}
+.lodge-member > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lodge-member small {
+  font-size: 12px;
+  margin-left: 8px;
+  color: var(--sub);
+}
+.lodge-member p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.lodge-signal {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 9px;
+  color: #154a39;
+  background: #dfeddb;
+}
+.lodge-signal:is([data-state='waiting'], [data-state='review'], [data-state='queued']) {
+  background: #f8e7bc;
+  color: #784009;
+}
+.lodge-signal[data-state='error'] {
+  color: #983624;
+  background: #ffe1d4;
+}
+.lodge-signal[data-state='idle'] {
+  color: var(--sub);
+  background: var(--paper);
+}
+.lodge-roster .primary {
+  width: 100%;
+  margin-top: 16px;
+}
+@media (max-width: 930px) {
+  .lodge-crew {
+    font-size: 12px;
+    padding-inline: 5px;
+    right: 5px;
+  }
+  .lodge-floor[data-staff] .lodge-plaque {
+    padding-right: 49px;
+  }
+}
+@media (max-width: 663px) {
+  .lodge .lodge-crew,
+  .lodge-body .lodge-crew:active {
+    transform: none;
+    bottom: 1px;
+    right: -3px;
+    height: 33px;
+    width: 46px;
+    border-radius: 0;
+    background: #ffffff0d;
+    color: #fff9de;
+    border: 0;
+    border-left: 1px solid #ffffff2a;
+  }
+  .lodge-floor[data-staff] .lodge-plaque {
+    padding-right: 52px;
+  }
+  .lodge-tag {
+    font-size: 10px;
+    padding: 4px 5px;
+    gap: 3px;
+    border-radius: 7px;
+  }
+}
+@container lodge-facade (max-height:84px) {
+  .lodge-tag {
+    padding: 3px 4px;
+    font-size: 10px;
+  }
+  .lodge-rows .lodge-face {
+    display: none;
+  }
+}
+/* Keep the last room paint visible until the outgoing camera is ready. */
+.lodge[data-direction='out']:not([data-painted]) {
+  opacity: 0;
+}

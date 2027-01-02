@@ -1,3 +1,4 @@
+import { spaceSql } from './space-schema.js'
 import { generalSql } from './general-schema.js'
 import { generalAcceptanceSql, generalUpgradeSql } from './general-upgrade.js'
 import { learningSql } from './learning-schema.js'
@@ -340,4 +341,62 @@ BEGIN SELECT RAISE(ABORT, 'root detached'); END;
   goalSql + emergencySql,
   learningSql,
   generalUpgradeSql + generalSql + generalAcceptanceSql,
+  `
+CREATE UNIQUE INDEX accounts_workspace_id_id ON accounts(workspace_id,id);
+CREATE TABLE filter_views (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  account_id TEXT CHECK(account_id IS NULL OR length(account_id) > 0),
+  name TEXT NOT NULL CHECK(name = trim(name) AND length(name) BETWEEN 1 AND 40 AND instr(name,char(0))=0),
+  filters_json TEXT NOT NULL CHECK(
+    json_valid(filters_json)
+    AND coalesce(json_type(filters_json,'$.q'),'')='text'
+    AND coalesce(json_type(filters_json,'$.employeeId'),'')='text'
+    AND coalesce(json_type(filters_json,'$.status'),'')='text'
+    AND coalesce(json_type(filters_json,'$.from'),'')='text'
+    AND coalesce(json_type(filters_json,'$.to'),'')='text'
+    AND length(json_extract(filters_json,'$.q')) <= 200
+  ),
+  version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+  created_at INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  updated_at INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec') * 1000 AS INTEGER)),
+  FOREIGN KEY (workspace_id, account_id) REFERENCES accounts(workspace_id, id)
+) STRICT;
+CREATE UNIQUE INDEX filter_views_scope_name
+  ON filter_views(workspace_id,ifnull(account_id,''),name COLLATE NOCASE);
+CREATE INDEX filter_views_scope_updated
+  ON filter_views(workspace_id,account_id,updated_at DESC);
+CREATE TRIGGER filter_views_capacity BEFORE INSERT ON filter_views
+WHEN (
+  SELECT count(*) FROM filter_views
+  WHERE workspace_id=NEW.workspace_id AND account_id IS NEW.account_id
+) >= 20
+BEGIN
+  SELECT RAISE(ABORT,'filter view capacity reached');
+END;
+CREATE TRIGGER filter_views_binding BEFORE UPDATE ON filter_views
+WHEN NEW.id<>OLD.id
+  OR NEW.workspace_id<>OLD.workspace_id
+  OR NEW.account_id IS NOT OLD.account_id
+  OR NEW.version<>OLD.version+1
+BEGIN
+  SELECT RAISE(ABORT,'invalid filter view scope or version');
+END;
+`,
+  `
+CREATE TABLE showcase_pins (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
+  task_id TEXT,
+  run_id TEXT,
+  kind TEXT CHECK(kind IN ('preview','code','checks','report','answer')),
+  version INTEGER NOT NULL CHECK(version>0),
+  CHECK((kind IS NULL)=(run_id IS NULL) AND (run_id IS NULL)=(task_id IS NULL)),
+  FOREIGN KEY(workspace_id,task_id) REFERENCES tasks(workspace_id,id),
+  FOREIGN KEY(task_id,run_id) REFERENCES runs(task_id,id)
+) STRICT;
+CREATE TRIGGER showcase_version BEFORE UPDATE ON showcase_pins
+WHEN NEW.workspace_id<>OLD.workspace_id OR NEW.version<>OLD.version+1
+BEGIN SELECT RAISE(ABORT,'invalid showcase scope or version'); END;
+`,
+  spaceSql,
 ]

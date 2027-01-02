@@ -1,4 +1,5 @@
 import { PlanningComposer, type PlanningLinks } from './planning.js'
+import { RequestDialog } from './request.js'
 import { GeneralComposer, initialBrief } from './general.js'
 import { IntegrationChooser } from './integrations.js'
 import type { Approval } from '../../../packages/shared/integrations.js'
@@ -9,7 +10,7 @@ import {
   type ProjectConfig,
 } from '../../../packages/shared/project.js'
 import { providerLabel, skillLabel, mcpLabel } from '../../../packages/shared/staff.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRightIcon, PaperPlaneTiltIcon, GitBranchIcon, BugBeetleIcon } from '@phosphor-icons/react'
 import {
   type Snapshot,
@@ -55,16 +56,135 @@ export function NewTask({
   lobby,
   open,
   openGoal,
-}: Context & PlanningLinks & { employee?: string }) {
+  compactStart = false,
+}: Context & PlanningLinks & { employee?: string; compactStart?: boolean }) {
+  const canAssemble =
+    !!s.space?.dynamic && !lobby.account && !lobby.readOnly && s.workspace.status !== 'archived'
+  const [assembling, assemble] = useState((!employee && !!s.initialRequest) || !s.employees.length)
+  const [quick, setQuick] = useState(compactStart)
   const [mode, switchMode] = useState<'development' | 'general' | 'planning'>('development')
   const [brief, setBrief] = useState(initialBrief)
   const allowGeneral = lobby.generalEnabled && !lobby.account && !lobby.readOnly
-  const [person, setPerson] = useState(employee ?? s.employees[0].id)
+  const [person, setPerson] = useState(employee ?? s.employees[0]?.id ?? '')
   const { network } = useStudio()
   const [title, setTitle] = useState(''),
     [details, setDetails] = useState('')
   const work = useAction()
   const { act, busy, error } = work
+  const selected = s.employees.find((p) => p.id === person)
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+    }
+  }, [])
+  const canSave =
+    network === 'online' && !busy && !lobby.readOnly && s.workspace.status !== 'archived' && !!selected
+  const summary = details
+    .trim()
+    .split(/\r?\n/)[0]
+    .slice(0, 140)
+    .replace(/[\uD800-\uDBFF]$/, '')
+  const save = (name: string) => {
+    if (!canSave || !name.trim()) return
+    void act(async () => {
+      const id = await client.command('/tasks', {
+        employeeId: person,
+        title: name.trim(),
+        details: details.trim() || undefined,
+      })
+      if (active.current) open(id)
+    })
+  }
+  if (canAssemble && (assembling || !s.employees.length))
+    return (
+      <RequestDialog
+        s={s}
+        lobby={lobby}
+        close={close}
+        open={open}
+        openGoal={openGoal}
+        initialText={details || title}
+        direct={s.employees.length ? () => assemble(false) : undefined}
+      />
+    )
+  if (!s.employees.length)
+    return (
+      <Modal title="新建工单" close={close}>
+        <p className="pad">项目还没有成员。请联系所有者组队后再创建工单。</p>
+      </Modal>
+    )
+  const teamButton = canAssemble && (
+    <button type="button" className="link" disabled={busy} onClick={() => assemble(true)}>
+      {s.initialRequest ? '继续编辑需求' : '按需组队'}
+    </button>
+  )
+  if (quick)
+    return (
+      <Modal title="新任务" close={close}>
+        <form
+          className="quick-brief"
+          onSubmit={(e) => {
+            e.preventDefault()
+            save(summary)
+          }}
+        >
+          <textarea
+            readOnly={busy}
+            aria-label="任务描述"
+            placeholder="描述要完成的事，以及你希望看到的结果…"
+            rows={3}
+            required
+            maxLength={6000}
+            value={details}
+            onChange={(e) => setDetails(e.target.value)}
+          />
+          <div className="brief-actions">
+            <label>
+              {selected && <Avatar p={selected} size={28} />}
+              <select
+                aria-label="负责人"
+                disabled={busy}
+                value={selected?.id ?? ''}
+                onChange={(e) => setPerson(e.target.value)}
+              >
+                {!selected && (
+                  <option value="" disabled>
+                    重选负责人
+                  </option>
+                )}
+                {s.employees.map((p) => (
+                  <option value={p.id} key={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="link"
+              disabled={busy}
+              onClick={() => {
+                setTitle(summary)
+                setQuick(false)
+              }}
+            >
+              详细设置
+            </button>
+            <button className="primary" disabled={!canSave || !summary}>
+              保存草稿
+              <ArrowRightIcon />
+            </button>
+          </div>
+          <small>首行作为工单标题，保存后再确认派发。</small>
+          {teamButton}
+          {!selected && <Warning text="原负责人已离开团队，请重新选择。" />}
+          <Warning text={error} />
+          {network !== 'online' && <Warning text="等待重新同步后再保存草稿。" />}
+        </form>
+      </Modal>
+    )
   return (
     <Modal title="新建工单" close={close}>
       <div className="pad stack">
@@ -121,56 +241,53 @@ export function NewTask({
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
-              void act(async () => {
-                const id = await client.command('/tasks', {
-                  employeeId: person,
-                  title: title.trim(),
-                  details: details.trim() || undefined,
-                })
-                open(id)
-              })
+              save(title)
             }}
           >
-            <label>
-              任务标题
-              <input
-                required
-                maxLength={140}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="这次想解决什么问题？"
-              />
-            </label>
-            <label>
-              任务说明
-              <textarea
-                rows={5}
-                maxLength={6000}
-                value={details}
-                onChange={(e) => setDetails(e.target.value)}
-                placeholder="描述预期效果、涉及的文件和验收条件。"
-              />
-            </label>
-            <Dictate append={(text) => setDetails((v) => (v + text).slice(0, 6000))} />
-            {s.roots.some((d) => d.sample) && (
-              <button
-                type="button"
-                className="link"
-                onClick={() => {
-                  setTitle(sampleTitle)
-                  setDetails(sampleDetails)
-                }}
-              >
-                <BugBeetleIcon />
-                填入商品页演练任务
-              </button>
-            )}
-            <TeamPick s={s} id={person} pick={setPerson} />
-            <p className="sub">先保存工单，确认仓库和执行权限后再派发。</p>
+            <fieldset className="stack draft-fields" disabled={busy}>
+              <label>
+                任务标题
+                <input
+                  required
+                  maxLength={140}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="这次想解决什么问题？"
+                />
+              </label>
+              <label>
+                任务说明
+                <textarea
+                  rows={5}
+                  maxLength={6000}
+                  value={details}
+                  onChange={(e) => setDetails(e.target.value)}
+                  placeholder="描述预期效果、涉及的文件和验收条件。"
+                />
+              </label>
+              <Dictate append={(text) => setDetails((v) => (v + text).slice(0, 6000))} />
+              {s.roots.some((d) => d.sample) && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    setTitle(sampleTitle)
+                    setDetails(sampleDetails)
+                  }}
+                >
+                  <BugBeetleIcon />
+                  填入商品页演练任务
+                </button>
+              )}
+              <TeamPick s={s} id={person} pick={setPerson} />
+              {!selected && <Warning text="原负责人已离开团队，请重新选择。" />}
+            </fieldset>
+            <p className="sub">先保存草稿，确认仓库和执行权限后再派发。</p>
+            {teamButton}
             <Warning text={error} />
-            {network !== 'online' && <Warning text="等待重新同步后再保存工单。" />}
-            <button className="primary" disabled={network !== 'online' || busy || !title.trim()}>
-              保存工单
+            {network !== 'online' && <Warning text="等待重新同步后再保存草稿。" />}
+            <button className="primary" disabled={!canSave || !title.trim()}>
+              保存草稿
               <ArrowRightIcon />
             </button>
           </form>

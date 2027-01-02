@@ -34,7 +34,7 @@ const configure = z.strictObject({
 const launch = configure.extend({ expectedBase })
 const shot = params.extend({
   run: z.uuid(),
-  name: z.string().regex(/^(?:page[2-4]\.)?(?:desktop|mobile)$/),
+  name: z.string().regex(/^(?:(?:page[2-4]|engineering\.web)\.)?(?:desktop|mobile)$/),
 })
 
 type Stored = PreviewResult & { digest?: string }

@@ -6,6 +6,7 @@ import {
   defaultRoom,
   cornerLabels,
   furnitureLabels,
+  roomThemes,
   timeLabels,
   weatherLabels,
   rugLabels,
@@ -14,6 +15,8 @@ import {
 } from '../../../../packages/shared/room.js'
 import { layout, gridPoint, cornerPoint, type Point, type Plan } from './layout.js'
 import { client, useAction, useStudio } from '../client.js'
+import { primarySeats } from '../../../../packages/shared/space.js'
+import { stationsFor } from '../space.js'
 import { Modal, Warning, peopleFor } from '../ui.js'
 import OfficeScene from './OfficeScene.js'
 import './decorate.css'
@@ -197,7 +200,7 @@ export function Decorate({ s, close }: { s: Snapshot; close: () => void }) {
   const [kind, setKind] = useState<Item['kind']>('plant')
   const action = useAction(),
     studio = useStudio()
-  const seats = s.employees.length,
+  const seats = primarySeats(s.space, s.employees.length),
     locked =
       !!studio.lobby?.readOnly ||
       s.workspace.status === 'archived' ||
@@ -246,7 +249,8 @@ export function Decorate({ s, close }: { s: Snapshot; close: () => void }) {
           <div className="decor-stage">
             {preview ? (
               <OfficeScene
-                people={peopleFor(s)}
+                people={stationsFor(peopleFor(s), s.space)}
+                area={s.space && 0}
                 room={room}
                 onPick={noop}
                 onExit={noop}
@@ -323,6 +327,12 @@ export function Decorate({ s, close }: { s: Snapshot; close: () => void }) {
         <div className="stack">
           <fieldset disabled={locked} className="stack">
             <h3>光线与氛围</h3>
+            <Choice
+              label="房间风格"
+              options={roomThemes}
+              value={room.theme ?? 'lake'}
+              onChange={(theme) => change({ theme })}
+            />
             <div className="decor-fields">
               <Choice
                 label="时间"
@@ -363,7 +373,7 @@ export function Decorate({ s, close }: { s: Snapshot; close: () => void }) {
             <button
               className="link"
               onClick={() => {
-                change({ ...defaultRoom(), version: room.version })
+                change({ ...defaultRoom(), theme: undefined, version: room.version })
                 select(-1)
               }}
             >

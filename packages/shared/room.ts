@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { layout } from './floorplan.js'
-import { routes } from './walking.js'
+import { reachable } from './walking.js'
+
+export const roomThemes = {
+  lake: '湖畔木屋',
+  city: '都市夜景',
+  study: '日式书房',
+  pine: '松林暖居',
+} as const
+export type RoomTheme = keyof typeof roomThemes
+export const roomTheme = z.enum(['lake', 'city', 'study', 'pine'])
 
 export const furnitureLabels = {
   plant: '琴叶榕',
@@ -19,6 +28,7 @@ export const timeLabels = { day: '日间', sunset: '黄昏', night: '夜间', lo
 export const weatherLabels = { clear: '晴天', rain: '细雨', snow: '飘雪' } as const
 export const rugLabels = { sage: '鼠尾草绿', clay: '赤陶棕', sky: '海雾蓝' } as const
 export const roomSchema = z.strictObject({
+  theme: roomTheme.optional(),
   version: z.int().nonnegative(),
   time: z.enum(['local', 'day', 'sunset', 'night']),
   weather: z.enum(['clear', 'rain', 'snow']),
@@ -49,6 +59,22 @@ export const defaultRoom = (): Room => ({
   furniture: { leftWindow: 'plant', rightWindow: 'plant', leftSofa: 'plant', rightSofa: 'plant' },
 })
 
+export function themedRoom(theme: RoomTheme): Room {
+  const room = defaultRoom()
+  room.theme = theme
+  if (theme === 'city') {
+    room.time = 'night'
+    room.rug = 'sky'
+    room.furniture.leftWindow = 'shelf'
+    room.furniture.rightWindow = 'lamp'
+  } else if (theme === 'study') {
+    room.time = 'day'
+    room.rug = 'clay'
+    room.furniture.rightWindow = 'shelf'
+  } else if (theme === 'pine') room.time = 'sunset'
+  return room
+}
+
 export function canArrange(decor: Room, seats: number) {
   for (const portrait of [false, true]) {
     const plan = layout(seats, portrait, decor)
@@ -57,8 +83,7 @@ export function canArrange(decor: Room, seats: number) {
       (!portrait && plan.furniture.some((p) => p.snapped))
     )
       return false
-    const route = routes(plan)
-    if (!plan.seats.every((_, i) => route(i).length > 0)) return false
+    if (!reachable(plan)) return false
   }
   return true
 }

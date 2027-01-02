@@ -14,6 +14,7 @@ import {
   type GoalContinuation,
 } from '../../packages/shared/goals.js'
 import { fixture } from '../workspace/fixture.js'
+import { webCases } from '../../packages/shared/project.js'
 
 const button = (where: Page | Locator, name: string) => where.getByRole('button', { name, exact: true })
 const digest = 'a'.repeat(64)
@@ -138,6 +139,7 @@ async function studio(
     pause: (lock: boolean) => void,
     changeRound: (status: 'running' | 'blocked' | 'review') => void,
   ) => Promise<void>,
+  prepare?: (w: string, review: Goal) => Promise<void>,
 ) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'pine-goal-round-ui-')))
   const root = join(dir, 'source')
@@ -162,6 +164,7 @@ async function studio(
       const prior = sample(rootId, people, '按范围修复', 'blocked')
       const completed = sample(rootId, people, '交付后继续', 'completed')
       const review = sample(rootId, people, '等待复核', 'review')
+      await prepare?.(w, review)
       const solo = sample(rootId, people, '单人执行中', 'running')
       solo.metrics = {
         members: 1,
@@ -392,4 +395,95 @@ test('工程目标 · 单人多人统计和交付后继续开发 @no-webgl', asy
     })
     expect(commands[2]).not.toHaveProperty('key')
   })
+})
+
+test('工程目标 · 浏览器报告只显示同一修订和验证的截图，保留返工来源', async ({ page }) => {
+  await studio(
+    page,
+    async (d) => {
+      await d.getByRole('button', { name: /等待复核/ }).click()
+      const report = d.getByRole('region', { name: '浏览器验收报告' })
+      await expect(report).toContainText('独立审查通过 1 / 1')
+      await expect(report).toContainText('交付步骤自动返工 1 次')
+      await expect(report).toContainText('2,240 Token')
+      await expect(report).toContainText('手机端 · 390 × 844')
+      await expect(report).toContainText('桌面端 · 1440 × 900')
+      await expect(report).toContainText('缺少匹配本轮验证的截图')
+      await expect(report.getByText('查看桌面截图')).toHaveCount(0)
+      await expect(report).not.toContainText('过期结果')
+      await report.getByText('查看手机截图').click()
+      await button(report, '放大手机截图').click()
+      await button(report, '缩小截图').click()
+      await report.getByText('查看返工前的检查结果').click()
+      await expect(report.getByText(/task-search.spec.ts:48/)).toBeVisible()
+      await fits(d)
+      await page.setViewportSize({ width: 320, height: 740 })
+      await fits(d)
+      await button(d, '全部目标').click()
+      await d.getByRole('button', { name: /交付后继续/ }).click()
+      await expect(report).toHaveCount(0)
+    },
+    async (w, goal) => {
+      // Only the presentation is exercised here. Mock the verification rows
+      // and the screenshot response, keeping the real owner shell and dialog.
+      goal.checks.push(...webCases)
+      goal.engineering!.web = {
+        version: 1,
+        app: 'pineoffice',
+        steps: [{ action: 'visible', role: 'button', name: '全局搜索' }],
+      }
+      const delivery = goal.nodes.find((n) => n.delivery)!
+      delivery.attempts = 2
+      const { runId, taskId, revisionId } = delivery
+      const [desktop, mobile] = webCases
+      const base = '**/workspaces/' + w + '/'
+      await page.route(base + 'artifacts/new-shot', (route) =>
+        route.fulfill({
+          contentType: 'image/png',
+          body: Buffer.from(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4////fwAJ+wP99djxmgAAAABJRU5ErkJggg==',
+            'base64',
+          ),
+        }),
+      )
+      await page.route(base + 'state?view=recent', async (route) => {
+        const response = await route.fetch()
+        const json = await response.json()
+        const verify = { taskId, mode: 'verify', kind: 'verification', status: 'completed' }
+        json.runs.push(
+          { ...verify, id: 'replaced', revisionId, attempt: 4 },
+          { ...verify, id: 'verify', revisionId, attempt: 6 },
+          { ...verify, id: 'prior', revisionId: 'old', attempt: 2 },
+          { id: runId, taskId, mode: 'write', inputRevisionIds: ['old'], status: 'completed' },
+        )
+        json.revisions.push(
+          { id: revisionId, taskId, treeHash: digest, sourceRunId: runId },
+          { id: 'old', taskId, treeHash: proof, sourceRunId: 'previous' },
+        )
+        json.checks.push(
+          { caseId: mobile, runId: 'replaced', revisionId, status: 'failed', summary: '过期结果' },
+          {
+            caseId: mobile,
+            runId: 'prior',
+            revisionId: 'old',
+            status: 'failed',
+            summary: 'tests/browser/task-search.spec.ts:48:21',
+          },
+          ...webCases.map((caseId) => ({
+            caseId,
+            runId: 'verify',
+            revisionId,
+            status: 'passed',
+            summary: '已核对筛选条件',
+          })),
+        )
+        json.artifacts.push(
+          { id: 'old-shot', kind: 'screenshot.' + desktop, revisionId, runId: 'replaced' },
+          { id: 'other-shot', kind: 'screenshot.' + desktop, revisionId: 'old', runId: 'verify' },
+          { id: 'new-shot', kind: 'screenshot.' + mobile, revisionId, runId: 'verify' },
+        )
+        await route.fulfill({ response, json })
+      })
+    },
+  )
 })

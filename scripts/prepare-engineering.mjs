@@ -1,4 +1,6 @@
 // Run this controller-owned tool on an explicitly reviewed baseline, never on a proposed revision.
+import { webPolicy } from '../packages/shared/web-checks.ts'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gzipSync } from 'node:zlib'
@@ -75,6 +77,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
+      web: { type: 'string' },
       checks: { type: 'string', default: 'build,test' },
       test: { type: 'string', multiple: true, default: [] },
       'include-new-tests': { type: 'boolean', default: false },
@@ -82,8 +85,9 @@ async function main() {
   })
   if (positionals.length !== 1)
     throw new Error(
-      '用法 node --import tsx scripts/prepare-engineering.mjs 受信源码目录 [--checks typecheck,build,test] [--test tests/指定.test.ts [--include-new-tests]]',
+      '用法 node --import tsx scripts/prepare-engineering.mjs 受信源码目录 [--checks typecheck,build,test] [--test tests/指定.test.ts [--include-new-tests]] [--web 已审核的浏览器策略.json]',
     )
+  const web = values.web ? webPolicy.parse(JSON.parse(await readFile(values.web, 'utf8'))) : undefined
   const files = await engineeringFiles(resolve(positionals[0]))
   const profile = engineeringProfile(
     files,
@@ -138,6 +142,7 @@ async function main() {
   console.log(
     JSON.stringify({
       image,
+      ...(web ? { web } : {}),
       digest: digest(contract),
       checks: profile.checks,
       ...(profile.includeNewTests ? { includeNewTests: true } : {}),

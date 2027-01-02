@@ -1,7 +1,7 @@
 import { GeneralTask } from './general.js'
 import { Speak } from './voice.js'
 import { projectCaseLabel } from '../../../packages/shared/project.js'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowRightIcon, ArrowClockwiseIcon, CheckIcon, PauseCircleIcon } from '@phosphor-icons/react'
 import { caseLabel, runLabel } from '../../../packages/shared/index.js'
 import { client, useAction, useStudio } from './client.js'
@@ -15,9 +15,12 @@ export function TaskDialog(
     open: (id: string) => void
     openGoal: (id: string) => void
     monitor: () => void
+    handoff?: () => void
     manage: () => void
     integrate?: () => void
     goal?: () => void
+    tools?: ReactNode
+    initialRevision?: string
     returnLabel?: string
   },
 ) {
@@ -27,7 +30,7 @@ export function TaskDialog(
 
 function DevelopmentTask(props: Parameters<typeof TaskDialog>[0]) {
   const { s, t, close } = props
-  const [older, setOlder] = useState(props.evidence?.revisionId ?? '')
+  const [older, setOlder] = useState(props.evidence?.revisionId ?? props.initialRevision ?? '')
   const runs = forTask(s, t),
     running = runs.find((r) => live(r) && r.status !== 'queued') ?? runs.find(live)
   const [dispatch, setDispatch] = useState(t.status === 'draft')
@@ -82,6 +85,7 @@ function DevelopmentTask(props: Parameters<typeof TaskDialog>[0]) {
     <Modal
       close={close}
       returnLabel={props.returnLabel}
+      tools={props.tools}
       wide={delivery && !showDispatch}
       title={showDispatch ? '派发工单' : '工单详情'}
     >
@@ -101,6 +105,11 @@ function DevelopmentTask(props: Parameters<typeof TaskDialog>[0]) {
           </div>
           <h2>{t.title}</h2>
           <div className="repo-tools">
+            {props.handoff && (
+              <button className="link" onClick={props.handoff}>
+                查看工位交接
+              </button>
+            )}
             {props.goal && (
               <button className="link" onClick={props.goal}>
                 查看研发目标

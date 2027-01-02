@@ -88,6 +88,7 @@ test('实时动态 · 1,000 条 SSE 事件无遗漏，提交到列表渲染 P95 
   })
   try {
     await studio.open(page)
+    await button(page, '团队').click()
     await button(page, '动态').click()
     await expect(page.getByRole('heading', { name: '办公室动态' })).toBeVisible()
     await page.evaluate((size) => {

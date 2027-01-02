@@ -179,7 +179,12 @@ export function activityRecorder(s: Store, r: DbRun) {
 
 export function checkStep(name: string, status?: Check['status']) {
   if (name === 'container') return '正在准备离线项目容器'
-  if (!/^(?:build|test|rebuild|snapshot|(?:page[2-4]\.)?(?:mobile|desktop))$/.test(name)) return '项目检查'
+  if (
+    !/^(?:build|test|rebuild|snapshot|engineering\.(?:typecheck|lint|build|test)|(?:page[2-4]\.|engineering\.web\.)?(?:mobile|desktop))$/.test(
+      name,
+    )
+  )
+    return '项目检查'
   const phase = status ? { passed: '通过', failed: '未通过', error: '检查异常' }[status] : '开始检查'
   return projectCaseLabel(name) + ' · ' + phase
 }

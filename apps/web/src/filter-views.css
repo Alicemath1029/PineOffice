@@ -1,0 +1,226 @@
+@media (min-width: 860px) {
+  dialog.wide:has(.task-search) {
+    width: 816px;
+  }
+}
+
+.task-search {
+  --control-height: 38px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 20px 24px;
+  background: white;
+}
+
+.task-search__filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.task-search__keyword,
+.task-search__actions {
+  grid-column: span 2;
+}
+
+.task-search__filters label {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.task-search :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  height: var(--control-height);
+  padding: 0 10px;
+  border-radius: 7px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+
+.task-search label :is(input, select) {
+  margin-top: 4px;
+}
+
+.task-search__actions,
+.filter-views__save,
+.filter-views__edit,
+.filter-views__header,
+.task-search__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-search__actions {
+  justify-content: flex-end;
+}
+
+.task-search button:is(.primary, .secondary) {
+  min-height: var(--control-height);
+  padding: 6px 12px;
+  border-radius: 7px;
+  font-size: 14px;
+}
+
+.task-search__actions button {
+  min-width: 84px;
+}
+
+.filter-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.filter-views__header svg {
+  color: var(--green);
+}
+
+.filter-views > :is(small, .warning, ul) {
+  grid-column: 1 / -1;
+}
+
+.filter-views__list {
+  max-height: clamp(100px, 28dvh, 212px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.filter-views__item + .filter-views__item,
+.task-search__result + .task-search__result {
+  border-top: 1px solid var(--line);
+}
+
+.filter-views__row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-views__edit,
+.filter-views__row {
+  padding: 4px;
+}
+
+.filter-views__action,
+.filter-views__apply {
+  min-height: var(--control-height);
+  border-radius: 6px;
+  outline-offset: 0;
+}
+
+.filter-views__apply {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  padding: 4px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--green);
+}
+
+.filter-views__action {
+  width: var(--control-height);
+  color: var(--muted);
+}
+
+.filter-views__apply:hover,
+.filter-views__action:not(:disabled):hover {
+  background: var(--light);
+  color: var(--green);
+}
+
+.filter-views__delete:not(:disabled):hover {
+  background: #fff3ef;
+  color: #a63e28;
+}
+
+.task-search__heading {
+  padding-block: 16px 6px;
+  border-top: 1px solid var(--line);
+}
+
+.task-search__result {
+  width: 100%;
+  padding: 12px 4px;
+  border-radius: 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.task-search__result:hover {
+  background: var(--canvas);
+  color: var(--green);
+}
+
+.task-search__summary {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-search__summary strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.task-search__summary time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-search__details {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .task-search {
+    --control-height: 42px;
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .task-search__filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .task-search__actions button {
+    flex: 1;
+  }
+
+  .filter-views {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 12px;
+  }
+}
+
+@media (max-width: 400px) {
+  .task-search input[type='date'] {
+    padding-inline: 4px;
+    font-size: clamp(13px, 4vw, 16px);
+  }
+
+  .task-search select {
+    padding-inline: 6px;
+  }
+}

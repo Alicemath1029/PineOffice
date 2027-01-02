@@ -1,0 +1,1557 @@
+/* The canvas shares its viewport with floating controls. Lists and the workbench
+   keep their own document flow, including when WebGL isn't available. */
+.studio-brand,
+.studio-system {
+  display: contents;
+}
+.app[data-studio] {
+  --studio-ink: #20362f;
+  --studio-paper: #fbfaf5;
+  --studio-muted: #516359;
+  --studio-glass: #fffef6e3;
+  --studio-edge: #ffffffa3;
+  --studio-hover: #16453512;
+  --studio-accent: #145444;
+  --studio-on: #fff;
+  --studio-gap: clamp(16px, 1.8vw, 32px);
+  --studio-floor: max(26px, env(safe-area-inset-bottom));
+  --studio-top: max(21px, env(safe-area-inset-top));
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  padding: 0;
+  isolation: isolate;
+}
+.app[data-studio='night'] {
+  --studio-ink: #faf8ef;
+  --studio-paper: #1b2939;
+  --studio-muted: #c8d4dd;
+  --studio-glass: #1b2939e0;
+  --studio-edge: #ffffff38;
+  --studio-hover: #ffffff1c;
+  --studio-accent: #f7dfad;
+  --studio-on: #202e37;
+}
+.app[data-studio] main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+}
+.app[data-studio] .stage {
+  flex: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  position: relative;
+  inset: auto;
+  aspect-ratio: auto;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+}
+.app[data-studio] .stage:after {
+  z-index: 1;
+  box-shadow: none;
+  background:
+    linear-gradient(#261f1714, transparent 22%, transparent 72%, #14211a26),
+    radial-gradient(ellipse 77% 88% at 50% 50%, transparent 60%, #2b241d24);
+}
+.app[data-studio] .top {
+  position: absolute;
+  inset: var(--studio-top) max(var(--studio-gap), env(safe-area-inset-right)) auto
+    max(var(--studio-gap), env(safe-area-inset-left));
+  padding: 0;
+  min-height: 0;
+  height: auto;
+  background: none;
+  border: 0;
+  z-index: 8;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.app[data-studio] .offline {
+  order: -1;
+  position: relative;
+  z-index: 9;
+  margin: 0;
+}
+.app[data-studio]:has(.offline) .top {
+  position: relative;
+  inset: auto;
+  flex: none;
+  padding: 6px var(--studio-gap);
+  background: #dfe4df;
+}
+.app[data-studio]
+  :is(
+    .studio-brand,
+    .studio-system,
+    .stage-top .float-group,
+    .stage-top .floating,
+    .scene-dock,
+    .scene-dock .toys,
+    .handoff-note
+  ) {
+  pointer-events: auto;
+  color: var(--studio-ink);
+  background: var(--studio-glass);
+  border: 1px solid var(--studio-edge);
+  box-shadow:
+    0 3px 8px #31271910,
+    0 12px 36px -7px #1a201f42,
+    0 0 0 0.55px #362b190e;
+  -webkit-backdrop-filter: blur(24px) saturate(1.26);
+  backdrop-filter: blur(24px) saturate(1.26);
+}
+.app[data-studio] :is(.studio-brand, .studio-system) {
+  display: flex;
+  align-items: center;
+  padding: 5px;
+  gap: 1px;
+  border-radius: 17px;
+  min-width: 0;
+}
+.app[data-studio] .studio-brand {
+  padding-left: 8px;
+}
+.app[data-studio] .logo {
+  display: flex;
+  gap: 9px;
+}
+.app[data-studio] .logo img {
+  display: block;
+  width: 32px;
+  height: 32px;
+}
+.app[data-studio] .logo strong {
+  color: inherit;
+  font-size: 18px;
+  letter-spacing: -0.55px;
+  font-weight: 680;
+}
+.app[data-studio] .top .divider {
+  background: currentColor;
+  opacity: 0.15;
+  height: 18px;
+  margin-inline: 7px;
+}
+.app[data-studio] .top :is(.icon, .switch, .project-link, .data-view, .studio-clock) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  font-size: 13px;
+  gap: 7px;
+  min-height: 36px;
+  height: 36px;
+  color: inherit;
+  border: 0;
+  padding: 0 9px;
+  border-radius: 11px;
+  background: transparent;
+  white-space: nowrap;
+}
+.app[data-studio] .top .icon {
+  flex: none;
+  width: 36px;
+  padding: 0;
+}
+.app[data-studio] .top :is(button, .icon):hover,
+.app[data-studio] .scene-dock > button:hover,
+.app[data-studio] .stage-top .float-group button:not([aria-pressed='true']):hover {
+  background: var(--studio-hover);
+  color: var(--studio-ink);
+}
+.app[data-studio] .top button svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+.app[data-studio] .top .switch strong {
+  font-size: 13px;
+  font-weight: 550;
+  max-width: 18vw;
+  white-space: nowrap;
+}
+.app[data-studio] .top .switch > svg:first-child,
+.app[data-studio] .top .global-search :is(span, kbd) {
+  display: none;
+}
+.app[data-studio] .top .switch > svg:last-child {
+  width: 13px;
+  color: var(--studio-muted);
+}
+.app[data-studio] .top .network {
+  display: flex;
+  font-size: 0;
+  gap: 0;
+  margin: 0 5px;
+}
+.app[data-studio] .top .network i {
+  box-shadow: none;
+}
+.app[data-studio] .top .studio-clock {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.app[data-studio] .top .emergency-toggle {
+  color: #ba4436;
+  order: 2;
+}
+.app[data-studio='night'] .top .emergency-toggle {
+  color: #ffae9b;
+}
+.app[data-studio] .bell-dot {
+  width: 8px;
+  height: 8px;
+  right: 6px;
+  top: 6px;
+}
+.app[data-studio] .stage-top {
+  display: flex;
+  top: auto;
+  bottom: var(--studio-floor);
+  left: var(--studio-gap);
+  right: var(--studio-gap);
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.app[data-studio] .stage-top .float-group,
+.app[data-studio] .stage-top .floating {
+  border-radius: 16px;
+  height: 46px;
+  position: static;
+  flex: none;
+}
+.app[data-studio] .stage-top .float-group button {
+  border-radius: 11px;
+  padding-inline: 9px;
+  font-weight: 550;
+  white-space: nowrap;
+  min-height: 0;
+  height: 36px;
+}
+.app[data-studio] .stage-top .float-group button[aria-pressed='true'] {
+  background: var(--studio-accent);
+  color: var(--studio-on);
+}
+.app[data-studio] .stage-top .float-group:is(.orbit-tools, .zoom-tools) button,
+.app[data-studio] .stage-top .visit-tools button:not(:first-child) {
+  padding: 0;
+  width: 32px;
+}
+.app[data-studio] .stage-top .zoom-tools button:nth-child(2) {
+  width: 45px;
+  font-size: 12px;
+}
+.app[data-studio] .stage-top .floating {
+  width: 44px;
+  padding: 0;
+}
+.app[data-studio] .stage-top .view-home[data-changed='true'] {
+  color: var(--studio-accent);
+  background: var(--studio-hover);
+}
+.app[data-studio] .stage-top .view-home svg {
+  transform: rotate(var(--azimuth, 0rad));
+}
+.app[data-studio] .stage-top .float-group.orbit-tools button.view-frame {
+  width: 64px;
+  gap: 5px;
+  color: var(--studio-accent);
+}
+.app[data-studio] .stage-bottom {
+  left: 50%;
+  right: auto;
+  bottom: var(--studio-floor);
+  transform: translateX(-50%);
+  width: min(680px, calc(100% - 735px));
+  justify-content: center;
+  display: flex;
+  z-index: 4;
+}
+.app[data-studio] .stage[data-clean] :is(.stage-bottom, .nameplate),
+.app[data-studio] .stage[data-clean] .stage-top > :not(.clean-control, .grow) {
+  display: none;
+}
+.app[data-studio] .stage[data-clean] .stage-top {
+  justify-content: flex-end;
+}
+.app[data-studio] .stage .seat-caption {
+  --tag-paper: var(--studio-glass);
+  color: var(--studio-ink);
+  background: var(--tag-paper);
+  border-radius: 14px;
+  padding: 7px 12px;
+  gap: 8px;
+  border: 1px solid var(--studio-edge);
+  box-shadow:
+    0 2px 5px #14242017,
+    0 5px 13px #1f261d20;
+  -webkit-backdrop-filter: blur(15px);
+  backdrop-filter: blur(15px);
+}
+.app[data-studio] .stage .seat-caption strong {
+  font-weight: 600;
+  font-size: 13px;
+}
+.app[data-studio] .stage .nameplate em {
+  color: var(--studio-accent);
+  padding-left: 7px;
+  border-left: 1px solid #82978455;
+  font-size: 12px;
+}
+.app[data-studio] .stage .nameplate:is(.error, .waiting) em {
+  color: #a84919;
+}
+.app[data-studio='night'] .stage .nameplate:is(.error, .waiting) em {
+  color: #ffbc9b;
+}
+.app[data-studio] .stage .nameplate[data-handoff] .seat-caption {
+  border-color: var(--studio-accent);
+}
+.app[data-studio] aside.studio-shelf {
+  position: relative;
+  inset: auto;
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  flex: 1;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+.app[data-studio] .stage .nameplate {
+  min-width: 44px;
+  min-height: 44px;
+}
+.app[data-studio] .stage .nameplate:is(.idle, .review) i {
+  display: none;
+}
+.app[data-studio] .stage .nameplate:is(.review, [data-handoff='to']) .seat-caption {
+  --tag-paper: #123f34;
+  color: #fff;
+  border-color: #ffffff59;
+}
+.app[data-studio] .stage .nameplate:is(.review, [data-handoff='to']) em {
+  color: #caefdf;
+  border-color: #ffffff45;
+}
+.app[data-studio] .stage .nameplate:is([data-pointing], :focus-visible) .seat-caption {
+  box-shadow:
+    0 0 0 2px #f4dbae,
+    0 4px 18px #17282152;
+}
+.app[data-studio='night'] .stage .nameplate:not(.review, [data-handoff='to']) .seat-caption {
+  --tag-paper: var(--studio-glass);
+}
+.app[data-studio] .stage .nameplate.error:not([data-handoff='to']) em {
+  color: #ac3827;
+}
+.app[data-studio='night'] .stage .nameplate.error:not([data-handoff='to']) em {
+  color: #ffb9a6;
+}
+
+/* A single current item shares the shelf with the controls. When there is no
+   pending task, the quick-entry prompt fills the space instead. */
+.app[data-studio] aside.studio-shelf:has(.studio-tickets),
+.app[data-studio] .scene-dock.at-desk {
+  color: var(--studio-ink);
+  background: var(--studio-paper);
+  border-radius: 20px;
+  border: 1px solid var(--studio-edge);
+  box-shadow:
+    0 2px 4px #31271910,
+    0 10px 30px -5px #14281f35;
+}
+.app[data-studio] aside.studio-shelf:has(.studio-tickets) {
+  flex-flow: row;
+  padding: 6px;
+  gap: 6px;
+  pointer-events: auto;
+}
+.app[data-studio] .studio-tickets {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.app[data-studio] .studio-tickets .task-link {
+  flex: 1;
+  flex-direction: row;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  text-align: left;
+  padding: 2px 7px;
+}
+.app[data-studio] .studio-tickets button:hover {
+  background: var(--studio-hover);
+}
+.app[data-studio] .studio-tickets .ticket-copy {
+  min-width: 0;
+}
+.app[data-studio] .ticket-copy small,
+.app[data-studio] .scene-dock.at-desk .dock-seat > span {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--studio-muted);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.app[data-studio] .studio-issue .ticket-copy small {
+  color: #a64220;
+}
+.app[data-studio='night'] .studio-issue .ticket-copy small {
+  color: #ffbc9b;
+}
+.app[data-studio] .ticket-copy strong,
+.app[data-studio] .scene-dock.at-desk .dock-seat strong {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--studio-ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.app[data-studio] .studio-tickets svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+}
+.app[data-studio] .visit-ticket {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0 10px;
+  background: var(--studio-accent);
+  color: var(--studio-on);
+  border-radius: 13px;
+  font-size: 14px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.app[data-studio] .studio-tickets .visit-ticket:hover {
+  background: var(--studio-accent);
+  filter: brightness(1.12);
+}
+.app[data-studio] .stage-bottom .studio-tickets + .scene-dock {
+  width: auto;
+  flex: none;
+  gap: 0;
+  border-radius: 0;
+  border: 0;
+  border-inline-start: 1px solid #84958c55;
+  padding: 0 0 0 5px;
+  min-height: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.app[data-studio] .studio-tickets + .scene-dock .toys {
+  width: min(326px, calc(100vw - 40px));
+}
+.app[data-studio] .studio-tickets + .scene-dock .dock-divider,
+.app[data-studio] .studio-tickets + .scene-dock .studio-prompt span,
+.app[data-studio] .scene-dock .studio-prompt svg {
+  display: none;
+}
+.app[data-studio] .studio-tickets + .scene-dock .studio-prompt svg,
+.app[data-studio] .scene-dock .studio-prompt span {
+  display: block;
+}
+.app[data-studio] .scene-dock .studio-prompt span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app[data-studio] .studio-tickets + .scene-dock .studio-prompt,
+.app[data-studio] .studio-tickets + .scene-dock .studio-send {
+  width: 44px;
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--studio-ink);
+  font-size: 14px;
+}
+.app[data-studio] .studio-tickets + .scene-dock .studio-send {
+  color: var(--studio-accent);
+  background: var(--studio-hover);
+}
+.app[data-studio] .studio-tickets + .scene-dock .studio-send:hover {
+  color: var(--studio-on);
+  background: var(--studio-accent);
+}
+.app[data-studio] .scene-dock {
+  width: 100%;
+  padding: 8px 9px;
+  gap: 3px;
+  border-radius: 22px;
+  flex-wrap: nowrap;
+  min-height: 60px;
+  justify-content: center;
+  align-items: center;
+  position: relative;
+}
+.app[data-studio] .scene-dock > button {
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding-inline: 11px;
+  color: inherit;
+  font-weight: 550;
+  gap: 7px;
+}
+.app[data-studio] .scene-dock > .studio-prompt {
+  font-size: 16px;
+  font-weight: 450;
+  flex: 1;
+  letter-spacing: 0.01em;
+  color: var(--studio-muted);
+  justify-content: flex-start;
+  overflow: hidden;
+}
+.app[data-studio] .scene-dock :is(.studio-icon, .dock-react, .studio-send) {
+  width: 44px;
+  padding-inline: 0;
+}
+.app[data-studio] .scene-dock .dock-react :is(span, small) {
+  display: none;
+}
+.app[data-studio] .scene-dock .dock-divider {
+  background: #8d9c9361;
+  display: block;
+}
+.app[data-studio] .scene-dock :is(.studio-send, .desk-open),
+.app[data-studio] .handoff-note button {
+  background: var(--studio-accent);
+  color: var(--studio-on);
+  border-radius: 14px;
+}
+.app[data-studio] .scene-dock :is(.studio-send, .desk-open):hover {
+  background: var(--studio-accent);
+  color: var(--studio-on);
+  filter: brightness(1.13);
+}
+.app[data-studio] .scene-dock > button svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.app[data-studio] .scene-dock.at-desk .dock-seat {
+  flex: 1 1 auto;
+  max-width: none;
+  min-width: 0;
+  display: block;
+  padding: 0 9px;
+}
+.app[data-studio] .scene-dock.at-desk .dock-seat small {
+  margin-inline-start: 8px;
+  font-size: inherit;
+  color: var(--studio-accent);
+}
+.app[data-studio] .scene-dock.at-desk .desk-open {
+  order: 1;
+}
+.app[data-studio] .scene-dock .toys {
+  right: 0;
+  bottom: calc(100% + 10px);
+  min-height: 0;
+  width: min(100%, 326px);
+  height: auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 6px;
+  gap: 3px;
+  border-radius: 19px;
+}
+.app[data-studio] .toys button {
+  padding: 4px;
+  white-space: nowrap;
+  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  font-weight: 500;
+  min-height: 50px;
+  height: auto;
+}
+.app[data-studio] .toys button span {
+  display: block;
+}
+.app[data-studio] .project-tools {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid #88999955;
+  padding-top: 6px;
+}
+.app[data-studio] .project-tools button small {
+  display: none;
+}
+.app[data-studio] .studio-panel {
+  position: absolute;
+  inset: calc(var(--studio-top) + 61px) var(--studio-gap) var(--studio-floor) auto;
+  display: flex;
+  flex-direction: column;
+  width: min(394px, calc(100% - 2 * var(--studio-gap)));
+  z-index: 6;
+  max-height: none;
+  min-height: 0;
+  height: auto;
+  background: #fbfcfaee;
+  backdrop-filter: blur(25px);
+  border-radius: 22px;
+  box-shadow: 0 10px 44px #0c241f38;
+}
+.app[data-studio] .studio-panel .aside-scroll {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.app[data-studio] .studio-panel .aside-title {
+  gap: 5px;
+}
+.app[data-studio] .studio-panel .aside-title h1 {
+  display: none;
+}
+.app[data-studio] .studio-panel .aside-title .primary {
+  flex-shrink: 0;
+}
+.app[data-studio] .stage .toast {
+  bottom: calc(var(--studio-floor) + 121px);
+}
+
+.handoff-arc {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  fill: none;
+}
+.handoff-arc .arc-shadow {
+  stroke: #62452166;
+  stroke-width: 4;
+}
+.handoff-arc .arc-thread {
+  stroke: #fffce8;
+  stroke-width: 2.5;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+}
+@keyframes handoff-flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+.app:not(.still) .arc-thread {
+  animation: handoff-flow 1.6s linear infinite;
+}
+.arc-pin {
+  position: absolute;
+  z-index: 3;
+  visibility: hidden;
+  translate: -50% -50%;
+  gap: 5px;
+  border: 1px solid #ffffff50;
+  font:
+    600 12px ui-monospace,
+    monospace;
+  background: #274639f2;
+  color: #fff6dc;
+  padding: 7px 10px;
+  box-shadow: 0 3px 10px #331a0c40;
+  border-radius: 24px;
+}
+.app[data-studio] .handoff-note {
+  position: absolute;
+  top: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: var(--studio-floor);
+  width: min(508px, calc(100% - 735px));
+  max-width: none;
+  display: flex;
+  gap: 14px;
+  border-radius: 20px;
+  padding: 12px 15px;
+  align-items: center;
+  justify-content: center;
+  z-index: 5;
+}
+.handoff-note .relay {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex: none;
+}
+.handoff-note div:nth-child(2) {
+  min-width: 0;
+  flex: 1;
+}
+.handoff-note small,
+.handoff-note strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.handoff-note small {
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+.handoff-note strong {
+  font-size: 15px;
+}
+.app[data-studio] .handoff-note button {
+  padding: 0 12px;
+  text-decoration: none;
+  flex: none;
+}
+dialog:has(.quick-brief) {
+  margin: auto auto max(26px, env(safe-area-inset-bottom));
+  width: min(580px, calc(100vw - 26px));
+  border-radius: 26px;
+  box-shadow: 0 16px 60px #10251f38;
+  max-height: calc(var(--visible-height, 100dvh) - 40px);
+  background: #fffef9f5;
+  color: #18332b;
+}
+dialog:has(.quick-brief)::backdrop {
+  background: linear-gradient(#12231508 43%, #171e1c54);
+  backdrop-filter: none;
+}
+dialog:has(.quick-brief) .sheet {
+  max-height: calc(var(--visible-height, 100dvh) - 40px);
+  background: transparent;
+}
+dialog:has(.quick-brief) .sheet-title {
+  padding: 15px 20px 7px;
+  border: 0;
+  background: transparent;
+}
+dialog:has(.quick-brief) h2 {
+  font-size: 16px;
+}
+.draft-fields {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.quick-brief {
+  padding: 0 22px 14px;
+}
+.quick-brief textarea {
+  width: 100%;
+  display: block;
+  padding: 8px 0;
+  margin: 0;
+  resize: vertical;
+  border: none;
+  outline-offset: 4px;
+  background: transparent;
+  min-height: 92px;
+  font-size: 17px;
+  line-height: 1.65;
+}
+.quick-brief .brief-actions,
+.quick-brief label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.quick-brief .brief-actions {
+  border-top: 1px solid var(--edge);
+  padding-block: 12px 6px;
+  justify-content: space-between;
+}
+.quick-brief label {
+  margin-right: auto;
+  gap: 3px;
+  flex-direction: row;
+  min-width: 0;
+}
+.quick-brief label select {
+  width: auto;
+  min-width: 0;
+  max-width: 144px;
+  border: none;
+  background: transparent;
+  padding: 6px 3px;
+  font-size: 14px;
+}
+.quick-brief button {
+  flex-shrink: 0;
+}
+.quick-brief small {
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 1180px) {
+  .app[data-studio] .top :is(.data-view, .project-link) span {
+    display: none;
+  }
+  .app[data-studio] .stage-bottom,
+  .app[data-studio] .handoff-note {
+    width: min(550px, calc(100% - 612px));
+  }
+  .app[data-studio] .stage-top .mode-tools button svg {
+    display: none;
+  }
+  .app[data-studio] .stage-top .float-group:is(.zoom-tools, .orbit-tools) button {
+    width: 30px;
+  }
+  .app[data-studio] .stage-top .float-group.zoom-tools button:nth-child(2) {
+    width: 42px;
+  }
+  .app[data-studio] .stage-top .float-group {
+    padding-inline: 3px;
+    gap: 0;
+  }
+}
+@media (max-width: 1050px) {
+  .app[data-studio] {
+    --studio-floor: max(16px, env(safe-area-inset-bottom));
+    --studio-gap: 16px;
+    --studio-top: max(15px, env(safe-area-inset-top));
+  }
+  .app[data-studio] .stage-bottom,
+  .app[data-studio] .handoff-note {
+    width: min(512px, calc(100% - 32px));
+    bottom: calc(var(--studio-floor) + 56px);
+  }
+  .app[data-studio] .stage-bottom:has(.controls-help) {
+    bottom: var(--studio-floor);
+  }
+  .app[data-studio] .studio-system .desktop,
+  .app[data-studio] .top .icon.desktop {
+    display: none;
+  }
+  .app[data-studio] .studio-panel {
+    bottom: var(--studio-floor);
+  }
+}
+@media (max-width: 800px), (pointer: coarse) and (max-width: 1000px) and (max-height: 540px) {
+  .app[data-studio] {
+    --studio-gap: 12px;
+  }
+  .app[data-studio] .top .logo strong,
+  .app[data-studio] .top .divider,
+  .app[data-studio] .top .data-view span {
+    display: none;
+  }
+  .app[data-studio] .top .switch strong {
+    max-width: 20vw;
+  }
+  .app[data-studio] .studio-system,
+  .app[data-studio] .studio-brand {
+    padding: 3px;
+    gap: 0;
+  }
+  .app[data-studio] .top .switch {
+    padding: 0 6px;
+    gap: 3px;
+  }
+  .app[data-studio] .top .switch > svg:last-child {
+    margin: 0;
+  }
+  .app[data-studio] .top :is(.icon, .project-link, .data-view) {
+    min-height: 38px;
+    width: 36px;
+    padding: 0;
+  }
+  .app[data-studio] .top .studio-clock {
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 13px;
+  }
+  .app[data-studio] .top .network {
+    margin-inline: 5px;
+  }
+  .app[data-studio] .stage-bottom,
+  .app[data-studio] .handoff-note {
+    width: min(466px, calc(100% - 2 * var(--studio-gap)));
+  }
+  .app[data-studio] .stage .seat-caption {
+    font-size: 12px;
+    gap: 5px;
+    padding: 6px 9px;
+  }
+  .app[data-studio] .stage .seat-caption strong {
+    font-size: 13px;
+  }
+  .app[data-studio] .stage .nameplate em {
+    font-size: 11px;
+  }
+  .app[data-studio] .studio-panel {
+    width: min(392px, calc(100% - 24px));
+  }
+  .app[data-studio] .studio-panel .aside-title {
+    padding: 9px 13px;
+  }
+  .app[data-studio] .studio-panel .aside-footer {
+    display: flex;
+    padding: 12px 16px;
+  }
+  .app[data-studio] .stage-bottom .scene-dock {
+    gap: 1px;
+    min-height: 56px;
+    padding: 6px 7px;
+    border-radius: 20px;
+  }
+  .app[data-studio] .scene-dock > button {
+    height: 44px;
+    padding: 0 8px;
+  }
+  .app[data-studio] .scene-dock > .studio-prompt {
+    font-size: 14px;
+    text-overflow: ellipsis;
+    display: block;
+    text-align: left;
+    padding-inline: 4px;
+  }
+  .app[data-studio] .scene-dock.at-desk .dock-seat {
+    padding-inline: 5px;
+  }
+  .app[data-studio] .stage-top .visit-tools button {
+    padding: 0;
+    min-width: 44px;
+    height: 44px;
+  }
+  .app[data-studio] .stage-top .visit-tools button span {
+    display: none;
+  }
+  .app[data-studio] .stage-top .float-group.visit-tools {
+    padding: 0;
+  }
+  .app[data-studio] .stage-top .float-group.mode-tools {
+    gap: 0;
+    padding: 2px;
+  }
+  .app[data-studio] .stage-top .mode-tools button {
+    font-size: 12px;
+    padding: 0 9px;
+    height: 40px;
+  }
+}
+@media (max-width: 620px) {
+  .app[data-studio]
+    .top
+    .icon:is([aria-label='操作帮助'], [aria-label='项目记忆'], [aria-label='办公室设置']) {
+    display: none;
+  }
+  .app[data-studio] .top .space-state {
+    position: absolute;
+    top: 50px;
+    left: 0;
+  }
+  .app[data-studio] .top .studio-clock time {
+    display: none;
+  }
+  .app[data-studio] .top .studio-clock {
+    padding: 0 5px;
+    flex: none;
+  }
+  .app[data-studio] .top .network {
+    margin-inline: 2px;
+  }
+  .app[data-studio] .top :is(.icon, .project-link, .data-view) {
+    width: 34px;
+    flex: none;
+  }
+  .app[data-studio] .top .switch strong {
+    max-width: 18vw;
+  }
+  .app[data-studio] .stage-top .float-group.desk-orbit button:not(.view-home) {
+    display: none;
+  }
+  .app[data-studio] .stage-top .zoom-tools {
+    display: none;
+  }
+  .app[data-studio] .stage-top {
+    gap: 4px;
+  }
+  .app[data-studio] .stage-top .orbit-tools button.view-home {
+    width: 36px;
+  }
+  .app[data-studio] .stage-top .floating {
+    width: 42px;
+  }
+  .app[data-studio] .stage-top .mode-tools button {
+    padding: 0 8px;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button:not(.dock-react) svg {
+    display: none;
+  }
+  .app[data-studio] .scene-dock.at-desk .dock-divider {
+    display: none;
+  }
+  .app[data-studio] .stage .toast {
+    bottom: calc(var(--studio-floor) + 172px);
+  }
+  .app[data-studio] .handoff-note .relay {
+    display: none;
+  }
+  .app[data-studio] .handoff-note strong {
+    font-size: 13px;
+  }
+  .quick-brief {
+    padding-inline: 14px;
+  }
+  .quick-brief .brief-actions {
+    gap: 7px;
+  }
+  .quick-brief label select {
+    font-size: 16px;
+  }
+  .quick-brief .primary {
+    padding-inline: 10px;
+  }
+  dialog:has(.quick-brief) {
+    margin: 0 auto;
+    top: auto;
+    bottom: calc(
+      100dvh - var(--visible-height, 100dvh) - var(--visible-top, 0px) +
+        max(12px, env(safe-area-inset-bottom))
+    );
+    height: auto;
+  }
+}
+@media (max-width: 410px) {
+  .app[data-studio] .top {
+    gap: 1px;
+  }
+  .app[data-studio] .top .studio-system {
+    flex-shrink: 0;
+  }
+  .app[data-studio] .top .switch strong {
+    max-width: 15vw;
+    font-size: 12px;
+  }
+  .app[data-studio] .top .switch > svg:last-child {
+    display: none;
+  }
+  .app[data-studio] .top .studio-brand .logo img {
+    width: 27px;
+    height: 27px;
+  }
+  .app[data-studio] .top :is(.icon, .project-link, .data-view) {
+    width: 32px;
+  }
+  .app[data-studio] .top .studio-clock {
+    padding: 0 3px;
+  }
+  .app[data-studio] .scene-dock > .studio-prompt {
+    font-size: 13px;
+    padding-inline: 1px;
+  }
+  .app[data-studio] .stage .scene-dock.at-desk button {
+    font-size: 12px;
+    padding-inline: 5px;
+  }
+  .app[data-studio] .stage-top .visit-count {
+    display: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .app[data-studio] {
+    --studio-top: max(7px, env(safe-area-inset-top));
+    --studio-floor: max(8px, env(safe-area-inset-bottom));
+    --studio-gap: 10px;
+  }
+  .app[data-studio] .stage-bottom,
+  .app[data-studio] .handoff-note {
+    bottom: var(--studio-floor);
+    width: min(410px, calc(100% - 380px));
+  }
+  .app[data-studio] .stage-top .zoom-tools,
+  .app[data-studio] .stage-top .desk-orbit button:not(.view-home) {
+    display: none;
+  }
+  .app[data-studio] .stage-top .mode-tools button {
+    padding: 0 6px;
+  }
+  .app[data-studio] .stage-top .visit-count,
+  .app[data-studio] .stage-top .visit-tools button span {
+    display: none;
+  }
+  .app[data-studio] .stage-top .visit-tools button {
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .app[data-studio] .stage-top .float-group.visit-tools {
+    padding: 0;
+  }
+  .app[data-studio] .scene-dock > button {
+    height: 44px;
+  }
+  .app[data-studio] .studio-panel {
+    top: 55px;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button:not(.dock-react) svg {
+    display: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) and (min-width: 711px) {
+  /* Keep the ticket between the two differently sized control groups. */
+  .app[data-studio] .stage-bottom:has(.studio-tickets),
+  .app[data-studio] .handoff-note {
+    left: calc(50% - 34px);
+    width: min(410px, calc(100% - 338px));
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) and (max-width: 710px) {
+  .app[data-studio] .stage-bottom,
+  .app[data-studio] .handoff-note {
+    width: min(408px, calc(100% - 28px));
+    bottom: var(--studio-floor);
+  }
+  .app[data-studio] .stage:has(.stage-bottom, .handoff-note) .stage-top {
+    bottom: calc(var(--studio-floor) + 65px);
+  }
+  .stage:has(.stage-bottom, .handoff-note) #orbit-actions {
+    bottom: calc(var(--studio-floor) + 121px);
+  }
+}
+@media (pointer: coarse) {
+  .app[data-studio] .stage .nameplate {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .app[data-studio] .stage-top .visit-tools button {
+    min-width: 44px;
+    height: 44px;
+  }
+  .app[data-studio] .stage-top .float-group.visit-tools {
+    padding: 0;
+  }
+  .app[data-studio] .scene-dock .desk-open {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app[data-studio] {
+    --studio-glass: #fffef7;
+  }
+  .app[data-studio='night'] {
+    --studio-glass: #1b2939;
+  }
+}
+
+.app[data-studio] .studio-system .icon:not(.emergency-toggle) {
+  color: var(--studio-ink);
+}
+.app[data-studio] .top .icon.desktop {
+  display: none;
+}
+.app[data-studio] .studio-panel .drawer-actions {
+  display: none;
+}
+.app[data-quiet]
+  .top
+  :is(.studio-brand, .project-link, .icon:not(.emergency-toggle), .studio-clock, .divider) {
+  display: none;
+}
+.app[data-studio] .top .studio-system .network {
+  position: relative;
+}
+.app[data-studio] .studio-system .network.down {
+  color: var(--studio-ink);
+}
+.app[data-studio] .stage .nameplate {
+  z-index: 3;
+}
+.app[data-studio] .stage .nameplate:focus-visible {
+  outline-offset: 3px;
+}
+.app[data-studio] .stage .nameplate:not([data-edge='left'], [data-edge='right']) .seat-caption:after {
+  bottom: -5px;
+}
+.app[data-studio] .stage .nameplate[data-edge='left']:active {
+  transform: translate(-100%, -50%);
+}
+.app[data-studio] .stage .nameplate[data-edge='right']:active {
+  transform: translate(0, -50%);
+}
+.app[data-studio] .scene-dock .studio-send svg {
+  width: 22px;
+  height: 22px;
+}
+.app[data-studio] .studio-tickets button:focus-visible {
+  outline: 2px solid #f1c05f;
+  outline-offset: -3px;
+}
+.app[data-studio]:has(.quick-brief) .stage-bottom {
+  visibility: hidden;
+}
+.app[data-studio] dialog:has(.quick-brief) {
+  background: #fffef9;
+}
+@media (max-width: 620px) {
+  .app[data-studio] .studio-panel .drawer-actions {
+    display: flex;
+    padding: 0 10px 8px;
+    gap: 2px;
+    justify-content: space-around;
+  }
+  .drawer-actions button {
+    gap: 5px;
+    font-size: 12px;
+    padding: 9px 4px;
+    color: #32483c;
+  }
+  .drawer-actions svg {
+    width: 17px;
+    height: 17px;
+  }
+  .app[data-studio] .studio-panel .aside-title .global-search {
+    min-width: 32px;
+  }
+  .app[data-studio] .stage-bottom .scene-dock .dock-seat strong {
+    line-height: 1.4;
+  }
+}
+
+.app[data-studio] .pine-joystick:not([hidden]) {
+  bottom: calc(var(--studio-floor) + 68px);
+  z-index: 4;
+}
+@media (max-height: 540px) and (orientation: landscape) and (max-width: 710px) {
+  .app[data-studio] .pine-joystick:not([hidden]) {
+    bottom: calc(var(--studio-floor) + 118px);
+  }
+}
+
+.app[data-studio] .stage[data-small-team] .nameplate em {
+  display: inline-block;
+}
+@media (max-width: 620px) {
+  .app[data-studio] .stage[data-small-team] .nameplate em {
+    font-size: 11px;
+  }
+  .app[data-studio] .stage .nameplate.review .seat-caption {
+    grid-template-columns: auto;
+    justify-items: center;
+    row-gap: 0;
+  }
+  .app[data-studio] .stage .nameplate:is(.review, .error, .waiting) em {
+    border: 0;
+    padding: 0;
+  }
+}
+
+/* A grip has its own touch area. The rest of a sheet can still scroll normally. */
+button.sheet-handle,
+.app[data-studio] .scene-dock.at-desk > button.sheet-handle {
+  display: none;
+  min-width: 110px;
+  min-height: 44px;
+  height: 44px;
+  border: 0;
+  margin: 0 auto;
+  padding: 0;
+  flex: none;
+  align-self: center;
+  justify-content: center;
+  align-items: center;
+  cursor: ns-resize;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button.sheet-handle::before {
+  content: '';
+  width: 40px;
+  height: 4px;
+  border-radius: 4px;
+  background: currentColor;
+  opacity: 0.4;
+}
+button.sheet-handle:is(:active, :focus-visible)::before {
+  opacity: 0.8;
+}
+
+@media (max-width: 1300px) {
+  .app[data-studio] .studio-tickets .avatar {
+    display: none;
+  }
+  .app[data-studio] .visit-ticket {
+    padding-inline: 9px;
+  }
+  .app[data-studio] .visit-ticket svg {
+    display: none;
+  }
+  .app[data-studio] .ticket-copy strong,
+  .app[data-studio] .scene-dock.at-desk .dock-seat strong {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 1050px) and (min-height: 541px) {
+  .app[data-studio] aside.studio-shelf:has(.studio-tickets) {
+    flex-direction: column;
+    gap: 5px;
+  }
+  .app[data-studio] .studio-tickets {
+    width: 100%;
+  }
+  .app[data-studio] .studio-tickets .avatar {
+    display: inline-flex;
+  }
+  .app[data-studio] .stage-bottom .studio-tickets + .scene-dock {
+    padding: 4px 0 0;
+    border: 0;
+    border-top: 1px solid #84958c44;
+    width: 100%;
+    justify-content: space-around;
+  }
+  .app[data-studio] .studio-tickets + .scene-dock .toys {
+    bottom: calc(100% + 83px);
+  }
+}
+
+@media (max-width: 710px) and (max-height: 700px) {
+  .app[data-studio] {
+    --studio-floor: max(8px, env(safe-area-inset-bottom));
+  }
+  .app[data-studio] .studio-tickets .ticket-copy strong {
+    -webkit-line-clamp: 1;
+  }
+}
+@media (max-width: 710px) and (min-height: 541px) and (max-height: 700px) {
+  .app[data-studio] .stage-bottom:has(.studio-tickets) {
+    bottom: calc(var(--studio-floor) + 51px);
+  }
+  .app[data-studio] aside.studio-shelf:has(.studio-tickets) {
+    gap: 2px;
+    padding-block: 4px;
+  }
+  .app[data-studio] .stage-bottom .studio-tickets + .scene-dock {
+    padding-top: 2px;
+  }
+}
+
+@media (max-width: 760px) and (min-height: 541px) {
+  button.sheet-handle,
+  .app[data-studio] .scene-dock.at-desk > button.sheet-handle {
+    display: flex;
+  }
+
+  /* Position navigation above the summary using its actual rendered height. */
+  .app[data-studio] .stage:has(.stage-bottom.at-station) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto auto;
+    row-gap: 9px;
+  }
+  .app[data-studio] .stage:has(.stage-bottom.at-station) .stage-top {
+    position: relative;
+    inset: auto;
+    grid-area: 2 / 1;
+    margin-inline: var(--studio-gap);
+  }
+  .app[data-studio] .stage-bottom.at-station {
+    grid-area: 3 / 1;
+    position: relative;
+    inset: auto;
+    transform: none;
+    margin: 0 auto var(--studio-floor);
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.15fr);
+    padding: 0 10px 10px;
+    gap: 8px;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button.sheet-handle {
+    grid-area: 1 / 1 / 2 / -1;
+    margin-block: -6px -12px;
+  }
+  .app[data-studio] .scene-dock.at-desk > .avatar {
+    grid-area: 2 / 1;
+    justify-self: center;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk .dock-seat {
+    grid-area: 2 / 2 / 3 / -1;
+    padding: 0;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk .dock-divider {
+    display: none;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button:not(.sheet-handle) {
+    padding: 0 5px;
+    font-size: 14px;
+    gap: 5px;
+    background: var(--studio-hover);
+    color: var(--studio-ink);
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > .dock-react {
+    grid-area: 3 / 1;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button.desk-open {
+    grid-area: 3 / 3;
+    background: var(--studio-accent);
+    color: var(--studio-on);
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button.desk-open:not(:has(+ button)) {
+    grid-column-start: 2;
+  }
+  .app[data-studio] .stage-bottom .scene-dock.at-desk > button:not(.dock-react) svg {
+    display: block;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .app[data-studio] .scene-dock.at-desk > .avatar,
+  .app[data-studio] .studio-tickets .avatar {
+    display: none;
+  }
+  .app[data-studio] .studio-tickets + .scene-dock .toys {
+    bottom: calc(100% + 12px);
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) and (max-width: 800px) {
+  .app[data-studio] .studio-tickets .visit-ticket {
+    display: none;
+  }
+}
+
+/* Desktop secondary actions stay within reach without covering the window. */
+#office-options {
+  margin: 0;
+  inset: calc(var(--studio-top) + 54px) var(--studio-gap) auto auto;
+  padding: 6px;
+  border: 1px solid var(--studio-edge);
+  border-radius: 16px;
+  background: #fbfaf5;
+  color: #20362f;
+  box-shadow: 0 12px 36px #131e2330;
+}
+#office-options .icon {
+  width: 160px;
+  padding: 0 14px;
+  gap: 12px;
+  justify-content: flex-start;
+  color: inherit;
+  font-size: 14px;
+  min-height: 44px;
+}
+#office-options button:hover {
+  background: #20362f12;
+}
+
+#orbit-actions {
+  margin: 0;
+  inset: auto calc(var(--studio-gap) + 150px) calc(var(--studio-floor) + 56px) auto;
+  border: 1px solid var(--studio-edge);
+  border-radius: 16px;
+  background: var(--studio-glass);
+  color: var(--studio-ink);
+  pointer-events: auto;
+  padding: 4px;
+  box-shadow: 0 8px 26px #131e2330;
+}
+#orbit-actions:popover-open {
+  display: flex;
+}
+#orbit-actions button {
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (max-width: 1050px) {
+  #orbit-actions {
+    right: var(--studio-gap);
+  }
+}
+/* Keep both framing and rotation available on touch screens. The middle
+   of the bar belongs to the task dock on short landscape displays. */
+@media (min-width: 1051px) and (max-width: 1180px),
+  (max-width: 620px),
+  (max-height: 540px) and (orientation: landscape) {
+  .app[data-studio] .stage-top .float-group.orbit-tools button.view-frame {
+    width: 44px;
+  }
+  .app[data-studio] .stage-top .view-frame svg {
+    display: none;
+  }
+}
+@media (max-width: 620px), (max-height: 540px) and (orientation: landscape) {
+  .app[data-studio] .stage-top .orbit-tools:not(.desk-orbit) {
+    padding: 0;
+    gap: 0;
+  }
+  .app[data-studio] .stage-top .float-group.orbit-tools:not(.desk-orbit) button {
+    display: flex;
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 389px) {
+  .app[data-studio] .stage:not([data-clean]) .stage-top .floating.clean-control {
+    position: absolute;
+    bottom: 54px;
+    right: 0;
+  }
+}
+@media (max-width: 345px) {
+  .app[data-studio] {
+    --studio-gap: 8px;
+  }
+  .app[data-studio] .stage-top {
+    gap: 3px;
+  }
+  .app[data-studio] .stage-top .mode-tools button {
+    padding-inline: 6px;
+  }
+}

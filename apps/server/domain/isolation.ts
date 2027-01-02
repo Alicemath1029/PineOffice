@@ -107,6 +107,9 @@ async function isolatedText(o: CodexOptions, policy: IsolationPolicy, signal: Ab
 async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortSignal): Promise<Context> {
   const scope = o.engineering
   const instruction = [
+    scope?.writePaths && o.write
+      ? '当前写入步骤仅可修改以下文件，其他步骤由其他人执行，禁止代写。' + encode(scope.writePaths)
+      : '',
     scope?.changed.length ? '本次固定输入包含以下变更，路径仅供定位。' + encode(scope.changed) : '',
     scope?.integrated
       ? '服务器已将上游成果合并进当前副本。核对修改兼容性。若无需再修改，请返回空 files、空 edits 和核对依据。'
@@ -171,11 +174,14 @@ async function snapshot(o: CodexOptions, policy: IsolationPolicy, signal: AbortS
       : o.provider === 'codex' || !o.provider
         ? '完整回复不超过 7800 个字符。'
         : '',
-    scope?.writeScope === 'tests'
-      ? '本次唯一职责是新增自动化测试。files 和 edits 只能包含测试文件。应用源码仅供参考，绝对不要返回业务文件，即使它尚未实现需求。越界将拒绝整次提议。'
-      : scope?.writeScope === 'source'
-        ? '本次唯一职责是实现业务功能。files 和 edits 不能包含测试文件，测试由其他步骤交付，越界将拒绝整次提议。'
-        : '',
+    scope?.repairPaths
+      ? '本次仅允许修复本轮新增测试的定位方式。保留全部断言和原有覆盖。允许的相对路径仅为 ' +
+        encode(scope.repairPaths)
+      : scope?.writeScope === 'tests'
+        ? '本次唯一职责是新增自动化测试。files 和 edits 只能包含测试文件。应用源码仅供参考，绝对不要返回业务文件，即使它尚未实现需求。越界将拒绝整次提议。'
+        : scope?.writeScope === 'source'
+          ? '本次唯一职责是实现业务功能。files 和 edits 不能包含测试文件，测试由其他步骤交付，越界将拒绝整次提议。'
+          : '',
     encode({
       task: instruction,
       files: selected.map(({ path, content }) => sourceView(path, content, original.excerpts)),
@@ -313,6 +319,8 @@ export function startIsolated(
         o.engineering &&
         plan.files.some(
           (f) =>
+            (o.engineering?.writePaths && !o.engineering.writePaths.includes(f.path)) ||
+            (o.engineering?.repairPaths && !o.engineering.repairPaths.includes(f.path)) ||
             !permittedEngineeringPath(
               f.path,
               o.engineering?.writeScope,

@@ -9,6 +9,7 @@ const types: Record<string, string> = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.woff2': 'font/woff2',
 }
 // The URL never selects a path on disk. Only public build files are registered,
@@ -52,7 +53,7 @@ export function registerWeb(server: FastifyInstance, web: string) {
     for (const name of readdirSync(path)) {
       // Shared icon modules emitted by Vite use names like Check.es-<hash>.js.
       if (
-        (folder === 'assets' && /^\w+\.es-[\w-]{8}\.js$/.test(name)) ||
+        (folder === 'assets' && /^(?:\w+\.es-[\w-]{8}\.js|[\w-]+\.webp)$/.test(name)) ||
         /^[A-Za-z0-9_-]+\.(?:js|css|woff2|png|svg)$/.test(name)
       )
         register(folder + '/' + name)

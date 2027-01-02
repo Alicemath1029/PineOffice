@@ -1,4 +1,4 @@
-import { routes } from '../../../../packages/shared/walking.js'
+import { gatheringZ, routes } from '../../../../packages/shared/walking.js'
 import type { Plan, Point, Seat } from './layout.js'
 
 export interface Posture {
@@ -39,6 +39,35 @@ function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finis
     coffee = true
     drinkUntil = 0
   }
+  function preparePath() {
+    if (!path.length) {
+      path = find()
+      if (path.length < 2) {
+        path = []
+        coffee = false
+        return false
+      }
+      for (let i = 1; i < path.length; i++) {
+        legs.push(Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z))
+        length += legs[i - 1]
+      }
+    }
+    return true
+  }
+  function reset() {
+    coffee = arrived = lastMeeting = false
+    travel = rise = drinkUntil = delay = 0
+    Object.assign(pose, { rise: 0, stride: 0, phase: 0, meeting: false, drink: 0 })
+    Object.assign(position, seat)
+    local.x = local.z = local.yaw = 0
+  }
+  function arrive() {
+    if (!preparePath()) return
+    // Enter from the last clear aisle segment, never across another desk.
+    travel = Math.min(1.1, length)
+    rise = pose.rise = 1
+    advance(0, 0, false, false)
+  }
   function advance(t: number, dt: number, meeting: boolean, reduced: boolean) {
     if (meeting) coffee = false
     if (meeting !== lastMeeting) {
@@ -52,17 +81,7 @@ function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finis
       coffee = false
     }
     if (!coffee && !meeting && rise === 0) return false
-    if (!path.length) {
-      path = find()
-      if (!path.length) {
-        coffee = false
-        return false
-      }
-      for (let i = 1; i < path.length; i++) {
-        legs.push(Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z))
-        length += legs[i - 1]
-      }
-    }
+    if (!preparePath()) return false
     if (reduced) {
       coffee = false
       delay = 0
@@ -100,7 +119,7 @@ function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finis
     pose.meeting = arrived && meeting
     pose.drink = arrived && coffee ? Math.sin(Math.PI * clamp((drinkUntil - t) / 3.1)) ** 2 : 0
     const angle = arrived
-      ? Math.atan2(position.x, position.z - (plan.front - 1.68))
+      ? Math.atan2(position.x, position.z - gatheringZ(plan))
       : travel === 0
         ? seat.yaw
         : Math.atan2(a.x - b.x, a.z - b.z) + (away ? 0 : Math.PI)
@@ -108,7 +127,7 @@ function agent(seat: Seat, plan: Plan, index: number, find: () => Point[], finis
     local.yaw = delta(seat.yaw, position.yaw) * pose.rise
     return !reduced && (rise > 0 || away)
   }
-  return { local, pose, position, breakTime, advance }
+  return { local, pose, position, breakTime, advance, arrive, reset }
 }
 export function motion(plan: Plan) {
   let find: ReturnType<typeof routes> | undefined

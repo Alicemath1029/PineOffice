@@ -246,7 +246,7 @@ test('通用任务 · 手机答复、离线保护与成员只读 @no-webgl', asy
       await fits(review)
       await button(review, '返回工作台').click()
       await button(member, '新建工单').click()
-      await expect(button(review, '保存工单')).toBeVisible()
+      await expect(button(review, '保存草稿')).toBeVisible()
       await expect(button(review, '通用任务')).toHaveCount(0)
     } finally {
       await member.close()

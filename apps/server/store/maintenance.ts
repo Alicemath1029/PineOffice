@@ -383,6 +383,34 @@ function sameRows(current: DatabaseSync, backup: DatabaseSync, table: string, fi
 }
 
 function checkHistory(current: DatabaseSync, backup: DatabaseSync) {
+  // An unassigned request has no task yet. A cleared desk still remembers its
+  // owner. Protect these and the exact replay receipts at both restore gates.
+  if (hasTable(current, 'project_spaces'))
+    ensure(
+      sameRows(current, backup, 'project_spaces') &&
+        sameRows(current, backup, 'project_desks') &&
+        sameRows(
+          current,
+          backup,
+          'commands',
+          `WHERE name IN ('/initial-request','/assemble','/space/clear')
+             OR (name='create' AND workspace_id IN (SELECT workspace_id FROM project_spaces))`,
+        ),
+      '按需组队的需求、工位或命令回执与快照不同，不能回退这些记录。',
+    )
+  if (hasTable(current, 'showcase_pins'))
+    ensure(
+      sameRows(current, backup, 'showcase_pins') &&
+        sameRows(current, backup, 'commands', "WHERE name='showcase.pin'"),
+      '成果展示屏或命令回执与快照不同，不能回退这些记录。',
+    )
+  // Personal filters are deliberately absent from the shared event stream.
+  if (hasTable(current, 'filter_views'))
+    ensure(
+      sameRows(current, backup, 'filter_views') &&
+        sameRows(current, backup, 'commands', "WHERE name GLOB 'filter-views/*'"),
+      '个人筛选视图或命令回执与快照不同，不能回退这些记录。',
+    )
   // A managed project regains local access from these rows on startup.
   // A detached root and an attached read-only root can have the same mode.
   ensure(

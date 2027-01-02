@@ -40,6 +40,21 @@ test('手机进度 · 在已加载但不在最近三条内的工单中搜索并�
       expect(original.length).toBe(3)
       await search.fill('移动端回归')
       await expect(section.locator('.task-link')).toHaveCount(5)
+      const scroll = () =>
+        page.evaluate(() => window.scrollY + (document.querySelector('.aside-scroll')?.scrollTop ?? 0))
+      const team = page.getByRole('button', { name: '团队', exact: true })
+      await team.focus()
+      await page.evaluate(() => {
+        window.scrollTo(0, 130)
+        if (!window.scrollY) document.querySelector('.aside-scroll')?.scrollTo(0, 130)
+      })
+      const offset = await scroll()
+      expect(offset).toBeGreaterThan(0)
+      await page.keyboard.press('Enter')
+      await expect(page.getByText(/已切换到工位列表/)).toBeVisible()
+      await page.getByRole('button', { name: '进度', exact: true }).tap()
+      await expect(search).toHaveValue('移动端回归')
+      await expect.poll(scroll).toBe(offset)
       for (const value of ['  ios  ', '  SAFARI  ']) {
         await search.fill(value)
         await expect(item).toBeVisible()

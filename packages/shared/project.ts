@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { webPolicy } from './web-checks.js'
 
 export const projectNodeImage =
   'node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f'
@@ -50,6 +51,7 @@ export const engineeringConfig = z.strictObject({
       '工程验收必须包含构建与测试，各项不能重复。',
     ),
   includeNewTests: z.literal(true).optional(),
+  web: webPolicy.optional(),
 })
 export type EngineeringConfig = z.infer<typeof engineeringConfig>
 export const projectSchema = z
@@ -104,9 +106,14 @@ export const viewports = [
 export function pageCase(index: number, device: (typeof viewports)[number]['name']) {
   return (index ? 'page' + (index + 1) + '.' : '') + device
 }
+export const webCases = viewports.map((v) => 'engineering.web.' + v.name)
 export function projectRequirements(c: ProjectConfig): string[] {
   if (!c.enabled) return []
-  if (c.engineering) return c.engineering.checks.map((check) => 'engineering.' + check)
+  if (c.engineering)
+    return [
+      ...c.engineering.checks.map((check) => 'engineering.' + check),
+      ...(c.engineering.web ? webCases : []),
+    ]
   return [
     ...(c.build ? ['build'] : []),
     ...(c.test ? ['test'] : []),
@@ -114,6 +121,8 @@ export function projectRequirements(c: ProjectConfig): string[] {
   ]
 }
 export function projectCaseLabel(id: string) {
+  if (id === 'engineering.web.desktop') return '真实浏览器 · 桌面端 1440 × 900'
+  if (id === 'engineering.web.mobile') return '真实浏览器 · 手机端 390 × 844'
   if (id === 'engineering.build') return '工程构建'
   if (id === 'engineering.typecheck') return '类型检查'
   if (id === 'engineering.lint') return '代码规范'

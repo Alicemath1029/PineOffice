@@ -1,8 +1,12 @@
+import { clearArrival } from './lodge/arrival.js'
 import { mergeState, type StatePage } from '../../../packages/shared/state.js'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { eventSchema, type Snapshot, type Lobby } from '../../../packages/shared/index.js'
 
 type AppState = {
+  // A navigation intent lives for one project switch. It never goes into a
+  // shared URL or storage, and cannot bring an old dialog into a new session.
+  destination?: 'room' | { gallery: true; itemId?: string; building: boolean }
   space: string
   office?: StatePage
   paging?: boolean
@@ -114,6 +118,7 @@ class Session {
     this.focus = undefined
   }
   private lock(message: string) {
+    clearArrival()
     this.stop()
     this.key = ''
     this.intents.clear()
@@ -157,7 +162,7 @@ class Session {
     await this.request('/api/session/end', 'POST', {})
     this.lock('已退出登录，请使用新入口或有效的项目访问链接。')
   }
-  async select(space: string) {
+  async select(space: string, destination?: AppState['destination']) {
     this.stop()
     try {
       sessionStorage.setItem('pine.office', space)
@@ -166,6 +171,7 @@ class Session {
     }
     this.update({
       space,
+      destination,
       office: undefined,
       paging: false,
       missing: undefined,
@@ -314,8 +320,14 @@ class Session {
       }
     }
   }
-  async get<T>(path: string) {
-    return this.request<T>(pathFor(this.data.space) + path, 'GET', undefined, this.controller.signal)
+  async get<T>(path: string, signal?: AbortSignal) {
+    const scope = this.controller.signal
+    return this.request<T>(
+      pathFor(this.data.space) + path,
+      'GET',
+      undefined,
+      signal ? AbortSignal.any([scope, signal]) : scope,
+    )
   }
   async post<T>(path: string, body: object, timeoutMs = 20_000) {
     if (this.data.lobby?.readOnly) throw new Error('工作室当前只读。')

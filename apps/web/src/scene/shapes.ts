@@ -59,18 +59,24 @@ interface Shapes {
   ) => void
 }
 
+// Only dimensioned, unpainted primitives are shared. They never reach the GPU
+// or retain a character, a material, or a project. Bound custom dimensions too.
+const templates = new Map<string, T.BufferGeometry>()
+function primitive(key: string, create: () => T.BufferGeometry) {
+  const saved = templates.get(key)
+  if (saved) return saved
+  if (templates.size >= 384) templates.delete(templates.keys().next().value!)
+  const geometry = create()
+  templates.set(key, geometry)
+  return geometry
+}
+
 // A single geometry per articulated part keeps tiny details cheap to draw.
 // Source meshes are CPU templates only. The result owns all of its buffers.
 export function shapes(parent: T.Object3D, draw: (shapes: Shapes) => void, shadow = true) {
-  const pos: number[] = [],
-    norm: number[] = [],
-    colors: number[] = [],
-    indices: number[] = []
-  const matrix = new T.Matrix4(),
-    normals = new T.Matrix3(),
-    color = new T.Color(),
-    p = v(),
-    n = v()
+  const parts: { source: T.BufferGeometry; matrix: T.Matrix4; color: T.Color }[] = []
+  let vertices = 0,
+    elements = 0
   const add = (
     geo: T.BufferGeometry,
     paint: Paint,
@@ -82,20 +88,10 @@ export function shapes(parent: T.Object3D, draw: (shapes: Shapes) => void, shado
     sz = 1,
     rotation = axis,
   ) => {
-    matrix.compose(v(x, y, z), rotation, v(sx, sy, sz))
-    normals.getNormalMatrix(matrix)
-    color.set(paint)
-    const { position, normal } = geo.attributes
-    const offset = pos.length / 3
-    for (let j = 0; j < position.count; j++) {
-      p.fromBufferAttribute(position, j).applyMatrix4(matrix)
-      n.fromBufferAttribute(normal, j).applyMatrix3(normals).normalize()
-      pos.push(p.x, p.y, p.z)
-      norm.push(n.x, n.y, n.z)
-      colors.push(color.r, color.g, color.b)
-    }
-    for (let i = 0; i < (geo.index?.count ?? position.count); i++)
-      indices.push(offset + (geo.index?.getX(i) ?? i))
+    const matrix = new T.Matrix4().compose(v(x, y, z), rotation, v(sx, sy, sz))
+    parts.push({ source: geo, matrix, color: new T.Color(paint) })
+    vertices += geo.attributes.position.count
+    elements += geo.index?.count ?? geo.attributes.position.count
   }
   const rot = (a: number, b: number, c: number) =>
     new T.Quaternion().setFromEuler(new T.Euler(a, b, c, 'YXZ'))
@@ -104,13 +100,25 @@ export function shapes(parent: T.Object3D, draw: (shapes: Shapes) => void, shado
       add(faceted ? leaf : sphere, c, x, y, z, rx, ry, rz, rot(a, b, d)),
     box: (c, x, y, z, w, h, l, r = 0, a = 0, b = 0, d = 0) => {
       if (!r) add(cube, c, x, y, z, w, h, l, rot(a, b, d))
-      else add(new RoundedBoxGeometry(w, h, l, 1, r), c, x, y, z, 1, 1, 1, rot(a, b, d))
+      else
+        add(
+          primitive(`box:${w},${h},${l},${r}`, () => new RoundedBoxGeometry(w, h, l, 1, r)),
+          c,
+          x,
+          y,
+          z,
+          1,
+          1,
+          1,
+          rot(a, b, d),
+        )
     },
     rod: (c, start, end, r, r2 = r, ns = 12) => {
       const dir = end.clone().sub(start),
-        m = start.clone().lerp(end, 0.5)
+        m = start.clone().lerp(end, 0.5),
+        length = dir.length()
       add(
-        new T.CylinderGeometry(r2, r, dir.length(), ns),
+        primitive(`rod:${r2},${r},${length},${ns}`, () => new T.CylinderGeometry(r2, r, length, ns)),
         c,
         m.x,
         m.y,
@@ -122,13 +130,47 @@ export function shapes(parent: T.Object3D, draw: (shapes: Shapes) => void, shado
       )
     },
     ring: (c, x, y, z, r, w, sx = 1, sy = 1, a = 0, b = 0, arc = Math.PI * 2) =>
-      add(new T.TorusGeometry(r, w, 6, 25, arc), c, x, y, z, sx, sy, 1, rot(a, b, 0)),
+      add(
+        primitive(`ring:${r},${w},${arc}`, () => new T.TorusGeometry(r, w, 6, 25, arc)),
+        c,
+        x,
+        y,
+        z,
+        sx,
+        sy,
+        1,
+        rot(a, b, 0),
+      ),
   })
+  // Allocate the final buffers once instead of growing and then copying
+  // four JS arrays for every wall, desk and joint on the way to the lobby.
+  const pos = new T.BufferAttribute(new Float32Array(vertices * 3), 3)
+  const norm = new T.BufferAttribute(new Float32Array(vertices * 3), 3)
+  const colors = new T.BufferAttribute(new Float32Array(vertices * 3), 3)
+  const indices = vertices >= 65535 ? new Uint32Array(elements) : new Uint16Array(elements)
+  const normals = new T.Matrix3(),
+    point = v()
+  let offset = 0,
+    index = 0
+  for (const { source, matrix, color } of parts) {
+    normals.getNormalMatrix(matrix)
+    const { position, normal } = source.attributes
+    for (let j = 0; j < position.count; j++) {
+      point.fromBufferAttribute(position, j).applyMatrix4(matrix)
+      pos.setXYZ(offset + j, point.x, point.y, point.z)
+      point.fromBufferAttribute(normal, j).applyNormalMatrix(normals)
+      norm.setXYZ(offset + j, point.x, point.y, point.z)
+      colors.setXYZ(offset + j, color.r, color.g, color.b)
+    }
+    const count = source.index?.count ?? position.count
+    for (let j = 0; j < count; j++) indices[index++] = offset + (source.index?.getX(j) ?? j)
+    offset += position.count
+  }
   const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  geo.setAttribute('normal', new T.Float32BufferAttribute(norm, 3))
-  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  geo.setIndex(indices)
+  geo.setAttribute('position', pos)
+  geo.setAttribute('normal', norm)
+  geo.setAttribute('color', colors)
+  geo.setIndex(new T.BufferAttribute(indices, 1))
   const mesh = new T.Mesh(geo, new T.MeshLambertMaterial({ vertexColors: true }))
   mesh.castShadow = shadow
   mesh.receiveShadow = true
@@ -150,9 +192,26 @@ export function canvas(
   return source
 }
 
+// Identical, immutable artwork can share one upload per renderer. Keep each
+// room's texture handle (UVs and disposal) separate. Never cache screens or
+// other canvases whose contents can change with the project or the time.
+const artwork = new Map<string, WeakRef<T.CanvasTexture['source']>>()
+export function staticTexture(key: string, draw: () => HTMLCanvasElement) {
+  const source = artwork.get(key)?.deref()
+  if (source) {
+    const map = new T.CanvasTexture()
+    map.source = source
+    return map
+  }
+  const map = new T.CanvasTexture(draw())
+  if (artwork.size >= 32) artwork.delete(artwork.keys().next().value!)
+  artwork.set(key, new WeakRef(map.source))
+  return map
+}
+
 export function texture(
   parent: T.Object3D,
-  source: HTMLCanvasElement,
+  source: HTMLCanvasElement | T.CanvasTexture,
   x: number,
   y: number,
   z: number,
@@ -161,7 +220,7 @@ export function texture(
   yaw = 0,
   tilt = 0,
 ) {
-  const map = new T.CanvasTexture(source)
+  const map = source instanceof T.CanvasTexture ? source : new T.CanvasTexture(source)
   map.colorSpace = T.SRGBColorSpace
   map.anisotropy = 4
   const panel = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map }))
@@ -218,17 +277,17 @@ export function contacts(
     g.fillStyle = glow
     g.fillRect(0, 0, 96, 96)
   })
-  parent.add(
-    new T.Mesh(
-      geo,
-      new T.MeshBasicMaterial({
-        map: new T.CanvasTexture(source),
-        transparent: true,
-        vertexColors: true,
-        depthWrite: false,
-      }),
-    ),
+  const decal = new T.Mesh(
+    geo,
+    new T.MeshBasicMaterial({
+      map: new T.CanvasTexture(source),
+      transparent: true,
+      vertexColors: true,
+      depthWrite: false,
+    }),
   )
+  parent.add(decal)
+  return decal
 }
 
 export function disposeTree(root: T.Object3D) {

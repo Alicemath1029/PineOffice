@@ -33,8 +33,7 @@ import {
   unfinished,
   statusLabel,
 } from '../../../packages/shared/index.js'
-import { unresolvedBugs } from './scene/bugs.js'
-import { fileUrl } from './client.js'
+import { stationRecords } from './scene/records.js'
 import type { ScenePerson } from './scene/types.js'
 export const prettyTime = (n: number) =>
   new Date(n).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -47,50 +46,18 @@ export const hasDefect = (s: Snapshot, t: Task) =>
   !!t.currentRevisionId && latestChecks(s, t.currentRevisionId).some((c) => c.status === 'failed')
 export const forTask = (s: Snapshot, t: Task) => s.runs.filter((r) => r.taskId === t.id)
 export function peopleFor(s: Snapshot): ScenePerson[] {
-  const defects = unresolvedBugs(s)
-  const bug = s.tasks.find((t) => t.id === defects[0]?.taskId)
-  return s.employees.map((p) => {
-    const r =
-      s.runs.find((r) => r.employeeId === p.id && live(r) && r.status !== 'queued') ??
-      s.runs.find((r) => r.employeeId === p.id && live(r))
-    const defect =
-      (s.staff?.find((a) => a.id === p.id)?.duties.includes('test') ?? p.seatKey === '02') ? bug : undefined
-    const task = r
-      ? s.tasks.find((t) => t.id === r.taskId)
-      : (defect ??
-        s.tasks.find((t) => t.employeeId === p.id && t.status === 'in_review') ??
-        s.tasks.find((t) => t.employeeId === p.id && ['draft', 'changes_requested'].includes(t.status)))
-    const status = r
-      ? r.status === 'queued'
-        ? 'queued'
-        : r.status === 'unknown'
-          ? 'error'
-          : r.status === 'waiting_approval'
-            ? 'waiting'
-            : 'running'
-      : defect
-        ? 'error'
-        : task?.status === 'in_review'
-          ? 'review'
-          : 'idle'
-    const screenshot = task?.currentRevisionId
-      ? s.artifacts.find(
-          (a) =>
-            a.revisionId === task.currentRevisionId &&
-            a.runId === latestChecks(s, task.currentRevisionId!)[0]?.runId &&
-            a.kind === 'screenshot.desktop',
-        )
-      : null
+  return stationRecords(s).map(({ person: p, task, run, defects, ...signal }) => {
     const look = s.staff?.find((a) => p.id === a.id)?.appearance
     return {
       ...p,
+      ...signal,
       appearance:
         look && JSON.stringify(look) !== JSON.stringify(defaultAppearance(p.seatKey)) ? look : undefined,
-      status,
       task: task?.title ?? '',
-      bug: !!defect,
-      defects: defect ? defects.map((item) => item.id) : [],
-      image: screenshot ? fileUrl(s.workspace.id, screenshot.id) : undefined,
+      taskId: task?.id,
+      runId: run?.id,
+      bug: defects.length > 0,
+      defects,
     }
   })
 }
@@ -99,8 +66,8 @@ export function Avatar({ p, size = 46 }: { p: Employee; size?: number }) {
   const customized = avatar && JSON.stringify(avatar) !== JSON.stringify(defaultAppearance(p.seatKey))
   return (
     <span className={'avatar a' + p.seatKey} style={{ width: size, height: size }}>
-      {customized ? (
-        <Portrait seat={p.seatKey} appearance={avatar} />
+      {customized || Number(p.seatKey) > 6 ? (
+        <Portrait seat={p.seatKey} appearance={avatar ?? defaultAppearance(p.seatKey)} />
       ) : (
         <img width={size} height={size} src={'/portraits/' + p.seatKey + '.png'} alt="" />
       )}
@@ -152,21 +119,34 @@ export function Modal({
   children,
   close,
   returnLabel,
+  cancel = close,
+  hidden = false,
+  className = '',
+  tools,
+  handle,
   wide = false,
 }: {
   title: string
   children: ReactNode
   close: () => void
   returnLabel?: string
+  cancel?: () => void
+  tools?: ReactNode
+  handle?: ReactNode
+  hidden?: boolean
+  className?: string
   wide?: boolean
 }) {
   const Icon = dialogIcons[title] ?? ClipboardTextIcon
   const ref = useRef<HTMLDialogElement>(null),
     label = useId()
+  const resume = useRef<HTMLElement | null>(null)
   useEffect(() => {
+    if (hidden) return
     const item = ref.current!
     const prev = document.activeElement as HTMLElement | null
     item.showModal()
+    resume.current?.focus({ preventScroll: true })
     // On touch devices a keyboard can overlay the layout viewport. Keep the
     // dialog's own scroll area within the part of the screen still visible.
     const viewport = window.visualViewport
@@ -181,24 +161,32 @@ export function Modal({
     return () => {
       viewport?.removeEventListener('resize', fit)
       viewport?.removeEventListener('scroll', fit)
+      resume.current =
+        document.activeElement instanceof HTMLElement && item.contains(document.activeElement)
+          ? document.activeElement
+          : null
       item.close()
       prev?.focus({ preventScroll: true })
     }
-  }, [])
+  }, [hidden])
   return (
     <dialog
       ref={ref}
-      className={wide ? 'wide' : ''}
+      className={((wide ? 'wide ' : '') + className).trim()}
       aria-labelledby={label}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.repeat) e.preventDefault()
+      }}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        cancel()
       }}
       onClick={(e) => {
         if (e.target === ref.current) close()
       }}
     >
       <section className="sheet">
+        {handle}
         <div className="sheet-title">
           {returnLabel && (
             <button type="button" className="link sheet-return" onClick={close}>
@@ -210,6 +198,7 @@ export function Modal({
             {!returnLabel && <Icon weight="duotone" />}
             {title}
           </h2>
+          {tools}
           <button type="button" className="icon" aria-label="关闭" onClick={close}>
             <XIcon />
           </button>
@@ -245,14 +234,16 @@ export function usePreference(key: string, init = false): [boolean, () => void] 
 }
 export function Timeline({
   s,
+  limit,
   taskId,
   open,
 }: {
   s: Snapshot
   taskId?: string
+  limit?: number
   open?: (id: string) => void
 }) {
-  const events = s.events.filter((e) => !taskId || e.taskId === taskId)
+  const events = (taskId ? s.events.filter((e) => e.taskId === taskId) : s.events).slice(0, limit)
   return (
     <div className="timeline">
       {!events.length && <Empty>当前没有近期动态</Empty>}

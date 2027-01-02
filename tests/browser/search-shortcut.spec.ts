@@ -1,0 +1,35 @@
+import { test, expect } from './fixtures.js'
+
+test('工作台快捷键尊重编辑焦点，窗口变窄时保留搜索和视图草稿', async ({ page, studio }) => {
+  await studio.open(page)
+  await page.getByRole('button', { name: '工作台', exact: true }).click()
+  await page.keyboard.press('/')
+  const search = page.getByRole('dialog', { name: '全局搜索' })
+  const keyword = search.getByLabel('关键词')
+  await expect(keyword).toBeFocused()
+  await page.keyboard.type('n/path?')
+  await expect(keyword).toHaveValue('n/path?')
+  const view = search.getByLabel('视图名称')
+  await view.fill('本周的草稿')
+  await search.getByRole('button', { name: '查询' }).focus()
+  await page.keyboard.press('n')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(search).toBeVisible()
+  for (const width of [320, 390, 1024]) {
+    await page.setViewportSize({ width, height: 720 })
+    await expect(page.locator('.app')).toHaveAttribute('data-mode', width < 800 ? 'mobile' : 'work')
+    await expect(keyword).toHaveValue('n/path?')
+    await expect(view).toHaveValue('本周的草稿')
+    await expect
+      .poll(() => search.locator('.sheet-content').evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1)
+  }
+  await page.keyboard.press('Escape')
+  await expect(search).toHaveCount(0)
+  await page.keyboard.press('n')
+  const create = page.getByRole('dialog', { name: '新建工单' })
+  await create.getByLabel('任务标题').focus()
+  await page.keyboard.type('/n')
+  await expect(create.getByLabel('任务标题')).toHaveValue('/n')
+  await expect(search).toHaveCount(0)
+})

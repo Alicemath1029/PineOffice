@@ -4,7 +4,10 @@ test('确认的员工记忆按人勾选，刷新后保留，编辑和删除可�
   await studio.open(page)
   const dialog = page.getByRole('dialog')
   const click = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
-  const open = () => page.getByRole('button', { name: '项目记忆' }).click()
+  const open = async () => {
+    await page.getByRole('button', { name: '更多选项' }).click()
+    await page.getByRole('button', { name: '项目记忆' }).click()
+  }
   const note = '商品标题不允许显示省略号'
   await open()
   await click('添加记忆')

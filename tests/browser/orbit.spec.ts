@@ -1,11 +1,11 @@
 import { Vector3 } from 'three'
 import type { Page } from '@playwright/test'
 import { Lens } from '../../apps/web/src/scene/camera.js'
-import { layout, localToWorld } from '../../apps/web/src/scene/layout.js'
+import { layout, localToWorld, portraitLayout } from '../../apps/web/src/scene/layout.js'
 import { expect, test } from './fixtures.js'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
-const home = (page: Page) => button(page, '恢复正面视角')
+const home = (page: Page) => button(page, '恢复初始视角')
 const label = (page: Page) =>
   page
     .locator('[data-seat-id]')
@@ -24,13 +24,37 @@ async function scene(page: Page) {
 // Project real monitor coordinates through the public camera, then click
 // through the canvas. No scene state or pick handlers are mocked.
 function screenPoint(box: Awaited<ReturnType<typeof scene>>, index: number, yaw = 0) {
-  const plan = layout(3, box.width / box.height < 0.735)
+  const plan = layout(3, portraitLayout(3, box.width, box.height))
   const lens = new Lens(plan)
   lens.resize(box.width, box.height)
-  lens.rotate(yaw)
-  const monitor = localToWorld(plan.seats[index], 0.215, yaw ? -0.91 : -0.826)
+  if (yaw) lens.rotate(yaw - lens.overview().rotation.y)
+  // The employee's head obscures the right half of the centre screen
+  // from a level camera. Use the exposed title area at the left.
+  const monitor = localToWorld(plan.seats[index], yaw ? 0.215 : -0.34, yaw ? -0.91 : -0.826)
   const p = new Vector3(monitor.x, 1.32, monitor.z).project(lens.overview())
   return { x: box.x + ((1 + p.x) * box.width) / 2, y: box.y + ((1 - p.y) * box.height) / 2 }
+}
+
+// Side and rear views align to the walls. A staggered row keeps its depth
+// offsets, so compare projected distances rather than coincident labels.
+async function alignmentError(
+  page: Page,
+  box: Awaited<ReturnType<typeof scene>>,
+  yaw: number,
+  pitchDelta = 0,
+) {
+  const plan = layout(3)
+  const lens = new Lens(plan)
+  lens.resize(box.width, box.height)
+  lens.rotate(yaw - lens.overview().rotation.y, pitchDelta)
+  const camera = lens.overview()
+  const expected = plan.seats.map(
+    (seat) => (new Vector3(seat.x, 1.26, seat.z).project(camera).x * box.width) / 2,
+  )
+  const x = await page
+    .locator('[data-seat-id]')
+    .evaluateAll((labels) => labels.map((el) => parseFloat((el as HTMLElement).style.left)))
+  return Math.max(...expected.map((p, i) => Math.abs(x[i] - x[1] - (p - expected[1]))))
 }
 
 async function pick(page: Page, point: { x: number; y: number }, id: string) {
@@ -76,21 +100,14 @@ test('拖动画面环绕，平移、缩放和恢复正面，显示器正反两�
   await page.mouse.wheel(0, -180)
   await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).not.toHaveText('100%')
   await reset(page, start)
+  await button(page, '旋转工具').click()
   await button(page, '向左旋转').click()
   await expect.poll(() => label(page)).not.toEqual(start)
   await button(page, '向右旋转').click()
   await expect.poll(() => label(page)).toEqual(start)
   for (let i = 0; i < 6; i++) await button(page, '向右旋转').click()
-  // Wait for the label projection rather than just the sixth click. The
-  // preceding frame at 150° already has the first desk on the right.
-  await expect
-    .poll(() =>
-      page.locator('[data-seat-id]').evaluateAll((labels) => {
-        const [a, , b] = labels.map((el) => (el as HTMLElement).style)
-        return parseFloat(a.left) > parseFloat(b.left) && a.top === b.top
-      }),
-    )
-    .toBe(true)
+  await button(page, '对正视角').click()
+  await expect.poll(() => alignmentError(page, box, Math.PI)).toBeLessThanOrEqual(1)
   await pick(page, screenPoint(box, 2, Math.PI), people[2].id)
   await reset(page, start)
 })
@@ -100,10 +117,11 @@ test('展开后横拖容忍小幅上下抖动，主动倾斜仍可调节俯角',
   const prior = await scene(page)
   const original = await label(page)
   await button(page, '展开场景').click()
-  await expect
-    .poll(() => page.locator('canvas.pine-world').evaluate((el) => el.clientWidth))
-    .toBeGreaterThan(prior.width)
-  await expect.poll(() => label(page)).not.toEqual(original)
+  // The stage already spans the viewport. Expand removes the floating
+  // ticket bar without changing the camera or its world-space projection.
+  await expect(page.locator('.studio-shelf')).toHaveCount(0)
+  expect(prior.width).toBe(page.viewportSize()!.width)
+  await expect.poll(() => label(page)).toEqual(original)
   const box = await scene(page)
   const start = await label(page)
   const x = box.x + box.width / 2,
@@ -131,22 +149,25 @@ test('高俯角停在 85° 自动对正侧面，自由转动后可以手动对�
     await page.mouse.move(x - (box.width * 0.67 * degrees) / 180, y + dy * box.height, { steps: 10 })
     await page.mouse.up()
   }
-  const columns = () =>
-    page
-      .locator('[data-seat-id]')
-      .evaluateAll((els) => new Set(els.map((el) => (el as HTMLElement).style.left)).size)
+  const sideError = () => alignmentError(page, box, Math.PI / 2, 0.43 * 1.68)
   await drag(85, 0.43)
-  await expect.poll(columns).toBe(1)
+  await expect.poll(sideError).toBeLessThanOrEqual(1)
   const aligned = await label(page)
   await expect(page.locator('[data-seat-id]:visible')).toHaveCount(3)
-  const upper = await page.locator('[data-seat-id]').first().boundingBox()
+  const header = await page.locator('header').boundingBox()
   const bar = await page.locator('.stage-top').boundingBox()
-  expect(upper!.y).toBeGreaterThan(bar!.y + bar!.height)
+  for (const plate of await page.locator('[data-seat-id]').all()) {
+    const box = (await plate.boundingBox())!
+    expect(box.y).toBeGreaterThan(header!.y + header!.height)
+    expect(box.y + box.height).toBeLessThan(bar!.y)
+    await plate.click({ trial: true })
+  }
   await drag(26, 0)
-  await expect.poll(columns).toBeGreaterThan(1)
+  await expect.poll(sideError).toBeGreaterThan(5)
+  await button(page, '旋转工具').click()
   await button(page, '对正视角').click()
   await expect.poll(() => label(page)).toEqual(aligned)
-  await expect.poll(columns).toBe(1)
+  await expect.poll(sideError).toBeLessThanOrEqual(1)
   await expect(page.locator('.zoom-tools [aria-label="还原视角"]')).toHaveText('100%')
 })
 

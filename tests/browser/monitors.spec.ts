@@ -90,7 +90,7 @@ async function dispatch(page: Page, employee: Employee, title: string) {
   await button(bench(page), '新建工单').click()
   await d.getByLabel('任务标题').fill(title)
   await button(d, employee.name).click()
-  await button(d, '保存工单').click()
+  await button(d, '保存草稿').click()
   await expect(button(d, employee.name)).toHaveAttribute('aria-pressed', 'true')
   await expect(button(d, 'Codex 只读')).toHaveAttribute('aria-pressed', 'true')
   await d.getByRole('checkbox', { name: /允许一次 Codex 任务/ }).check()
@@ -125,6 +125,7 @@ test('工位屏幕 · 两位员工并发处理不同工单，切换和实时更�
       const runs = offices.snapshot(w).runs.filter((r) => r.status === 'running')
       expect(runs).toHaveLength(2)
       const jobs = employees.slice(0, 2).map((p) => runs.find((r) => r.employeeId === p.id)!)
+      await button(bench(page), '团队').click()
       await computer(bench(page), employees[0]).click()
       for (const [i, trace] of traces.entries()) {
         const other = traces[1 - i]

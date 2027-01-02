@@ -9,7 +9,12 @@ export const image = 'node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291
 
 export function checks(files, tools) {
   const suites = files.filter((file) => /^tests\/[^/]+\/[^/]+\.test\.ts$/.test(file))
-  const workspace = suites.filter((file) => file.startsWith('tests/workspace/'))
+  const withoutGit = suites.filter(
+    (file) =>
+      file.startsWith('tests/workspace/') ||
+      file === 'tests/checkout/web-checks.test.ts' ||
+      file === 'tests/domain/general-migration.test.ts',
+  )
   const node = (id, seconds, ...args) => ({
     id,
     seconds,
@@ -57,7 +62,7 @@ export function checks(files, tools) {
       './tests/workspace/without-git.mjs',
       ...test,
       '--test-skip-pattern=普通目录拒绝隐含',
-      ...workspace,
+      ...withoutGit,
     ),
     node(
       'browser',
@@ -86,7 +91,7 @@ function tap(id, output) {
   const names = [...output.matchAll(/^ok (\d+) - (.+)$/gm)]
   const count = Number(match[2])
   assert.ok(
-    count >= (id === 'node' ? 440 : 165) &&
+    count >= (id === 'node' ? 460 : 184) &&
       names.length === Number(match[1]) &&
       count === output.match(/^ *ok \d+ - /gm)?.length,
     '缺少测试',
@@ -145,6 +150,7 @@ function tap(id, output) {
     '快照不能抹去中断的 Git 操作',
     '自建项目降为只读或移除后，旧快照不能恢复授权',
     '快照保留工作区人工核对的命令回执',
+    '个人筛选视图不写入共享事件，恢复前仍会检查其变更',
     '自建项目 read 后在紧急停止期间核对正式版本',
     '重新授权先核对归属与路径，错选不导入',
     '自建项目仅本机所有者显式恢复写入',
@@ -174,6 +180,24 @@ function tap(id, output) {
     '仓库索引 · 跨办公室拒绝读取，导出期间基线变化不保存草稿',
     '工程续作 · 真实挂载复用旁支、修复失败版本并在验收后追加需求',
     '工程规划 · 启用新增 Node 测试后在固定实现上补测并独立审查',
+    'Web 运行器 · 未授权与提前取消都不会启动服务',
+    'Web 运行器 · 构建、启动、健康检查失败或凭据不完整都回收本次断网容器',
+    'Web 运行器 · 真实 HTTPS、并发服务隔离、跨源拦截与中途停止',
+    '浏览器返工 · 只依赖可信失败分类，限制新增用例路径，跳过的检查不参与故障定位',
+    '浏览器返工 · 仅验收最终候选，保留已通过的业务步骤并重新独立审查',
+    '浏览器返工 · 相同检查位置再次失败即停止，耗时变化不能触发重试',
+    '浏览器返工 · 源码问题不转给测试写入者，提示对应步骤',
+    '浏览器返工 · 环境超时停止派单',
+    '浏览器返工 · 定位失败缺少截图时禁止自动修复',
+    '浏览器返工 · 真实容器提议拒绝修改定位路径之外的测试',
+    '原工程配置保持历史检查集，显式授权的浏览器策略封存两端要求',
+    '定位模板只允许逐行调整选中的表达式，保留断言和所有其它字节',
+    '前置故障后明确记录未执行，禁止把错误或跳过计为通过',
+    'v15 迁移保留研发交付、稀疏行号、在途运行与原有约束',
+    'v15 重建中断后仍可只读打开原 v14，再次启动完整迁移',
+    'v15 升级保留两类交付、未知运行和急停，迁移中断回到原库且拒绝受管接管',
+    '通用交付必须逐轮验收，不能混用源码修订和仓库权限',
+    '快照在预约和恢复时均拒绝回退通用任务与命令回执',
     '智能协作 · 模型只拟订计划，重启后单次授权并校验依赖和用量',
     '智能协作 · 缺少原文先澄清，模型越权和伪造验收要求均阻断',
     '智能协作 · 执行中请求澄清，已停止的并行步骤不能继续汇总',
@@ -232,6 +256,11 @@ function tap(id, output) {
       '负责人、状态和更新时间范围取交集，并遵守起始包含结束排除边界',
       '按 rowid 倒序返回 20 条，并用 before 游标继续读取',
       '严格校验搜索参数',
+      '我的筛选视图 · 同账号双会话同步，重复命令只落一次，并发更名只有一个版本生效',
+      '我的筛选视图 · 同名账号、工作室与命令回执隔离，访客只读，快照及错误无私有内容',
+      '我的筛选视图 · 重启保留视图和幂等回执，撤销同时关闭两台设备的读写权限',
+      '我的筛选视图 · 严格限定字段、日期和长度，重名拒绝，两个并发请求争取最后一个名额',
+      '我的筛选视图 · 归档后保留可读记录，所有者与协作者均不能发起变更',
       '智能规划 · 区分解释、资料编辑、只读检查、研发和跨领域交接',
       '智能规划 · 缺少材料和请求外部操作时提出澄清，文字替代由所有者明确',
       '智能规划 · 提示仅传需求，结构拒绝越权字段、截断和包裹文本',
@@ -249,10 +278,6 @@ function tap(id, output) {
       '动态分工 · 自动缩减与明确指定人数，拒绝重复和离职成员',
       '动态分工 · 专长和职业名称不能增加工具权限或更改执行器',
       '动态分工 · 无固定岗位也可招聘，通用专长和自定义能力共同保留',
-      'v15 迁移保留研发交付、稀疏行号、在途运行与原有约束',
-      'v15 重建中断后仍可只读打开原 v14，再次启动完整迁移',
-      '通用交付必须逐轮验收，不能混用源码修订和仓库权限',
-      '快照在预约和恢复时均拒绝回退通用任务与命令回执',
       '通用文字会话禁用工具、网络、续接和项目上下文，拒绝越权事件',
       'Claude 和 Gemini 仅接收本轮文字，保留用量核算且拒绝工具结果',
       '通用任务经容器核验完整文字，不加载项目或执行文件提案',
@@ -327,6 +352,8 @@ function playwright(output) {
     ['工程目标 · 单人多人统计和交付后继续开发', 'mobile'],
     ['全局搜索控制 · 手机延迟、失败恢复、重置与历史详情', 'mobile'],
     ['手机全局搜索 · 高级筛选、分页、重置和详情', 'mobile'],
+    ['工程目标 · 浏览器报告只显示同一修订和验证的截图，保留返工来源', 'desktop'],
+    ['我的筛选视图 · 桌面保存、手机应用和管理、刷新后保持一致', 'mobile'],
     ['智能规划 · 模型建议独立授权、交接与逐项验收', 'desktop'],
     ['智能规划 · 复合任务先验收方案再保存研发草稿', 'desktop'],
     ['智能规划 · 无执行器仍可预览、不派单', 'desktop'],
@@ -367,11 +394,14 @@ function playwright(output) {
         )
         for (const [title, project] of required)
           if (test.projectName === project && spec.title.startsWith(title)) required.delete(title)
-        if (spec.title.startsWith('全局搜索控制 · ')) {
+        const views = spec.title.startsWith('我的筛选视图 · 桌面保存、手机应用和管理、刷新后保持一致')
+        if (views || spec.title.startsWith('全局搜索控制 · ')) {
+          const attachment = views ? '筛选视图' : 'global-search'
+          const key = views ? 'filterViews' : test.projectName
           const files = test.results[0].attachments?.filter(
-            (a) => a.name === 'global-search' && a.contentType === 'image/png',
+            (a) => a.name === attachment && a.contentType === 'image/png',
           )
-          assert.equal(files?.length, 1, '缺少搜索页面截图')
+          assert.equal(files?.length, 1, '截图缺失或重复 ' + attachment)
           const bytes = Buffer.from(files[0].body, 'base64')
           assert.ok(
             bytes.length > 32 &&
@@ -382,11 +412,13 @@ function playwright(output) {
           const width = bytes.readUInt32BE(16),
             height = bytes.readUInt32BE(20)
           assert.ok(
-            (test.projectName === 'mobile' ? width === 320 : width >= 1024) && height >= 600,
+            views
+              ? test.projectName === 'mobile' && width === 320 && height === 720
+              : (test.projectName === 'mobile' ? width === 320 : width >= 1024) && height >= 600,
             '截图视口不匹配',
           )
-          assert.ok(!Object.hasOwn(screenshots, test.projectName))
-          screenshots[test.projectName] = { width, height, digest: digest(bytes) }
+          assert.ok(!Object.hasOwn(screenshots, key))
+          screenshots[key] = { width, height, digest: digest(bytes) }
         }
         counts[test.projectName]++
       }
@@ -398,11 +430,11 @@ function playwright(output) {
   assert.ok(!report.errors.length && skipped === 0 && unexpected === 0 && flaky === 0)
   assert.ok(
     required.size === 0 &&
-      counts.desktop >= 51 &&
-      counts.mobile >= 20 &&
+      counts.desktop >= 52 &&
+      counts.mobile >= 21 &&
       expected === counts.desktop + counts.mobile,
   )
-  assert.ok(screenshots.desktop && screenshots.mobile)
+  assert.ok(screenshots.desktop && screenshots.mobile && screenshots.filterViews)
   return { ...counts, screenshots }
 }
 

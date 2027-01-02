@@ -288,7 +288,7 @@ export async function verifyProject(
       output = await outside(outputDir, root)
     if (c.engineering) {
       reason = '无法在固定容器中完成工程验证。'
-      return await verifyEngineering(root, c.engineering, isolation, progress, signal)
+      return await verifyEngineering(root, c.engineering, isolation, progress, signal, output)
     }
     let assets: Assets
     if (c.build || c.test || isolation.requireContainer) {

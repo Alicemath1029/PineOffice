@@ -14,6 +14,7 @@ type Props = {
   initialId?: string
 }
 const kinds = { architecture: '架构图', design: '设计稿', option: '对比方案' }
+const meetingLimit = 6
 function Paper({ card, s }: { card: BoardCard; s: Snapshot }) {
   const parts = card.detail
     .split(/\n|->|→/)
@@ -38,12 +39,12 @@ function Paper({ card, s }: { card: BoardCard; s: Snapshot }) {
 export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
   const [history, set] = useState<Meeting[]>([])
   const [topic, title] = useState('')
-  const [members, invite] = useState(s.employees.map((p) => p.id))
+  const [members, invite] = useState(s.employees.slice(0, meetingLimit).map((p) => p.id))
   const tasks = s.tasks.filter((t) => !t.general)
   const [taskId, context] = useState(tasks.find((t) => t.id === initialId)?.id ?? '')
   const [message, say] = useState('')
   const [decision, decide] = useState('')
-  const [person, pick] = useState(s.employees[0].id)
+  const [person, pick] = useState(s.employees[0]?.id ?? '')
   const [rootId, choose] = useState(s.roots.find((r) => r.available)?.id ?? '')
   const [card, design] = useState<BoardCard>({ kind: 'architecture', title: '', detail: '' })
   const [tab, select] = useState(0),
@@ -73,6 +74,7 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
   const change = async (body: object) =>
     client.command(endpoint, { expectedVersion: row?.version, ...body })
   const team = [...s.employees, ...(s.alumni ?? [])]
+  const assigned = s.employees.some((p) => p.id === person)
   const canWrite = !lobby.account && s.workspace.status !== 'archived' && !lobby.readOnly
   const active = canWrite && row && !row.endedAt
   const next = row && s.staff?.find((p) => p.id === row.members[row.turn % row.members.length])
@@ -100,7 +102,8 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
           <p>正在读取会议记录…</p>
         ) : !row ? (
           <>
-            {canWrite && (
+            {canWrite && !s.employees.length && <Empty>先邀请项目成员，再发起会议。</Empty>}
+            {canWrite && s.employees.length > 0 && (
               <form
                 className="stack"
                 onSubmit={(e) => {
@@ -136,13 +139,16 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
                   </select>
                 </label>
                 <fieldset>
-                  <legend>邀请成员</legend>
+                  <legend>
+                    邀请成员{s.employees.length > meetingLimit && ' · 最多 ' + meetingLimit + ' 人'}
+                  </legend>
                   <div className="repo-tools">
                     {s.employees.map((p) => (
                       <label className="check" key={p.id}>
                         <input
                           type="checkbox"
                           checked={members.includes(p.id)}
+                          disabled={members.length >= meetingLimit && !members.includes(p.id)}
                           onChange={(e) =>
                             invite(
                               e.target.checked ? [...members, p.id] : members.filter((m) => m !== p.id),
@@ -421,6 +427,11 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
                   <label>
                     交给
                     <select value={person} onChange={(e) => pick(e.target.value)}>
+                      {!assigned && (
+                        <option value={person} disabled>
+                          选择负责人
+                        </option>
+                      )}
                       {s.employees.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
@@ -429,7 +440,7 @@ export function MeetingRoom({ s, lobby, close, open, initialId }: Props) {
                     </select>
                   </label>
                   <p className="sub">会议决定和白板要点会保存为工单草稿，不会自动派发。</p>
-                  <button className="primary" disabled={busy || !decision.trim()}>
+                  <button className="primary" disabled={busy || !decision.trim() || !assigned}>
                     结束并生成草稿
                   </button>
                 </form>

@@ -85,7 +85,7 @@ export interface StaffProfile extends Employee, StaffSettings {
 export const hairColors = ['#59302c', '#292438', '#b45a32', '#423843', '#6a342b', '#bf7b48']
 export const outfitColors = ['#ee6344', '#377bc6', '#f4ab25', '#248974', '#8368be', '#d05973']
 export function defaultAppearance(seatKey: string): Appearance {
-  const i = Math.max(0, Math.min(5, (Number(seatKey) || 1) - 1))
+  const i = Math.max(0, (Number(seatKey) || 1) - 1) % hairColors.length
   return {
     hair: (['bun', 'curl', 'bob', 'short', 'curl', 'bob'] as const)[i],
     outfit: (['jacket', 'hoodie', 'shirt'] as const)[i % 3],

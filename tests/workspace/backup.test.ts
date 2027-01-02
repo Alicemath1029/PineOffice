@@ -141,6 +141,7 @@ test('快照保护配置、授权、核账和导出副本的独立命令回执',
     'import.intent',
     'project.write',
     'export.preserve',
+    'filter-views/owner/create',
   ]) {
     const commandId = uid()
     s.command(f.w, name, { commandId }, () => ({ id: f.rootId }))
@@ -148,6 +149,75 @@ test('快照保护配置、授权、核账和导出副本的独立命令回执',
     s.run('DELETE FROM commands WHERE command_id=?', commandId)
   }
   await restore()
+})
+
+test('旧快照不能覆盖未派发需求或单独的组队回执，普通项目创建仍可恢复', async (t) => {
+  const f = await setup(t)
+  const o = f.app.offices
+  const s = o.store
+  const { create, restore } = snapshots(f)
+  const w = s.command(undefined, 'create', { commandId: uid() }, () =>
+    o.create('新项目', [], undefined, true),
+  ).data.id
+  await create()
+  const request = '保留我还没有派发的需求'
+  s.transaction(() => o.saveRequest(w, 0, request))
+  await assert.rejects(restore(), /按需组队/)
+  assert.equal(o.snapshot(w).initialRequest, request)
+  await create()
+  for (const name of ['/initial-request', '/assemble', '/space/clear', 'create']) {
+    const commandId = uid()
+    s.command(w, name, { commandId }, () => ({ id: w }))
+    await assert.rejects(restore(), /按需组队.*回执/)
+    s.run('DELETE FROM commands WHERE command_id=?', commandId)
+  }
+  s.command(undefined, 'create', { commandId: uid() }, () => o.create('普通项目', []))
+  await restore()
+})
+
+test('已预约的恢复在重启时重新核对工位偏好，保留原组队回执', async (t) => {
+  const f = await setup(t)
+  const o = f.app.offices
+  const s = o.store
+  const w = s.transaction(() => o.create('按需组队', [], undefined, true)).id
+  const request = '写一篇文章'
+  s.transaction(() => o.saveRequest(w, 0, request))
+  const body = { commandId: uid(), expectedVersion: 1, request, members: [{ name: '小满', role: '编辑' }] }
+  const result = s.command(w, '/assemble', body, () => o.assemble(w, body)).data
+  const before = snapshots(f)
+  await before.create()
+  await before.restore()
+  // Simulate changed preferences without changing the event cursor.
+  s.run('UPDATE project_desks SET preferred=2 WHERE workspace_id=?', w)
+  await f.app.api.close()
+  await applyRestore(s.data)
+  const restarted = await f.restart()
+  const after = snapshots(f)
+  assert.match((await after.state()).last, /未恢复.*按需组队/)
+  assert.deepEqual(restarted.store.replay(w, '/assemble', body), result)
+  assert.equal(
+    restarted.store.need<{ preferred: number }>(
+      'SELECT preferred FROM project_desks WHERE workspace_id=?',
+      w,
+    ).preferred,
+    2,
+  )
+  await assert.rejects(after.restore(), /按需组队/)
+})
+
+test('个人筛选视图不写入共享事件，恢复前仍会检查其变更', async (t) => {
+  const f = await setup(t)
+  const { create, restore } = snapshots(f)
+  const s = f.app.offices.store
+  await create()
+  s.run(
+    'INSERT INTO filter_views(id,workspace_id,name,filters_json) VALUES(?,?,?,?)',
+    uid(),
+    f.w,
+    '我的待办',
+    JSON.stringify({ q: '', employeeId: '', status: '', from: '', to: '' }),
+  )
+  await assert.rejects(restore(), /个人筛选视图/)
 })
 
 test('快照不能抹去中断的 Git 操作、后续状态或单次命令回执', async (t) => {

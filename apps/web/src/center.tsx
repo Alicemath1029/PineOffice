@@ -145,6 +145,31 @@ const modules = {
   },
 } satisfies Record<string, Module>
 export type Panel = keyof typeof modules | 'center'
+function panelAccess(lobby: Lobby) {
+  const accountLinks: Partial<Record<Panel | 'manage', string>> = {
+    access: '账号信息与退出登录',
+    board: modules.board.description,
+    collab: lobby.account?.role === 'viewer' ? '查阅工单讨论与执行组' : '讨论工单与委派成员',
+    meeting: '查阅会议记录与决策',
+    growth: modules.growth.description,
+    experience: modules.experience.description,
+  }
+  const allowed = (id: Panel | 'manage') =>
+    (id !== 'learning' || lobby.learningEnabled === true) &&
+    (id !== 'goals' || (lobby.storage === 'layerfs' && !lobby.remote && !lobby.readOnly)) &&
+    (id !== 'git' || lobby.storage !== 'layerfs') &&
+    (id !== 'versions' || lobby.storage === 'layerfs') &&
+    !(lobby.remote && ['maintenance', 'git', 'isolation'].includes(id)) &&
+    (!lobby.account || Object.hasOwn(accountLinks, id))
+  return { accountLinks, allowed }
+}
+
+export function projectShortcuts(lobby: Lobby) {
+  const { allowed } = panelAccess(lobby)
+  const ids = ['goals', 'board', 'collab', 'preview', 'versions', 'git', 'usage'] as const
+  return ids.filter(allowed).map((id) => ({ id, name: modules[id].name, Icon: modules[id].icon }))
+}
+
 export function Center({
   panel,
   show,
@@ -152,22 +177,7 @@ export function Center({
 }: FeatureProps & { panel: Panel; show: (name: Panel | 'manage') => void }) {
   const { s, close } = props
   const { office } = useStudio()
-  const accountLinks: Partial<Record<Panel | 'manage', string>> = {
-    access: '账号信息与退出登录',
-    board: modules.board.description,
-    collab: props.lobby.account?.role === 'viewer' ? '查阅工单讨论与执行组' : '讨论工单与委派成员',
-    meeting: '查阅会议记录与决策',
-    growth: modules.growth.description,
-    experience: modules.experience.description,
-  }
-  const allowed = (id: Panel | 'manage') =>
-    (id !== 'learning' || props.lobby.learningEnabled === true) &&
-    (id !== 'goals' ||
-      (props.lobby.storage === 'layerfs' && !props.lobby.remote && !props.lobby.readOnly)) &&
-    (id !== 'git' || props.lobby.storage !== 'layerfs') &&
-    (id !== 'versions' || props.lobby.storage === 'layerfs') &&
-    !(props.lobby.remote && ['maintenance', 'git', 'isolation'].includes(id)) &&
-    (!props.lobby.account || Object.hasOwn(accountLinks, id))
+  const { accountLinks, allowed } = panelAccess(props.lobby)
   if (panel !== 'center' && allowed(panel)) {
     const { view: View, name }: Module = modules[panel]
     return (
@@ -182,33 +192,15 @@ export function Center({
       </Suspense>
     )
   }
-  const links: Array<[Panel | 'manage', Omit<Module, 'view'>]> = [
-    ...(Object.entries(modules) as [Panel, Module][]),
-    ['manage', { name: '仓库管理', icon: FolderOpenIcon, description: '导入、授权与主目录设置' }],
-  ]
-  const order = [
-    'goals',
-    'board',
-    'collab',
-    'meeting',
-    'schedule',
-    'preview',
-    'versions',
-    'learning',
-    'git',
-    'growth',
-    'experience',
-    'staff',
-    'decor',
-    'usage',
-    'isolation',
-    'manage',
-    'access',
-    'maintenance',
-  ]
-  const items = links
-    .filter(([id]) => allowed(id))
-    .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+  const links = {
+    ...modules,
+    manage: { name: '仓库管理', icon: FolderOpenIcon, description: '导入、授权与主目录设置' },
+  }
+  const groups = [
+    ['任务与交付', ['goals', 'board', 'schedule', 'preview', 'versions', 'git', 'manage']],
+    ['团队协作与经验', ['collab', 'meeting', 'staff', 'experience', 'growth', 'learning']],
+    ['工作室管理', ['usage', 'isolation', 'access', 'maintenance', 'decor']],
+  ] as const
   return (
     <Modal title="项目中心" close={close} wide>
       <div className="pad stack">
@@ -219,18 +211,28 @@ export function Center({
           </p>
         </div>
         <div className="center-grid">
-          {items.map(([id, { name, description, icon: Icon }]) => (
-            <button className="choice" key={id} aria-label={name} onClick={() => show(id)}>
-              <span className="floor">
-                <Icon size={21} weight="duotone" />
-              </span>
-              <span className="grow">
-                <strong>{name}</strong>
-                <small>{props.lobby.account ? accountLinks[id] : description}</small>
-              </span>
-              <CaretRightIcon />
-            </button>
-          ))}
+          {groups.map(([label, ids]) => {
+            const items = ids.filter(allowed)
+            if (!items.length) return null
+            return (
+              <section key={label}>
+                <h3>{label}</h3>
+                {items.map((id) => {
+                  const { name, description, icon: Icon } = links[id]
+                  return (
+                    <button className="choice" key={id} aria-label={name} onClick={() => show(id)}>
+                      <Icon size={21} />
+                      <span className="grow">
+                        <strong>{name}</strong>
+                        <small>{props.lobby.account ? accountLinks[id] : description}</small>
+                      </span>
+                      <CaretRightIcon />
+                    </button>
+                  )
+                })}
+              </section>
+            )
+          })}
         </div>
       </div>
     </Modal>
